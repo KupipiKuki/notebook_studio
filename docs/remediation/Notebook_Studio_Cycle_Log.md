@@ -133,3 +133,43 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
 - Notes: handoff §8.2's PowerShell extraction snippet corrupts the app bytes (record §5);
   QA/auditor reports and the auditor decision are intentionally not created by the coder.
 - Acceptance not declared by the coder; independent QA/QC and auditor review follow before G2.
+
+## P2-A QA/QC pass - Phase 2 (independent review of d88e1f9) - 2026-12-02
+
+- Reviewer: QA/QC (independent). Subject: coder commit `d88e1f9` on top of `3b4359f`, branch
+  `wp/phase1`. Verdict: **PASS WITH FINDINGS**. The auditor decision and G2 are not part of this
+  entry.
+- Report: `docs/audit/Notebook_Studio_Phase2A_QAQC.md`. N02, N03, N12, N14 and the resize bounds
+  were re-derived from the source and by independent runtime probes, not from the coder's report.
+- Per-S2-row verdicts: S2-01..S2-12 all PASS (S2-11a/11b PASS as proxies only - the real sql.js
+  and Pyodide engines were not exercised; S2-02/03/11a/11b are pre-green regression guards).
+- Findings: **QA-P2A-01** (Medium) the CSS preview iframe does not apply the cell's CSS - the CSS
+  is inserted as raw `<body>` text, so the sample target box is unstyled, the CSS source is shown as
+  literal text, and cell markup is parsed as HTML inside the preview (inert only via `sandbox=""` +
+  CSP) - reported to the coder, app not changed by QA. **QA-P2A-02** (Low) trust-model/record wording
+  about the CSS preview `<style>`. **QA-P2A-03** (Low) the coder's `270/270` stability evidence was
+  not reproducible (QA's first run: 267/270, 3 Firefox CDN-load timeouts; the 60 s `page.goto`
+  timeout is dominated by the 30 s per-test timeout). **QA-P2A-04** (applied, test-only)
+  `test.setTimeout(120000)` in `tests/phase2-security.spec.js`; no assertion changed.
+  **QA-P2A-05** (Info) DOMPurify pinned to 3.0.9. **QA-P2A-06** (Low) `NB_APP_PATH` redirects the
+  whole suite. **QA-P2A-07** (Info) `trackErrors` allowlists are substring filters.
+  **QA-P2A-08** (Low) S2-07's whole-document substring ban on `output`.
+- QA evidence (independent runs): security spec 54/54 (chromium 27 = 13 @file + 13 @http + 1 static;
+  firefox 27 same); full matrix 316/316 (158 per browser); stability `--repeat-each=5` 270/270
+  after QA-P2A-04; rollback 2/2; new QA strengthening spec 28/28; `--list` 316 tests in 5 files;
+  inline syntax OK (125,986 chars); `node --check` exit 0.
+- Negative control: byte-exact `3b4359f` extracted with `cmd /c "git show 3b4359f:scripts/
+  notebook-studio.html > file"`; `git hash-object` = `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8` =
+  `git rev-parse 3b4359f:scripts/notebook-studio.html` (148,761 bytes); the app boots (38 property
+  failures, 0 timeouts). Result **38 failed / 16 passed**: S2-01/04/04b/05/06/07/08/09/10 fail on
+  all four browser/origin combinations and S2-12 on both browsers; S2-02/03/11a/11b are pre-green
+  regression guards. No test was altered to make the pre-fix run green.
+- Identity re-derived: `git rev-parse HEAD` = `d88e1f92103a0c20770cc6c2d738e8b13552c95f`;
+  `HEAD:scripts/notebook-studio.html` = `587d13076cd20ee21a00f1bdbcdad1511938464c`; CRLF 168,835
+  bytes / `7d3e47b06f363952896f7067e9493427c7e2bbf5fd5efbd4504782e3a0ba3bd1`; LF 164,448 bytes /
+  `00618a38cf4c53bb9a0c68c4588c2946e3a042a4a926c58fcf03a26d622b6635`; 4,387 CRLF pairs / 4,388 lines
+  / 4,077 non-blank lines; scoped `git diff --check` clean. All values match the coder record.
+- QA changes committed: this report, `tests/phase2-qa-strengthening.spec.js` (7 rows x 2 origins x
+  2 browsers), the QA-P2A-04 timeout, and this cycle-log line. The application, the trust model,
+  the implementation record, the handoff, the pinned plan and `tests/fixtures/rollback-baseline.html`
+  were not modified. Nothing pushed, merged, reset, cleaned, stashed or switched.

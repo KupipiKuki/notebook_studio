@@ -39,6 +39,14 @@ for (const origin of ORIGINS) {
   test.describe(`phase2-security @${origin}`, () => {
     let appUrl;
 
+    // QA/QC hardening (QA-P2A-04): the application loads CodeMirror, js-yaml,
+    // marked and DOMPurify from CDNs, so the page-load budget must tolerate
+    // CDN latency. The default 30 s per-test timeout dominated the wider
+    // page.goto timeout and made the --repeat-each=5 stability run flaky
+    // (3 firefox load timeouts in the QA/QC run). This only widens the
+    // time budget; no assertion is relaxed, skipped or removed.
+    test.setTimeout(120000);
+
     test.beforeAll(async () => {
       await h.startHttpServer();
       appUrl = h.getAppUrl(origin);
@@ -578,6 +586,9 @@ for (const origin of ORIGINS) {
 // Uses h.APP_PATH, which honors the NB_APP_PATH negative-control override.
 // ---------------------------------------------------------------------------
 test.describe('phase2-security static source guard', () => {
+  // QA/QC hardening (QA-P2A-04): same CDN-latency budget as the origin rows.
+  test.setTimeout(120000);
+
   test('S2-12 source guard: removed vulnerable patterns are gone; new structures are present', async () => {
     const src = readFileSync(h.APP_PATH, 'utf8');
 
