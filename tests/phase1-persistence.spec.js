@@ -1216,7 +1216,7 @@ for (const origin of ORIGINS) {
       mon.expectNone();
     });
 
-    test('N1-37 Clear preserved storage backup removes only the recovery key after an explicit confirm', async ({ page }) => {
+    test('N1-37 Clear preserved storage backup overwrites the stored payload and the clear is durable', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       const payload = JSON.stringify({
         activeId: 'ok1',
@@ -1234,10 +1234,31 @@ for (const origin of ORIGINS) {
       await page.waitForTimeout(200);
       expect(dialogs.length).toBe(1);
       expect(dialogs[0]).toContain('Remove the preserved storage backup');
-      // Only the recovery key is removed; np_notebook_state is byte-identical.
+      expect(dialogs[0]).toContain('saved OVER the stored browser payload');
+      expect(dialogs[0]).toContain('original raw will be discarded');
+      // Overwrite: the repaired workspace was saved over np_notebook_state
+      // (invalid notebook gone) and the envelope was removed afterwards.
       expect(await h.readStorage(page, 'np_notebook_state_recovery')).toBeNull();
-      expect(await h.readStorage(page, 'np_notebook_state')).toBe(payload);
+      const overwritten = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(overwritten.notebooks).toHaveLength(1);
+      expect(overwritten.notebooks[0].name).toBe('good.nb');
+      expect(overwritten.notebooks.some((n) => n.id === 'bad1')).toBe(false);
+      expect(overwritten.notebooks[0].cells[0].content).toBe('GOOD-CONTENT');
+      expect(overwritten.unsavedNotebookIds).toEqual([]);
       // The palette no longer offers the (now dead) command.
+      await page.keyboard.press('F1');
+      await page.waitForSelector('#commandPaletteModal.show');
+      await page.fill('#cmdPaletteInput', 'preserved');
+      await page.waitForTimeout(120);
+      expect(await page.locator('#cmdPaletteList .cmd-item').allTextContents()).toHaveLength(0);
+      await page.keyboard.press('Escape');
+      // Durability: on reload the payload no longer repairs, so the repair log
+      // does not re-create the envelope and the commands stay absent.
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.readStorage(page, 'np_notebook_state_recovery')).toBeNull();
+      expect(await h.errorCount(page)).toBe(0); // no repair log entry, envelope not re-created
+      expect(await h.getCellContent(page, 0)).toBe('GOOD-CONTENT');
       await page.keyboard.press('F1');
       await page.waitForSelector('#commandPaletteModal.show');
       await page.fill('#cmdPaletteInput', 'preserved');

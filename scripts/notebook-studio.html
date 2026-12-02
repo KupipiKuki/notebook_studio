@@ -2186,25 +2186,42 @@
     showToast('Preserved storage backup downloaded (exact stored bytes)');
   }
 
-  /** Explicitly confirmed removal of the preserved envelope; np_notebook_state is never touched. */
+  /**
+   * F2 overwrite path (corrected per QA/QC I5-1): explicitly confirmed removal
+   * of the preserved envelope. The clear is DURABLE — the current repaired
+   * workspace is first saved OVER the stored browser payload
+   * (np_notebook_state); only a successful save removes RECOVERY_KEY. A
+   * browser-save failure keeps the envelope (the raw stays recoverable) and
+   * reports honestly; a failed envelope removal after a successful save is a
+   * partial success and keeps the palette commands. This path only exists
+   * while recovery mode is NOT active (recoveryInfo null — a repaired
+   * envelope), guarded defensively below.
+   */
   function clearPreservedRecoveryBackup() {
     const envelope = readPreservedRecoveryEnvelope();
-    if (!envelope) {
+    if (!envelope || recoveryInfo) {
       showToast('No preserved storage backup found');
       return;
     }
-    if (!window.confirm('Remove the preserved storage backup (reason: ' + envelope.reason + ') from browser storage?\n\nThe current workspace in np_notebook_state is NOT affected. Download a backup first if you still need the original raw payload.')) {
+    if (!window.confirm('Remove the preserved storage backup (reason: ' + envelope.reason + ') from browser storage?\n\nThe current repaired workspace will be saved OVER the stored browser payload, and the preserved original raw will be discarded. Download a backup first if you still need the original raw payload.')) {
+      return;
+    }
+    // Overwrite FIRST: persist the repaired workspace. If the write fails,
+    // the envelope is kept so the original raw stays recoverable.
+    const persisted = saveState();
+    if (!persisted) {
+      showToast('Could not overwrite browser storage — preserved backup kept');
       return;
     }
     try {
       localStorage.removeItem(RECOVERY_KEY);
     } catch (e) {
-      logError('Storage', 'Could not remove preserved recovery payload: ' + e.message, '');
-      showToast('Could not remove the preserved storage backup (' + e.message + ')');
-      return;
+      logError('Storage', 'Repaired workspace saved, but the preserved recovery payload could not be removed: ' + e.message, '');
+      showToast('Repaired workspace saved, but the preserved backup could not be removed (' + e.message + ')');
+      return; // the envelope still exists — keep the palette commands
     }
     removeRecoveryCommands(); // F2: the palette must not advertise dead actions
-    showToast('Preserved storage backup removed — np_notebook_state was not touched');
+    showToast('Repaired workspace saved over browser storage — preserved backup cleared');
   }
 
   // --------------------------------------------------------------------------
