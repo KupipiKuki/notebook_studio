@@ -1705,6 +1705,11 @@
   }
 
   function loadStarterNotebook() {
+    // §6.A: sync the current notebook's live editors BEFORE pushing/switching
+    // to the demo notebook — the switch makes the demo notebook active, so a
+    // later saveState() would sync the wrong notebook and the renderCells()
+    // rebuild would discard unsynced text (AUD-1).
+    syncActiveEditorsToModel();
     const demoNb = createNotebook('welcome-demo.nb');
     notebooks.push(demoNb);
     activeNotebookId = demoNb.id;
@@ -1776,9 +1781,12 @@
    * previous stored payload stays intact and an actionable error is surfaced.
    */
   function saveState() {
+    // §6.A defense in depth (AUD-1): the editor→model sync must happen even
+    // while recovery mode forbids storage writes — DOM-rebuilding paths rely
+    // on saveState() for sync, and skipping it destroyed live editor text.
+    syncActiveEditorsToModel();
     if (recoveryInfo) return false; // recovery mode: never write np_notebook_state
     try {
-      syncActiveEditorsToModel();
       const payload = {
         schemaVersion: SCHEMA_VERSION,
         activeId: activeNotebookId,
@@ -2124,6 +2132,10 @@
 
   function switchNotebook(id) {
     if (activeNotebookId === id) return;
+    // §6.A: sync the outgoing notebook's live editors DIRECTLY before the DOM
+    // is replaced — saveState() below must not be the only sync path, because
+    // in recovery mode it returns before writing (AUD-1).
+    syncActiveEditorsToModel();
     // Persist the outgoing notebook's live editor text into the model (and
     // storage) BEFORE the DOM is replaced, so no edit can be lost on switch.
     saveState();
@@ -2140,9 +2152,11 @@
     const target = notebooks.find(function(n) { return n.id === id; });
     if (!target) return;
     const isActive = id === activeNotebookId;
-    // Snapshot the active notebook's live editors first; the model must not
-    // lose newer text before the confirm decision.
-    if (isActive) syncActiveEditorsToModel();
+    // Snapshot the ACTIVE notebook's live editors first, unconditionally: the
+    // model must not lose newer text before the confirm decision, and even
+    // when closing ANOTHER tab the renderCells() below rebuilds the active
+    // editors and must not read stale cell.content (AUD-1).
+    syncActiveEditorsToModel();
     if (isActive && stateDirty) {
       const confirmed = window.confirm('“' + target.name + '” has unsaved changes.\n\nClose it without saving? The latest edits stay in browser storage only if a save already succeeded.');
       if (!confirmed) {
@@ -2386,10 +2400,8 @@
     const targetIdx = idx + direction;
     if (targetIdx < 0 || targetIdx >= nb.cells.length) return;
 
-    nb.cells.forEach(function(c) {
-      const inst = cellInstances.get(c.id);
-      if (inst && inst.editor) c.content = inst.editor.getValue();
-    });
+    // Structural operation that rebuilds the DOM: one shared sync path (§6.A).
+    syncActiveEditorsToModel();
 
     const item = nb.cells.splice(idx, 1)[0];
     nb.cells.splice(targetIdx, 0, item);
