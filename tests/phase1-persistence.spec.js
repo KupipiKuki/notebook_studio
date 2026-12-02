@@ -416,6 +416,226 @@ for (const origin of ORIGINS) {
     });
 
     // -------------------------------------------------------------------
+    // FAIL-1 regression (QA/QC iteration 1): structural DOM rebuilds must
+    // not discard unsynced live editor text. Handoff §6.A: "Structural
+    // operations that rebuild DOM must sync first." Each test types into a
+    // cell with real keyboard input, performs one structural operation via
+    // the real UI, and asserts the edited text survives both the immediate
+    // rebuild and the debounced autosave into np_notebook_state.
+    // -------------------------------------------------------------------
+    test('FAIL-1 edit + add cell below — edited text survives the rebuild and autosave', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'KEPT-TEXT-ADD');
+
+      // Add a cell below the edited cell (the adder under cell 1 inserts at index 2).
+      await page.locator('.between-cell-adder').nth(1).locator('.btn-add-mini[data-lang="python"]').click();
+      await page.waitForTimeout(250);
+      expect(await h.cellCount(page)).toBe(3);
+      expect(await h.cellLanguage(page, 2)).toBe('python');
+      expect(await h.getCellContent(page, 1)).toBe('KEPT-TEXT-ADD');
+
+      // Honest state after the autosave debounce.
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks[0].cells).toHaveLength(3);
+      expect(stored.notebooks[0].cells[1].content).toBe('KEPT-TEXT-ADD');
+      mon.expectNone();
+    });
+
+    test('FAIL-1 edit + delete another cell — edited text survives the rebuild and autosave', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'KEPT-TEXT-DEL');
+
+      // Delete a DIFFERENT cell (cell 0), rebuilding the DOM.
+      await page.locator('.notebook-cell').nth(0).locator('.cell-action-btn[data-action="delete"]').click();
+      await page.waitForTimeout(250);
+      expect(await h.cellCount(page)).toBe(1);
+      expect(await h.getCellContent(page, 0)).toBe('KEPT-TEXT-DEL');
+
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks[0].cells).toHaveLength(1);
+      expect(stored.notebooks[0].cells[0].content).toBe('KEPT-TEXT-DEL');
+      mon.expectNone();
+    });
+
+    test('FAIL-1 edit + toolbar quick-add — edited text survives the rebuild and autosave', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'KEPT-TEXT-QUICK');
+
+      // Toolbar quick-add appends a new cell and rebuilds every editor.
+      await page.click('.quick-add-btn[data-lang="python"]');
+      await page.waitForTimeout(250);
+      expect(await h.cellCount(page)).toBe(3);
+      expect(await h.getCellContent(page, 1)).toBe('KEPT-TEXT-QUICK');
+
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks[0].cells).toHaveLength(3);
+      expect(stored.notebooks[0].cells[1].content).toBe('KEPT-TEXT-QUICK');
+      mon.expectNone();
+    });
+
+    test('FAIL-1 edit + incoming Studio Bus transfer — edited text survives the rebuild and autosave', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'KEPT-TEXT-BUS');
+
+      // Real receive path: write a message into the real transfer queue, then
+      // let the app's own window-focus handler consume it (no app mocks).
+      await page.evaluate(() => {
+        localStorage.setItem('gemini_studio_transfer_queue_v1', JSON.stringify([{
+          id: 'tx-reg-1',
+          targetApp: 'notebook',
+          title: 'incoming.txt',
+          language: 'javascript',
+          content: '// INCOMING-TRANSFER-CELL',
+          timestamp: Date.now(),
+        }]));
+        window.dispatchEvent(new Event('focus'));
+      });
+      await page.waitForFunction(() => document.querySelectorAll('.notebook-cell').length >= 3, null, { timeout: 5000 });
+      expect(await h.cellCount(page)).toBe(3);
+      expect(await h.getCellContent(page, 1)).toBe('KEPT-TEXT-BUS');
+      expect(await h.getCellContent(page, 2)).toBe('// INCOMING-TRANSFER-CELL');
+
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks[0].cells).toHaveLength(3);
+      expect(stored.notebooks[0].cells[1].content).toBe('KEPT-TEXT-BUS');
+      expect(stored.notebooks[0].cells[2].content).toBe('// INCOMING-TRANSFER-CELL');
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // FAIL-9 coverage (QA/QC iteration 1): the two implemented §6.C recovery
+    // requirements that had no automated coverage.
+    // -------------------------------------------------------------------
+    test('FAIL-9 unsupported future schemaVersion enters recovery, preserves raw, reload re-enters', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const unsupported = JSON.stringify({
+        schemaVersion: 2,
+        activeId: 'nbA',
+        notebooks: [
+          { id: 'nbA', name: 'alpha.nb', cells: [{ id: 'cA1', type: 'code', language: 'javascript', content: 'FUTURE-SCHEMA-CONTENT', executionCount: null }] },
+        ],
+      });
+      await h.seedStorage(page, { np_notebook_state: unsupported });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // Recovery mode with the documented reason; np_notebook_state untouched.
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(unsupported);
+      const envelope = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope.raw).toBe(unsupported);
+      expect(envelope.reason).toBe('unsupported_schema');
+      expect(envelope.capturedAt).toBeTruthy();
+      // A fresh starter workspace is loaded, not the future-schema content.
+      expect(await h.getCellContent(page, 0)).not.toContain('FUTURE-SCHEMA-CONTENT');
+
+      // Reload re-enters recovery with the exact raw payload still intact.
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      const envelope2 = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope2.raw).toBe(unsupported);
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(unsupported);
+      mon.expectNone();
+    });
+
+    test('FAIL-9 recovery-key write denied — raw kept in memory, honest toast, exact backup download', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const corrupt = '{recovery-denied-corrupt';
+      await h.seedStorage(page, { np_notebook_state: corrupt });
+      // API-boundary double (labeled): writes to np_notebook_state_recovery
+      // are denied (quota). np_notebook_state stays writable.
+      await h.installRecoveryQuotaDouble(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      // np_notebook_state unchanged; the recovery key could NOT be written.
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(corrupt);
+      expect(await h.readStorage(page, 'np_notebook_state_recovery')).toBeNull();
+      // The toast honestly says the backup could not be stored.
+      const toast = await h.readToast(page);
+      expect(toast).toContain('Recovery mode');
+      expect(toast.toLowerCase()).toContain('could not be written');
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      // The in-memory raw is still downloadable, byte-exactly.
+      const dl = await h.captureDownload(page, async () => {
+        await h.runPaletteCommand(page, 'download recovery');
+      });
+      expect(dl.name.startsWith('notebook-studio-storage-recovery-')).toBe(true);
+      expect(dl.bytes).toBe(corrupt);
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // FAIL-4 (QA/QC iteration 1): plain toolbar Save / Ctrl+S download
+    // fallback must also persist the browser state — and stay honest when
+    // that write fails.
+    // -------------------------------------------------------------------
+    test('FAIL-4 plain Save fallback persists browser state and downloads the captured snapshot', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // API-boundary double (labeled): remove the File System Access API so
+      // the real download-fallback path runs.
+      await h.installNoPicker(page);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'PLAIN-SAVE-PERSISTED');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnSaveNotebook');
+      });
+      // Download bytes remain the captured snapshot (unchanged semantics).
+      expect(dl.name).toBe('solo.nb');
+      expect(JSON.parse(dl.bytes).cells[1].content).toBe('PLAIN-SAVE-PERSISTED');
+      // The Save action itself now writes np_notebook_state.
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      expect(await h.readStorage(page, 'np_notebook_state')).toContain('PLAIN-SAVE-PERSISTED');
+      mon.expectNone();
+    });
+
+    test('FAIL-4 plain Save fallback with a failing browser write stays honest', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const seeded = JSON.stringify(h.soloWorkspace());
+      await h.seedStorage(page, { np_notebook_state: seeded });
+      // API-boundary doubles (labeled): quota denial for np_notebook_state,
+      // plus removal of the File System Access API for the fallback path.
+      await h.installQuotaDouble(page);
+      await h.installNoPicker(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'PLAIN-SAVE-QUOTA');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnSaveNotebook');
+      });
+      // The download still carries the captured snapshot with the live edit.
+      expect(dl.name).toBe('solo.nb');
+      expect(JSON.parse(dl.bytes).cells[1].content).toBe('PLAIN-SAVE-QUOTA');
+      // Honest failure: dirty state kept, actionable error, no false claim,
+      // previously stored payload untouched.
+      expect(await h.readStatus(page)).toBe('Unsaved changes');
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      const toast = await h.readToast(page);
+      expect(toast.toLowerCase()).toContain('browser save failed');
+      expect(toast.includes('directly to disk')).toBe(false);
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(seeded);
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
     // D001: native save races (N1-27..N1-29), with labeled picker doubles
     // -------------------------------------------------------------------
     test.describe('native save races', () => {

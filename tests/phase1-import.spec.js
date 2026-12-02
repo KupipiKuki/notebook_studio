@@ -286,6 +286,37 @@ for (const origin of ORIGINS) {
       mon.expectNone();
     });
 
+    test('FAIL-5 native open with a failing browser save keeps the honest failure toast', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // API-boundary doubles (labeled): File System Access open picker, and
+      // localStorage quota denial for np_notebook_state. Seed first so the
+      // seed write happens before the denial double is installed.
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await h.installQuotaDouble(page);
+      await h.installOpenDouble(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await settle(page);
+      const storageBefore = await h.readStorage(page, 'np_notebook_state');
+      const tabsBefore = await h.tabCount(page);
+      const doc = { cells: [{ id: 'q1', type: 'code', language: 'javascript', content: 'NATIVE-QUOTA-CONTENT' }] };
+      await page.evaluate((d) => { window.__nbTestOpen.contents = JSON.stringify(d); window.__nbTestOpen.name = 'native-quota.nb'; }, doc);
+      await page.click('#btnOpenNotebook');
+      await h.waitForApp(page);
+      await settle(page);
+      // The import itself succeeded (in memory) and became the active tab.
+      expect(await h.activeTabName(page)).toBe('native-quota.nb');
+      expect(await h.tabCount(page)).toBe(tabsBefore + 1);
+      // The honest failure toast must not be overwritten by a plain success toast.
+      const toast = await h.readToast(page);
+      expect(toast).toContain('in memory');
+      expect(toast).toContain('browser save failed');
+      expect(toast.includes('Opened notebook: native-quota.nb')).toBe(false);
+      // Storage untouched (quota denied).
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(storageBefore);
+      mon.expectNone();
+    });
+
     test('N08 import while the active notebook has unsaved edits keeps those edits', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });

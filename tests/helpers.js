@@ -352,6 +352,27 @@ export async function installQuotaDouble(page) {
 }
 
 // ---------------------------------------------------------------------------
+// API-boundary double: localStorage write denial for the recovery key
+// np_notebook_state_recovery (labeled). np_notebook_state stays writable.
+// ---------------------------------------------------------------------------
+export const RECOVERY_QUOTA_DOUBLE_SCRIPT = `
+  // API-boundary double (localStorage write denial, recovery key) — labeled per Phase 1 rules.
+  const origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(key, value) {
+    if (key === 'np_notebook_state_recovery') {
+      const e = new Error('setItem quota exceeded for np_notebook_state_recovery');
+      e.name = 'QuotaExceededError';
+      throw e;
+    }
+    return origSetItem.call(this, key, value);
+  };
+`;
+
+export async function installRecoveryQuotaDouble(page) {
+  await page.addInitScript(RECOVERY_QUOTA_DOUBLE_SCRIPT);
+}
+
+// ---------------------------------------------------------------------------
 // API-boundary double: suppress the native save picker entirely so the
 // toolbar Save exercises the download-fallback path (labeled).
 // ---------------------------------------------------------------------------
