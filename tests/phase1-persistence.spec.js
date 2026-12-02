@@ -347,20 +347,27 @@ for (const origin of ORIGINS) {
       await page.goto(appUrl);
       await h.waitForApp(page);
       // Capture the stored payload BEFORE the edit: the invariant baseline for
-      // the unchanged assertions (same notebooks, active selection, cell ids).
-      const before = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      // the unchanged assertions (same notebooks, active selection, cell ids),
+      // and the raw bytes for the in-task cancel-no-write pin below.
+      const beforeRaw = await h.readStorage(page, 'np_notebook_state');
+      const before = JSON.parse(beforeRaw);
       // Deterministic dirty edit + close: set the real CodeMirror value (fires
       // the real change handler, so stateDirty is set synchronously) and click
       // the real tab close button in the SAME task, with the dialog handler
       // armed first. The 650 ms autosave can no longer race the prompt.
       const dialogs = h.armDialog(page, 'dismiss');
-      await page.evaluate(() => {
+      const storedAtCancel = await page.evaluate(() => {
         const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
         cm.setValue('KEPT-EDIT');
         document.querySelectorAll('.tab-item')[0].querySelector('.tab-close').click();
+        // In-task pin (auditor follow-up 1 / QA I3-1): read np_notebook_state
+        // synchronously at the cancel instant — the cancel branch performs no
+        // storage write at all, before any later autosave can run.
+        return localStorage.getItem('np_notebook_state');
       });
       expect(dialogs.length).toBe(1);
       expect(dialogs[0]).toContain('unsaved changes');
+      expect(storedAtCancel).toBe(beforeRaw);
       // Cancel: the notebook, its edit, the active selection and the notebook
       // structure are unchanged. The pending autosave then persists the KEPT
       // edit (the editors were never rebuilt), so wait for it to settle to
@@ -637,6 +644,110 @@ for (const origin of ORIGINS) {
       expect(dl.name.startsWith('notebook-studio-storage-recovery-')).toBe(true);
       expect(dl.bytes).toBe(corrupt);
       mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // AUD-1 regression (G1 auditor rejection, reason 1): in recovery mode the
+    // three DOM-rebuilding paths (tab switch / close-inactive-tab / Load
+    // Polyglot Demo) must still sync live editor text into the model even
+    // though storage writes are forbidden. Each test seeds unparseable
+    // np_notebook_state so the app enters recovery mode, makes a real edit,
+    // performs the structural action through the real UI, and asserts the
+    // exact edited text survives while np_notebook_state stays byte-identical
+    // to the corrupt raw and the recovery envelope is untouched.
+    // -------------------------------------------------------------------
+    const AUD_CORRUPT = '{aud1-corrupt-not-json';
+
+    /** Assert recovery truthfulness after the structural action: no storage
+     *  write ever happened and the recovery envelope is still intact. */
+    async function expectRecoveryIntact(page, corrupt, mon) {
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(corrupt);
+      const envRaw = await h.readStorage(page, 'np_notebook_state_recovery');
+      expect(envRaw).not.toBeNull();
+      const env = JSON.parse(envRaw);
+      expect(env.type).toBe('notebook-studio-storage-recovery');
+      expect(env.schemaVersion).toBe(1);
+      expect(env.raw).toBe(corrupt);
+      expect(env.reason).toBe('parse_error');
+      expect(env.capturedAt).toBeTruthy();
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      mon.expectNone();
+    }
+
+    test('AUD-1 recovery: edit + tab switch + switch back keeps the edit, storage untouched', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: AUD_CORRUPT });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+
+      // Recovery mode boots a fresh one-tab starter workspace; add a second
+      // tab through the real #btnAddTab path (it becomes active).
+      await page.click('#btnAddTab');
+      await page.waitForTimeout(250);
+      expect(await h.tabCount(page)).toBe(2);
+
+      // Real keyboard edit on tab 0, then the structural switch through the
+      // real tab UI: out to tab 1 and back to tab 0.
+      await h.switchToTab(page, 0);
+      await h.editCell(page, 1, 'AUD-EDIT-SWITCH');
+      await h.switchToTab(page, 1);
+      await h.switchToTab(page, 0);
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.getCellContent(page, 1)).toBe('AUD-EDIT-SWITCH');
+
+      await expectRecoveryIntact(page, AUD_CORRUPT, mon);
+    });
+
+    test('AUD-1 recovery: edit + close inactive tab keeps the active edit, storage untouched', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: AUD_CORRUPT });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+
+      // Second tab (becomes active), then back to tab 0 for the edit.
+      await page.click('#btnAddTab');
+      await page.waitForTimeout(250);
+      expect(await h.tabCount(page)).toBe(2);
+      await h.switchToTab(page, 0);
+      await h.editCell(page, 1, 'AUD-EDIT-CLOSE');
+
+      // Close the INACTIVE tab 1: no close prompt (the target is not active),
+      // and the active tab's unsynced edit must survive the renderCells
+      // rebuild that follows the removal.
+      const dialogs = h.armDialog(page, 'accept');
+      await h.closeTab(page, 1);
+      await page.waitForTimeout(250);
+      expect(dialogs.length).toBe(0);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('welcome.nb');
+      expect(await h.getCellContent(page, 1)).toBe('AUD-EDIT-CLOSE');
+
+      await expectRecoveryIntact(page, AUD_CORRUPT, mon);
+    });
+
+    test('AUD-1 recovery: edit + Load Polyglot Demo keeps the edit, storage untouched', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: AUD_CORRUPT });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+
+      // Real keyboard edit on tab 0, then load the demo through the real
+      // toolbar button (#btnLoadExamples → loadStarterNotebook), which pushes
+      // a new notebook, switches to it and rebuilds every editor.
+      await h.editCell(page, 1, 'AUD-EDIT-DEMO');
+      await page.click('#btnLoadExamples');
+      await page.waitForTimeout(300);
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('welcome-demo.nb');
+
+      // Switch back to the edited tab.
+      await h.switchToTab(page, 0);
+      expect(await h.getCellContent(page, 1)).toBe('AUD-EDIT-DEMO');
+
+      await expectRecoveryIntact(page, AUD_CORRUPT, mon);
     });
 
     // -------------------------------------------------------------------
