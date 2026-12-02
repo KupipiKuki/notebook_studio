@@ -1674,6 +1674,15 @@
   let stateDirty = false;    // unsaved edits exist since the last successful browser save
   let editSerial = 0;        // bumped on every model mutation; used for honest disk-save claims
   let autosaveTimer = null;
+  // F1 (auditor §6.3, user-approved): per-notebook tracking of changes made in
+  // this session that were never saved to a .nb file. A notebook in this set
+  // prompts on close whether it is active or inactive, regardless of the
+  // global browser-save flag (stateDirty). The set is persisted additively in
+  // the workspace payload (`unsavedNotebookIds`) and survives reload. Only a
+  // delivered notebook save (.nb download / native disk write of a .nb)
+  // clears it — Markdown/HTML/.ipynb exports do NOT (they are not a
+  // restorable notebook file).
+  const unsavedNotebookIds = new Set();
 
 
   function createCell(language, content, type) {
@@ -1751,6 +1760,10 @@
   function recordChange() {
     editSerial++;
     stateDirty = true;
+    // F1: the active notebook now has session changes that were never saved to
+    // a .nb file — mark it so a later close prompts even after the browser
+    // autosave settled (stateDirty cleared).
+    unsavedNotebookIds.add(activeNotebookId);
     setSaveStatus(true);
     scheduleAutosave();
   }
@@ -1784,12 +1797,32 @@
     // §6.A defense in depth (AUD-1): the editor→model sync must happen even
     // while recovery mode forbids storage writes — DOM-rebuilding paths rely
     // on saveState() for sync, and skipping it destroyed live editor text.
-    syncActiveEditorsToModel();
+    // Auditor §6.6 (F4): a throwing editor read must degrade to the honest
+    // failure branch here, not propagate — the autosave/flush callers would
+    // otherwise turn a background save attempt into an unhandled error. The
+    // direct call sites (switchNotebook, closeNotebook, loadStarterNotebook,
+    // exports, native save) deliberately let a sync throw propagate so the
+    // user action aborts visibly instead of silently writing stale data.
+    try {
+      syncActiveEditorsToModel();
+    } catch (e) {
+      stateDirty = true;
+      setSaveStatus(true);
+      logError('Storage', 'Editor contents could not be read: ' + e.message + ' — nothing was saved', '');
+      showToast('Editor contents could not be read — nothing was saved');
+      return false;
+    }
     if (recoveryInfo) return false; // recovery mode: never write np_notebook_state
     try {
       const payload = {
         schemaVersion: SCHEMA_VERSION,
         activeId: activeNotebookId,
+        // F1: additive optional field (schemaVersion stays 1) — the ids of
+        // notebooks with session changes never saved to a .nb file. Legacy
+        // payloads without it load clean; a repaired payload restores it too.
+        unsavedNotebookIds: notebooks.filter(function(n) {
+          return unsavedNotebookIds.has(n.id);
+        }).map(function(n) { return n.id; }),
         notebooks: notebooks.map(function(n) {
           return {
             id: n.id,
@@ -1986,6 +2019,23 @@
     const def = createNotebook('welcome.nb');
     notebooks = [def];
     activeNotebookId = def.id;
+    unsavedNotebookIds.clear(); // fresh workspace: no notebook has unsaved-to-file changes
+  }
+
+  /**
+   * F1: restore the per-notebook unsaved-to-file flag set from a loaded
+   * payload. The field is additive and optional: non-arrays/garbage are
+   * ignored and only ids that exist in the loaded notebooks are kept. The
+   * normal path and the repair path share this single restore.
+   */
+  function restoreUnsavedNotebookIds(parsed) {
+    unsavedNotebookIds.clear();
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.unsavedNotebookIds)) return;
+    parsed.unsavedNotebookIds.forEach(function(id) {
+      if (typeof id === 'string' && notebooks.some(function(n) { return n.id === id; })) {
+        unsavedNotebookIds.add(id);
+      }
+    });
   }
 
   function loadState() {
@@ -2024,6 +2074,9 @@
     notebooks = result.notebooks;
     activeNotebookId = result.activeId;
     cellExecCounter = Math.max(cellExecCounter, maxExecutionCount(notebooks));
+    // F1: restore the unsaved-to-file flags for BOTH the clean load and the
+    // repair path (the repair path continues with normal saving below).
+    restoreUnsavedNotebookIds(parsed);
     if (result.repairs.length) {
       // Partially valid payload: keep the raw bytes recoverable, log the repair,
       // and continue normally (this is NOT full recovery mode).
@@ -2056,6 +2109,18 @@
   // --------------------------------------------------------------------------
   // Recovery mode actions (corrupt/unsupported storage)
   // --------------------------------------------------------------------------
+  // F2: the recovery commands registered in registerRecoveryCommands() are
+  // marked here so they can be removed again after a successful clear or
+  // discard — the palette must not advertise dead actions.
+  let recoveryCommandRefs = [];
+
+  function removeRecoveryCommands() {
+    recoveryCommandRefs.forEach(function(cmd) {
+      const idx = COMMANDS.indexOf(cmd);
+      if (idx !== -1) COMMANDS.splice(idx, 1);
+    });
+    recoveryCommandRefs = [];
+  }
 
   /** Download the exact preserved raw stored bytes; no state change. */
   function downloadRecoveryBackup() {
@@ -2077,8 +2142,69 @@
       logError('Storage', 'Could not remove recovery payload: ' + e.message, '');
     }
     recoveryInfo = null;
+    removeRecoveryCommands(); // F2: the palette must not advertise dead actions
     const persisted = saveState();
     showToast(persisted ? 'Recovered storage discarded — normal saving resumed' : 'Recovered storage discarded, but browser save failed');
+  }
+
+  // --------------------------------------------------------------------------
+  // F2 (auditor §6.1): UI route to download and clear a preserved recovery
+  // envelope. A partially repaired payload preserves its raw under
+  // RECOVERY_KEY with reason 'repaired' while normal saving continues (this
+  // is NOT full recovery mode, so recoveryInfo is null and the recovery-mode
+  // commands above are not registered). These helpers give that envelope a
+  // UI route too. An unparseable/garbage RECOVERY_KEY value is treated as
+  // absent (it can then only be inspected through devtools).
+  // --------------------------------------------------------------------------
+
+  /** Read and validate a preserved recovery envelope from storage; null if absent or invalid. */
+  function readPreservedRecoveryEnvelope() {
+    try {
+      const rawEnvelope = localStorage.getItem(RECOVERY_KEY);
+      if (!rawEnvelope) return null;
+      const parsed = JSON.parse(rawEnvelope);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      if (parsed.type !== 'notebook-studio-storage-recovery') return null;
+      if (typeof parsed.raw !== 'string') return null;
+      if (typeof parsed.capturedAt !== 'string') return null;
+      if (typeof parsed.reason !== 'string') return null;
+      return parsed;
+    } catch (e) {
+      return null; // garbage value counts as absent (documented; devtools only)
+    }
+  }
+
+  /** Download the exact preserved raw bytes under the documented filename. */
+  function downloadPreservedRecoveryBackup() {
+    const envelope = readPreservedRecoveryEnvelope();
+    if (!envelope) {
+      showToast('No preserved storage backup found');
+      return;
+    }
+    const stamp = envelope.capturedAt.replace(/[:.]/g, '-');
+    downloadFile(envelope.raw, 'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
+    showToast('Preserved storage backup downloaded (exact stored bytes)');
+  }
+
+  /** Explicitly confirmed removal of the preserved envelope; np_notebook_state is never touched. */
+  function clearPreservedRecoveryBackup() {
+    const envelope = readPreservedRecoveryEnvelope();
+    if (!envelope) {
+      showToast('No preserved storage backup found');
+      return;
+    }
+    if (!window.confirm('Remove the preserved storage backup (reason: ' + envelope.reason + ') from browser storage?\n\nThe current workspace in np_notebook_state is NOT affected. Download a backup first if you still need the original raw payload.')) {
+      return;
+    }
+    try {
+      localStorage.removeItem(RECOVERY_KEY);
+    } catch (e) {
+      logError('Storage', 'Could not remove preserved recovery payload: ' + e.message, '');
+      showToast('Could not remove the preserved storage backup (' + e.message + ')');
+      return;
+    }
+    removeRecoveryCommands(); // F2: the palette must not advertise dead actions
+    showToast('Preserved storage backup removed — np_notebook_state was not touched');
   }
 
   // --------------------------------------------------------------------------
@@ -2155,10 +2281,15 @@
     // Snapshot the ACTIVE notebook's live editors first, unconditionally: the
     // model must not lose newer text before the confirm decision, and even
     // when closing ANOTHER tab the renderCells() below rebuilds the active
-    // editors and must not read stale cell.content (AUD-1).
+    // editors and must not read stale cell.content (AUD-1). A sync throw
+    // propagates deliberately (F4): the user action aborts visibly instead of
+    // silently writing stale data.
     syncActiveEditorsToModel();
-    if (isActive && stateDirty) {
-      const confirmed = window.confirm('“' + target.name + '” has unsaved changes.\n\nClose it without saving? The latest edits stay in browser storage only if a save already succeeded.');
+    // F1: prompt on the per-notebook unsaved-to-file flag — whether the
+    // notebook is active or inactive, regardless of the global browser-save
+    // flag (the autosave clears stateDirty but never this flag).
+    if (unsavedNotebookIds.has(id)) {
+      const confirmed = window.confirm('“' + target.name + '” has unsaved changes that are not saved to a file.\n\nClosing it removes the notebook from the workspace and from browser storage. Save it to a .nb file first (Save / Save As) if you want to keep it.\n\nClose without saving?');
       if (!confirmed) {
         // Cancel: notebook, edits, active selection and stored state unchanged.
         return;
@@ -2166,6 +2297,9 @@
     }
     notebooks = notebooks.filter(function(n) { return n.id !== id; });
     fileHandles.delete(id);
+    // F1: drop the closed notebook's flag BEFORE saveState() so the persisted
+    // payload no longer lists it.
+    unsavedNotebookIds.delete(id);
     if (isActive) {
       activeNotebookId = notebooks[0].id;
     }
@@ -3258,7 +3392,16 @@
     const persisted = saveState();
     renderTabs();
     renderCells();
-    showToast(persisted ? 'Opened notebook: ' + fileName : 'Opened "' + fileName + '" in memory — browser save failed');
+    // F3 (auditor §6.2): saveState() returns false in recovery mode BY DESIGN
+    // — the honest wording must distinguish that from a real browser-save
+    // failure.
+    if (persisted) {
+      showToast('Opened notebook: ' + fileName);
+    } else if (recoveryInfo) {
+      showToast('Opened "' + fileName + '" — storage not written (recovery mode)');
+    } else {
+      showToast('Opened "' + fileName + '" in memory — browser save failed');
+    }
     return importedActiveId;
   }
 
@@ -3384,6 +3527,10 @@
   /**
    * Serialize the active notebook once for a .nb download (fallback path).
    * Live editors are synchronized first so the bytes are the live snapshot.
+   * F1: a delivered .nb download clears the active notebook's unsaved-to-file
+   * flag (the browser persist of the cleared set follows on the next
+   * saveState()). Markdown/HTML/.ipynb exports deliberately do NOT clear it —
+   * they are not a restorable notebook file.
    */
   function downloadNotebookBackup() {
     syncActiveEditorsToModel();
@@ -3391,6 +3538,7 @@
     if (!nb) return;
     const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
     downloadFile(JSON.stringify(nb, null, 2), fileName, 'application/json');
+    unsavedNotebookIds.delete(nb.id);
     showToast('Notebook saved and downloaded');
   }
 
@@ -3416,11 +3564,19 @@
         const writable = await handle.createWritable();
         await writable.write(jsonStr);
         await writable.close();
-        reportNativeSaveOutcome(serialAtSnapshot, handle.name);
+        // F1: the delivered snapshot is the captured one — clear the
+        // per-notebook flag only when no newer edit happened during the
+        // pending write; reportNativeSaveOutcome() then persists the set.
+        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId);
+        reportNativeSaveOutcome(serialAtSnapshot, handle.name, notebookId);
       } catch (err) {
         if (err && err.name === 'AbortError') return;
         showToast('Disk write failed, falling back to download');
         downloadFile(jsonStr, fileName, 'application/json');
+        // F1: the fallback delivered the captured snapshot — clear the flag
+        // when it is still current. (The cleared set is persisted by the next
+        // saveState(); this branch does not add one.)
+        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId);
         showToast('Notebook saved and downloaded');
       }
       return;
@@ -3434,6 +3590,7 @@
         if (err && err.name === 'AbortError') return; // silent cancel: no download, no toast, no state change
         showToast('Save As failed, falling back to download');
         downloadFile(jsonStr, fileName, 'application/json');
+        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId); // F1: fallback delivered the captured snapshot
         showToast('Notebook saved and downloaded');
         return;
       }
@@ -3445,15 +3602,27 @@
         if (err && err.name === 'AbortError') return;
         showToast('Disk write failed, falling back to download');
         downloadFile(jsonStr, fileName, 'application/json');
+        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId); // F1: fallback delivered the captured snapshot
         showToast('Notebook saved and downloaded');
         return;
       }
-      fileHandles.set(notebookId, handle);
+      // F5 (auditor §6.7): bind the handle and apply the chosen name ONLY if
+      // the notebook still exists — a close during the pending write must not
+      // leave a handle bound to a removed id. The write snapshot, the
+      // truthful toast and the browser persist are unchanged.
       const savedNotebook = notebooks.find(function(n) { return n.id === notebookId; });
-      if (savedNotebook) savedNotebook.name = handle.name;
+      if (savedNotebook) {
+        fileHandles.set(notebookId, handle);
+        savedNotebook.name = handle.name;
+      } else {
+        fileHandles.delete(notebookId);
+      }
       renderTabs();
+      // F1: the delivered snapshot is current only if no newer edit happened
+      // during the pending write; delete the flag before the persist below.
+      if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId);
       saveState();
-      reportNativeSaveOutcome(serialAtSnapshot, handle.name);
+      reportNativeSaveOutcome(serialAtSnapshot, handle.name, notebookId);
       return;
     }
 
@@ -3463,6 +3632,10 @@
     // persisted too, but a failed browser write is surfaced honestly and the
     // dirty state is kept (saveState leaves it dirty on failure).
     downloadFile(jsonStr, fileName, 'application/json');
+    // F1: this synchronous path delivered the captured snapshot with no
+    // await in between — always clear the per-notebook flag before the
+    // persist below.
+    unsavedNotebookIds.delete(notebookId);
     if (saveState()) {
       showToast('Notebook saved and downloaded');
     } else {
@@ -3474,9 +3647,14 @@
    * Truthful reporting after a disk write: edits made while the write was
    * pending must not be claimed as saved. The browser persist happens in both
    * branches; only the toast wording changes.
+   * F1: the disk write delivered the captured snapshot — the per-notebook
+   * unsaved-to-file flag is cleared only when no newer edit happened during
+   * the pending write (newer edits keep the flag: they were never delivered).
+   * Cleared before the persist below so the payload reflects it.
    */
-  function reportNativeSaveOutcome(serialAtSnapshot, handleName) {
+  function reportNativeSaveOutcome(serialAtSnapshot, handleName, notebookId) {
     const newerEditsExist = editSerial !== serialAtSnapshot;
+    if (!newerEditsExist && notebookId) unsavedNotebookIds.delete(notebookId);
     saveState();
     if (newerEditsExist) {
       showToast('Saved snapshot to disk: ' + handleName + ' — newer edits remain in browser only');
@@ -3716,18 +3894,42 @@
 
   // Recovery actions must be registered AFTER loadState (recovery is decided
   // there) and BEFORE the palette is used.
+  // F2: full recovery mode keeps the existing two commands; otherwise, when a
+  // valid preserved (repaired) envelope exists in storage, the preserved
+  // backup gets its own download/clear commands. All are marked so they can
+  // be removed after a successful clear or discard (see removeRecoveryCommands).
   function registerRecoveryCommands() {
-    if (!recoveryInfo) return;
-    COMMANDS.push({
-      title: 'Download storage recovery backup',
-      category: 'File',
-      action: function() { downloadRecoveryBackup(); }
-    });
-    COMMANDS.push({
-      title: 'Discard recovered storage and start fresh',
-      category: 'File',
-      action: function() { discardRecoveryAndStartFresh(); }
-    });
+    let registered = null;
+    if (recoveryInfo) {
+      registered = [
+        {
+          title: 'Download storage recovery backup',
+          category: 'File',
+          action: function() { downloadRecoveryBackup(); }
+        },
+        {
+          title: 'Discard recovered storage and start fresh',
+          category: 'File',
+          action: function() { discardRecoveryAndStartFresh(); }
+        }
+      ];
+    } else if (readPreservedRecoveryEnvelope()) {
+      registered = [
+        {
+          title: 'Download preserved storage backup',
+          category: 'File',
+          action: function() { downloadPreservedRecoveryBackup(); }
+        },
+        {
+          title: 'Clear preserved storage backup',
+          category: 'File',
+          action: function() { clearPreservedRecoveryBackup(); }
+        }
+      ];
+    }
+    if (!registered) return;
+    recoveryCommandRefs = registered;
+    registered.forEach(function(cmd) { COMMANDS.push(cmd); });
   }
 
   // Synchronous flush on page hide (and beforeunload) so a reload or tab

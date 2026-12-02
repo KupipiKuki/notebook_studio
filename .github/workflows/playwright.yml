@@ -20,7 +20,10 @@ jobs:
     - name: Install Playwright Browsers (chromium + firefox only)
       run: npx playwright install --with-deps chromium firefox
     - name: Run Phase 1 tests
-      run: npx playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js
+      # Deliberate matrix decision (Phase 1 follow-up batch, handoff §9): the
+      # committed acceptance matrix is Chromium + Firefox. WebKit is installed
+      # and runnable in the dev environment but is supplementary, not part of CI.
+      run: npx playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js tests/phase1-rollback.spec.js
     - uses: actions/upload-artifact@v4
       if: ${{ !cancelled() }}
       with:

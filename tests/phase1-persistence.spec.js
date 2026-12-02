@@ -993,5 +993,294 @@ for (const origin of ORIGINS) {
       expect(npKeys.sort()).toEqual(['np_layout_width', 'np_notebook_state', 'np_theme']);
       mon.expectNone();
     });
+
+    // -------------------------------------------------------------------
+    // Phase 1 follow-up batch (auditor AUD1 §6 + user-approved F1):
+    // per-notebook unsaved-to-file tracking. A notebook with session changes
+    // that were never saved to a .nb file prompts on close — active OR
+    // inactive — regardless of the global browser-save flag. The flag is
+    // persisted additively in the workspace payload (`unsavedNotebookIds`),
+    // survives reload, and is cleared only by a delivered notebook save.
+    // -------------------------------------------------------------------
+    test('N1-31a close an edited tab AFTER the autosave settled — prompt once, dismiss keeps everything', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'LATE-CLOSE-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      // The autosave settled: the global browser-save flag is clean...
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      // ...but the per-notebook unsaved-to-file flag still forces the prompt.
+      const dialogs = h.armDialog(page, 'dismiss');
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('unsaved changes');
+      expect(dialogs[0]).toContain('not saved to a file');
+      expect(dialogs[0]).toContain('browser storage');
+      // Dismiss keeps the notebook, the edit, the active selection and storage.
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('alpha.nb');
+      expect(await h.getCellContent(page, 1)).toBe('LATE-CLOSE-EDIT');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(2);
+      expect(stored.activeId).toBe('nbA');
+      expect(stored.notebooks[0].cells[1].content).toBe('LATE-CLOSE-EDIT');
+      expect(stored.unsavedNotebookIds).toEqual(['nbA']);
+      mon.expectNone();
+    });
+
+    test('N1-31b close an edited tab AFTER the autosave settled — accept removes it and updates storage', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'LATE-CLOSE-GONE');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      const dialogs = h.armDialog(page, 'accept');
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(1);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      expect(await h.getCellContent(page, 0)).toBe('# beta py\nprint("hi")');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(1);
+      expect(stored.notebooks[0].name).toBe('beta.nb');
+      // The removed id was dropped from the persisted flag set.
+      expect(stored.unsavedNotebookIds).toEqual([]);
+      mon.expectNone();
+    });
+
+    test('N1-32 explicit toolbar Save after the autosave delivers the edit and clears the close flag', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // API-boundary double (labeled): remove the File System Access API so
+      // the toolbar Save exercises the real download-fallback path.
+      await h.installNoPicker(page);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'SAVED-TO-FILE-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnSaveNotebook');
+      });
+      expect(dl.name).toBe('alpha.nb');
+      expect(JSON.parse(dl.bytes).cells[1].content).toBe('SAVED-TO-FILE-EDIT');
+      // The delivered .nb save cleared the flag and persisted the cleared set.
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.unsavedNotebookIds).toEqual([]);
+      // Closing the saved notebook afterwards does NOT prompt.
+      const dialogs = h.armDialog(page, 'accept');
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(0);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      mon.expectNone();
+    });
+
+    test('N1-33 close an edited INACTIVE notebook — prompt once, dismiss keeps both, accept removes A', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'INACTIVE-CLOSE-EDIT'); // edit alpha
+      await h.switchToTab(page, 1); // make beta active
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS); // autosave settles; the flag stays on alpha
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      // One dialog handler with a mutable action (no double-handling).
+      let dialogAction = 'dismiss';
+      const dialogs = [];
+      page.on('dialog', async (d) => {
+        dialogs.push(d.message());
+        if (dialogAction === 'accept') await d.accept();
+        else await d.dismiss();
+      });
+      // Close INACTIVE alpha: the per-notebook flag forces the prompt.
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('unsaved changes');
+      // Dismiss keeps both notebooks and the edit.
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      // Accept removes A; B's content is intact.
+      dialogAction = 'accept';
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(2);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      expect(await h.getCellContent(page, 0)).toBe('# beta py\nprint("hi")');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(1);
+      expect(stored.notebooks[0].name).toBe('beta.nb');
+      expect(stored.unsavedNotebookIds).toEqual([]);
+      mon.expectNone();
+    });
+
+    test('N1-34 the unsaved-to-file flag survives reload; a legacy payload without it loads clean', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // The seeded payload is legacy: it has no unsavedNotebookIds field.
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // Legacy payload loads clean: both tabs render.
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('alpha.nb');
+      await h.editCell(page, 1, 'RELOAD-FLAG-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      // The autosaved payload now carries the additive field.
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.unsavedNotebookIds).toEqual(['nbA']);
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toBe('Saved to browser'); // global flag is clean after reload
+      // ...but the persisted per-notebook flag still forces the close prompt.
+      const dialogs = h.armDialog(page, 'dismiss');
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('unsaved changes');
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.getCellContent(page, 1)).toBe('RELOAD-FLAG-EDIT');
+      mon.expectNone();
+    });
+
+    test('N1-35 editor-read failure during the autosave degrades to the honest nothing-saved state', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const seeded = JSON.stringify(h.soloWorkspace());
+      await h.seedStorage(page, { np_notebook_state: seeded });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // A real edit through the real editor first.
+      await h.editCell(page, 1, 'REAL-EDIT-BEFORE-FAIL');
+      // Patch the reachable editor instance the app holds: getValue throws.
+      await page.evaluate(() => {
+        const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
+        cm.getValue = function() { throw new Error('editor read failed (test)'); };
+      });
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS); // let the autosave fire
+      // Honest degraded state: dirty, storage untouched, actionable toast and log.
+      expect(await h.readStatus(page)).toBe('Unsaved changes');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(seeded); // byte-identical
+      const toast = await h.readToast(page);
+      expect(toast).toContain('nothing was saved');
+      expect(toast.toLowerCase()).toContain('could not be read');
+      expect(toast.toLowerCase().includes('save failed')).toBe(false);
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      mon.expectNone(); // no pageerror: the failure was caught, not propagated
+      // Restore getValue and verify the next autosave recovers.
+      await page.evaluate(() => {
+        const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
+        delete cm.getValue;
+      });
+      await h.editCell(page, 1, 'AFTER-RESTORE-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      expect(await h.readStorage(page, 'np_notebook_state')).toContain('AFTER-RESTORE-EDIT');
+      mon.expectNone();
+    });
+
+    test('N1-36 a repaired envelope is downloadable byte-exactly via the palette', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // Seed a payload that repairs: the second notebook is invalid and dropped.
+      const payload = JSON.stringify({
+        activeId: 'ok1',
+        notebooks: [
+          { id: 'ok1', name: 'good.nb', cells: [{ id: 'g1', type: 'code', language: 'javascript', content: 'GOOD-CONTENT', executionCount: null }] },
+          { id: 'bad1', name: 'bad.nb', cells: 'not-an-array' },
+        ],
+      });
+      await h.seedStorage(page, { np_notebook_state: payload });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // Repaired, not full recovery mode.
+      expect(await h.readStatus(page)).not.toContain('Recovery mode');
+      expect(await h.tabCount(page)).toBe(1);
+      const envelope = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope.type).toBe('notebook-studio-storage-recovery');
+      expect(envelope.raw).toBe(payload);
+      expect(envelope.reason).toBe('repaired');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(payload); // unchanged
+      // The palette offers the preserved-backup download; bytes are exact.
+      const dl = await h.captureDownload(page, async () => {
+        await h.runPaletteCommand(page, 'download preserved');
+      });
+      expect(dl.name.startsWith('notebook-studio-storage-recovery-')).toBe(true);
+      expect(dl.bytes).toBe(payload);
+      mon.expectNone();
+    });
+
+    test('N1-37 Clear preserved storage backup removes only the recovery key after an explicit confirm', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const payload = JSON.stringify({
+        activeId: 'ok1',
+        notebooks: [
+          { id: 'ok1', name: 'good.nb', cells: [{ id: 'g1', type: 'code', language: 'javascript', content: 'GOOD-CONTENT', executionCount: null }] },
+          { id: 'bad1', name: 'bad.nb', cells: 'not-an-array' },
+        ],
+      });
+      await h.seedStorage(page, { np_notebook_state: payload });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStorage(page, 'np_notebook_state_recovery')).not.toBeNull();
+      const dialogs = h.armDialog(page, 'accept');
+      await h.runPaletteCommand(page, 'clear preserved');
+      await page.waitForTimeout(200);
+      expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('Remove the preserved storage backup');
+      // Only the recovery key is removed; np_notebook_state is byte-identical.
+      expect(await h.readStorage(page, 'np_notebook_state_recovery')).toBeNull();
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(payload);
+      // The palette no longer offers the (now dead) command.
+      await page.keyboard.press('F1');
+      await page.waitForSelector('#commandPaletteModal.show');
+      await page.fill('#cmdPaletteInput', 'preserved');
+      await page.waitForTimeout(120);
+      expect(await page.locator('#cmdPaletteList .cmd-item').allTextContents()).toHaveLength(0);
+      await page.keyboard.press('Escape');
+      mon.expectNone();
+    });
+
+    test('N1-38 close during a pending Save As — no resurrection, no stale handle, truthful toast', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // API-boundary double (labeled): File System Access save picker + writable
+      // with a hold on writable.close() so the disk write stays pending.
+      await h.installSaveDouble(page);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.holdNativeClose(page);
+      await h.runPaletteCommand(page, 'save notebook as');
+      await page.waitForFunction(() => window.__nbTest.closeCalled === true, null, { timeout: 5000 });
+      // Close the ACTIVE notebook while the write is pending (never edited → no prompt).
+      const dialogs = h.armDialog(page, 'accept');
+      await h.closeTab(page, 0);
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(0);
+      expect(await h.tabCount(page)).toBe(1);
+      // Release the write.
+      await h.releaseNativeClose(page);
+      await page.waitForTimeout(400);
+      // The notebook is not resurrected; storage holds only the remaining one.
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.tabNames(page)).toEqual(['beta.nb']);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(1);
+      expect(stored.notebooks[0].name).toBe('beta.nb');
+      expect(stored.unsavedNotebookIds).toEqual([]);
+      // The disk write still happened and is reported truthfully.
+      const chunk0 = await page.evaluate(() => window.__nbTest.writableChunks[0]);
+      expect(chunk0).toContain('// alpha js');
+      const toast = await h.readToast(page);
+      expect(toast).toContain('Saved directly to disk: chosen.nb');
+      mon.expectNone();
+    });
   });
 }

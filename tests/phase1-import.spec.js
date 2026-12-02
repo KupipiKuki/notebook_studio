@@ -336,5 +336,40 @@ for (const origin of ORIGINS) {
       expect(solo.cells[1].content).toBe('DIRTY-BEFORE-IMPORT');
       mon.expectNone();
     });
+
+    // -------------------------------------------------------------------
+    // F3 (auditor §6.2): in recovery mode saveState() returns false BY
+    // DESIGN — the import toast must say the storage was not written
+    // (recovery mode), not claim a browser-save failure.
+    // -------------------------------------------------------------------
+    test('N1-39 recovery-mode import toasts storage not written (recovery mode), keeps recovery intact', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const corrupt = '{n139-corrupt-not-json';
+      await h.seedStorage(page, { np_notebook_state: corrupt });
+      // API-boundary double (labeled): File System Access open picker.
+      await h.installOpenDouble(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      const doc = { cells: [{ id: 'r1', type: 'code', language: 'javascript', content: 'RECOVERY-MODE-IMPORT-CONTENT' }] };
+      await page.evaluate((d) => { window.__nbTestOpen.contents = JSON.stringify(d); window.__nbTestOpen.name = 'recovery-open.nb'; }, doc);
+      await page.click('#btnOpenNotebook');
+      await h.waitForApp(page);
+      await settle(page);
+      // The honest recovery-mode wording — no false browser-save-failure claim.
+      const toast = await h.readToast(page);
+      expect(toast).toContain('recovery mode');
+      expect(toast).toContain('storage not written');
+      expect(toast.toLowerCase().includes('browser save failed')).toBe(false);
+      // The corrupt raw and the preserved recovery envelope are intact.
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(corrupt);
+      const envelope = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope.raw).toBe(corrupt);
+      expect(envelope.reason).toBe('parse_error');
+      // The imported notebook became active.
+      expect(await h.activeTabName(page)).toBe('recovery-open.nb');
+      expect(await h.getCellContent(page, 0)).toBe('RECOVERY-MODE-IMPORT-CONTENT');
+      mon.expectNone();
+    });
   });
 }
