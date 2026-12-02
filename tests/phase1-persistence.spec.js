@@ -1303,5 +1303,55 @@ for (const origin of ORIGINS) {
       expect(toast).toContain('Saved directly to disk: chosen.nb');
       mon.expectNone();
     });
+
+    test('N1-40 clear preserved backup with a failing browser write — envelope kept, honest failure', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // Same repairable payload shape as N1-36/N1-37: one good notebook plus
+      // one invalid notebook that is dropped (repaired) on load.
+      const payload = JSON.stringify({
+        activeId: 'ok1',
+        notebooks: [
+          { id: 'ok1', name: 'good.nb', cells: [{ id: 'g1', type: 'code', language: 'javascript', content: 'GOOD-CONTENT', executionCount: null }] },
+          { id: 'bad1', name: 'bad.nb', cells: 'not-an-array' },
+        ],
+      });
+      // Order matters (as in FAIL-4): seed FIRST, then install the
+      // API-boundary double (labeled): localStorage quota denial for
+      // np_notebook_state. The recovery key stays writable.
+      await h.seedStorage(page, { np_notebook_state: payload });
+      await h.installQuotaDouble(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // The envelope was preserved (its key is writable) and the state raw
+      // equals the seeded bytes.
+      const envelope = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope.raw).toBe(payload);
+      expect(envelope.reason).toBe('repaired');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(payload);
+      // Accept the explicit confirm; the overwrite save fails (quota).
+      const dialogs = h.armDialog(page, 'accept');
+      await h.runPaletteCommand(page, 'clear preserved');
+      await page.waitForTimeout(200);
+      expect(dialogs.length).toBe(1);
+      // The envelope is KEPT (not durable-removed without a successful save).
+      const envelope2 = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope2.raw).toBe(payload);
+      // The stored payload is byte-identical to the seeded raw.
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(payload);
+      // Honest degraded state: dirty status, app error, truthful final toast.
+      expect(await h.readStatus(page)).toBe('Unsaved changes');
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      const toast = await h.readToast(page);
+      expect(toast).toContain('Could not overwrite browser storage');
+      expect(toast).toContain('preserved backup kept');
+      // The preserved-backup commands are still offered.
+      await page.keyboard.press('F1');
+      await page.waitForSelector('#commandPaletteModal.show');
+      await page.fill('#cmdPaletteInput', 'preserved');
+      await page.waitForTimeout(120);
+      expect((await page.locator('#cmdPaletteList .cmd-item').allTextContents()).length).toBeGreaterThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      mon.expectNone();
+    });
   });
 }
