@@ -1,0 +1,368 @@
+// Phase 1 shared test helpers.
+//
+// API-boundary doubles used in this suite (labeled per the Phase 1 brief):
+//   - Native File System Access picker/writable doubles (save/open)
+//   - localStorage quota denial double
+// All other interactions drive the real application UI.
+
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { createServer } from 'node:http';
+import { readFileSync, readFile as fsReadFileCb } from 'node:fs';
+import { promisify } from 'node:util';
+
+const fsReadFile = promisify(fsReadFileCb);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const APP_PATH = path.resolve(here, '..', 'scripts', 'notebook-studio.html');
+const BASELINE_PATH = path.resolve(here, 'fixtures', 'rollback-baseline.html');
+
+export const APP_FILE_URL = pathToFileURL(APP_PATH).href;
+
+let httpServer = null;
+
+export async function startHttpServer() {
+  if (httpServer) return;
+  const appBytes = readFileSync(APP_PATH);
+  const baselineBytes = readFileSync(BASELINE_PATH); // pristine 8321e8c app (rollback fixture)
+  httpServer = createServer((req, res) => {
+    const url = req.url || '';
+    if (url.startsWith('/baseline')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(baselineBytes);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(appBytes);
+  });
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+}
+
+export function getAppUrl(originKind) {
+  if (originKind === 'http') {
+    const addr = httpServer.address();
+    return `http://127.0.0.1:${addr.port}/scripts/notebook-studio.html`;
+  }
+  return APP_FILE_URL;
+}
+
+/** Baseline (8321e8c) app over HTTP — used only by the rollback compatibility test. */
+export function baselineHttpUrl() {
+  const addr = httpServer.address();
+  return `http://127.0.0.1:${addr.port}/baseline.html`;
+}
+
+
+// ---------------------------------------------------------------------------
+// Console / pageerror tracking. Every test asserts no unexpected errors.
+// ---------------------------------------------------------------------------
+export function trackErrors(page, originKind) {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push('pageerror: ' + (e && e.message ? e.message : String(e))));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push('console.error: ' + m.text());
+  });
+  return {
+    all: () => errors.slice(),
+    expectNone() {
+      // A missing favicon is environmental noise on the HTTP origin, not an app error.
+      const allow = originKind === 'http' ? ['favicon'] : [];
+      const unexpected = errors.filter((e) => !allow.some((a) => e.includes(a)));
+      if (unexpected.length) {
+        throw new Error('Unexpected page errors:\n' + unexpected.join('\n'));
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Storage seeding. Seeds once: the app owns the key after first load, and a
+// reload must NOT re-seed. Never clears or rewrites storage afterwards.
+// ---------------------------------------------------------------------------
+export async function seedStorage(page, entries) {
+  await page.addInitScript((kv) => {
+    for (const [key, value] of Object.entries(kv)) {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    }
+  }, entries);
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic workspace fixtures
+// ---------------------------------------------------------------------------
+export function fixtureWorkspace() {
+  return {
+    activeId: 'nbA',
+    notebooks: [
+      {
+        id: 'nbA',
+        name: 'alpha.nb',
+        cells: [
+          { id: 'cA1', type: 'markdown', language: 'markdown', content: '# Alpha\n\nAlpha doc.', executionCount: null },
+          { id: 'cA2', type: 'code', language: 'javascript', content: '// alpha js\nconst a = 1;', executionCount: null },
+        ],
+      },
+      {
+        id: 'nbB',
+        name: 'beta.nb',
+        cells: [
+          { id: 'cB1', type: 'code', language: 'python', content: '# beta py\nprint("hi")', executionCount: null },
+        ],
+      },
+    ],
+  };
+}
+
+export function soloWorkspace() {
+  return {
+    activeId: 'nbS',
+    notebooks: [
+      {
+        id: 'nbS',
+        name: 'solo.nb',
+        cells: [
+          { id: 'cS1', type: 'markdown', language: 'markdown', content: '# Solo\n\nSolo doc.', executionCount: null },
+          { id: 'cS2', type: 'code', language: 'javascript', content: '// solo js\nreturn 1+1;', executionCount: null },
+        ],
+      },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Page interaction helpers
+// ---------------------------------------------------------------------------
+export async function waitForApp(page) {
+  await page.waitForSelector('.notebook-cell .CodeMirror', { state: 'visible', timeout: 30000 });
+}
+
+export async function cellCount(page) {
+  return page.locator('.notebook-cell').count();
+}
+
+export async function tabCount(page) {
+  return page.locator('.tab-item').count();
+}
+
+export async function activeTabName(page) {
+  return page.locator('.tab-item.active .tab-name').textContent();
+}
+
+export async function tabNames(page) {
+  return page.locator('.tab-item .tab-name').allTextContents();
+}
+
+export async function switchToTab(page, index) {
+  await page.locator('.tab-item').nth(index).click();
+  await page.waitForTimeout(120); // allow renderCells to rebuild editors
+}
+
+export async function closeTab(page, index) {
+  await page.locator('.tab-item').nth(index).locator('.tab-close').click();
+}
+
+/** Real keyboard editing: click into the CodeMirror editor, select all, type. */
+export async function editCell(page, cellIndex, text) {
+  await page.locator('.notebook-cell').nth(cellIndex).locator('.CodeMirror').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type(text);
+}
+
+export async function getCellContent(page, cellIndex) {
+  return page.evaluate((idx) => {
+    const card = document.querySelectorAll('.notebook-cell')[idx];
+    return card.querySelector('.CodeMirror').CodeMirror.getValue();
+  }, cellIndex);
+}
+
+export async function cellLanguage(page, cellIndex) {
+  return page.locator('.notebook-cell').nth(cellIndex).locator('.cell-lang-select').inputValue();
+}
+
+export async function readStatus(page) {
+  return page.locator('#saveStatusText').textContent();
+}
+
+export async function readToast(page) {
+  return page.locator('#toastMessage').textContent();
+}
+
+export async function readStorage(page, key) {
+  return page.evaluate((k) => localStorage.getItem(k), key);
+}
+
+export async function storageKeys(page) {
+  return page.evaluate(() => Object.keys(localStorage).sort());
+}
+
+export async function errorCount(page) {
+  return page.evaluate(() => {
+    const el = document.getElementById('statusErrorText');
+    const m = /^(\d+)/.exec(el.textContent || '');
+    return m ? Number(m[1]) : 0;
+  });
+}
+
+/** Run a cell with the real run button. */
+export async function runCell(page, cellIndex) {
+  await page.locator('.notebook-cell').nth(cellIndex).locator('.cell-run-btn').click();
+}
+
+/** Open the command palette and execute the first command matching `query`. */
+export async function runPaletteCommand(page, query) {
+  await page.keyboard.press('F1');
+  await page.waitForSelector('#commandPaletteModal.show');
+  await page.fill('#cmdPaletteInput', query);
+  await page.waitForTimeout(80);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#commandPaletteModal', { state: 'visible', timeout: 5000 }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs + downloads
+// ---------------------------------------------------------------------------
+export function armDialog(page, action) {
+  const log = [];
+  page.on('dialog', async (d) => {
+    log.push(d.message());
+    if (action === 'accept') await d.accept();
+    else await d.dismiss();
+  });
+  return log;
+}
+
+export function trackDownloads(page) {
+  const list = [];
+  page.on('download', (d) => list.push(d));
+  return list;
+}
+
+export async function captureDownload(page, trigger) {
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), trigger()]);
+  const bytes = await fsReadFile(await download.path());
+  return {
+    name: download.suggestedFilename(),
+    bytes: bytes.toString('utf8'),
+    rawLength: bytes.length,
+  };
+}
+
+/** Read the bytes of an already-captured download object. */
+export async function readDownloadBytes(download) {
+  const bytes = await fsReadFile(await download.path());
+  return bytes.toString('utf8');
+}
+
+export async function waitForTimeoutMs(page, ms) {
+  await page.waitForTimeout(ms);
+}
+
+// ---------------------------------------------------------------------------
+// API-boundary double: File System Access save picker + writable (labeled).
+// mode: 'ok' | 'cancel' (picker AbortError) | 'fail' (write failure)
+// ---------------------------------------------------------------------------
+export const SAVE_DOUBLE_SCRIPT = `
+  // API-boundary double (File System Access picker/writable) — labeled per Phase 1 rules.
+  window.__nbTest = { pickerCalls: 0, writableChunks: [], mode: 'ok', closeCalled: false };
+  window.showSaveFilePicker = async function(opts) {
+    window.__nbTest.pickerCalls++;
+    window.__nbTest.suggestedName = opts && opts.suggestedName;
+    if (window.__nbTest.mode === 'cancel') {
+      const e = new Error('user cancelled the picker');
+      e.name = 'AbortError';
+      throw e;
+    }
+    return {
+      name: 'chosen.nb',
+      createWritable: async function() {
+        const chunks = window.__nbTest.writableChunks;
+        return {
+          write: async function(data) { chunks.push(String(data)); },
+          close: async function() {
+            window.__nbTest.closeCalled = true;
+            if (window.__nbTest.holdClose) await window.__nbTest.holdClose.promise;
+            if (window.__nbTest.mode === 'fail') {
+              const e = new Error('disk write failed');
+              throw e;
+            }
+          },
+        };
+      },
+    };
+  };
+`;
+
+/** Install the save double and optionally arm the close-hold before app boot. */
+export async function installSaveDouble(page) {
+  await page.addInitScript(SAVE_DOUBLE_SCRIPT);
+}
+
+export async function holdNativeClose(page) {
+  await page.evaluate(() => {
+    let resolve;
+    const promise = new Promise((r) => { resolve = r; });
+    window.__nbTest.holdClose = { promise, resolve };
+  });
+}
+
+export async function releaseNativeClose(page) {
+  await page.evaluate(() => {
+    if (window.__nbTest && window.__nbTest.holdClose) {
+      window.__nbTest.holdClose.resolve();
+      window.__nbTest.holdClose = null;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// API-boundary double: File System Access open picker (labeled).
+// Set contents/name, then click the real Open button.
+// ---------------------------------------------------------------------------
+export const OPEN_DOUBLE_SCRIPT = `
+  // API-boundary double (File System Access open picker) — labeled per Phase 1 rules.
+  window.__nbTestOpen = { calls: 0, name: 'fixture.nb', contents: '' };
+  window.showOpenFilePicker = async function() {
+    window.__nbTestOpen.calls++;
+    const file = new File([window.__nbTestOpen.contents], window.__nbTestOpen.name, { type: 'application/json' });
+    return [{ name: file.name, getFile: async () => file }];
+  };
+`;
+
+export async function installOpenDouble(page) {
+  await page.addInitScript(OPEN_DOUBLE_SCRIPT);
+}
+
+// ---------------------------------------------------------------------------
+// API-boundary double: localStorage quota denial for np_notebook_state (labeled).
+// ---------------------------------------------------------------------------
+export const QUOTA_DOUBLE_SCRIPT = `
+  // API-boundary double (localStorage quota denial) — labeled per Phase 1 rules.
+  const origSetItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function(key, value) {
+    if (key === 'np_notebook_state') {
+      const e = new Error('setItem quota exceeded for np_notebook_state');
+      e.name = 'QuotaExceededError';
+      throw e;
+    }
+    return origSetItem.call(this, key, value);
+  };
+`;
+
+export async function installQuotaDouble(page) {
+  await page.addInitScript(QUOTA_DOUBLE_SCRIPT);
+}
+
+// ---------------------------------------------------------------------------
+// API-boundary double: suppress the native save picker entirely so the
+// toolbar Save exercises the download-fallback path (labeled).
+// ---------------------------------------------------------------------------
+export const NO_PICKER_SCRIPT = `
+  // API-boundary double (remove File System Access API) — labeled per Phase 1 rules.
+  try { delete window.showSaveFilePicker; } catch (e) {}
+  try { delete window.showOpenFilePicker; } catch (e) {}
+`;
+
+export async function installNoPicker(page) {
+  await page.addInitScript(NO_PICKER_SCRIPT);
+}
+
+export const AUTOSAVE_WAIT_MS = 950;

@@ -1,0 +1,608 @@
+// Phase 1 persistence/close/switch/recovery/native-save regression matrix.
+// Matrix IDs refer to docs/Notebook_Studio_Phase1_Coder_Handoff.md §7.
+
+import { test, expect } from '@playwright/test';
+import * as h from './helpers.js';
+
+const ORIGINS = ['file', 'http'];
+
+for (const origin of ORIGINS) {
+  test.describe(`phase1-persistence @${origin}`, () => {
+    let appUrl;
+
+    test.beforeAll(async () => {
+      await h.startHttpServer();
+      appUrl = h.getAppUrl(origin);
+    });
+
+    // -------------------------------------------------------------------
+    // N05: exports must read live editor content (N1-01..N1-04, N1-06, N1-07)
+    // -------------------------------------------------------------------
+    test('N1-01 Export JSON contains the live edited text', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH-EDIT-JSON');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      expect(dl.name).toBe('alpha.json');
+      const parsed = JSON.parse(dl.bytes);
+      expect(parsed.cells[1].content).toBe('FRESH-EDIT-JSON');
+      expect(dl.bytes.includes('// alpha js')).toBe(false);
+      mon.expectNone();
+    });
+
+    test('N1-02 Export Markdown contains the live edited text inside the fence', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH-EDIT-MD');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportMarkdown');
+      });
+      expect(dl.name).toBe('alpha.md');
+      expect(dl.bytes).toContain('# alpha.nb');
+      expect(dl.bytes).toContain('```javascript\nFRESH-EDIT-MD\n```');
+      expect(dl.bytes.includes('const a = 1')).toBe(false);
+      mon.expectNone();
+    });
+
+    test('N1-03 Export HTML escapes and contains the live edited text', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH <b>EDIT</b>-HTML');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportHtml');
+      });
+      expect(dl.name).toBe('alpha-export.html');
+      expect(dl.bytes).toContain('FRESH &lt;b&gt;EDIT&lt;/b&gt;-HTML');
+      expect(dl.bytes.includes('<b>EDIT</b>')).toBe(false);
+      expect(dl.bytes.includes('const a = 1')).toBe(false);
+      mon.expectNone();
+    });
+
+    test('N1-04 Export Jupyter joins source to the live edited text', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH-EDIT-JPY');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportIpynb');
+      });
+      expect(dl.name).toBe('alpha.ipynb');
+      const parsed = JSON.parse(dl.bytes);
+      expect(parsed.cells[1].source.join('')).toBe('FRESH-EDIT-JPY');
+      expect(parsed.cells[0].cell_type).toBe('markdown');
+      expect(dl.bytes.includes('const a = 1')).toBe(false);
+      mon.expectNone();
+    });
+
+    test('N1-06 exports are per-notebook with no cross-tab contamination', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+
+      // Edit tab B (beta), switch back to A (alpha), edit A.
+      await h.switchToTab(page, 1);
+      await h.editCell(page, 0, 'BETA-EDIT');
+      await h.switchToTab(page, 0);
+      await h.editCell(page, 1, 'ALPHA-EDIT');
+
+      const dlA = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      expect(dlA.name).toBe('alpha.json');
+      const parsedA = JSON.parse(dlA.bytes);
+      expect(parsedA.cells[1].content).toBe('ALPHA-EDIT');
+      expect(parsedA.name).toBe('alpha.nb');
+
+      await h.switchToTab(page, 1);
+      const dlB = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      expect(dlB.name).toBe('beta.json');
+      const parsedB = JSON.parse(dlB.bytes);
+      expect(parsedB.cells[0].content).toBe('BETA-EDIT');
+      expect(parsedB.name).toBe('beta.nb');
+      expect(dlB.bytes.includes('ALPHA-EDIT')).toBe(false);
+      expect(dlA.bytes.includes('BETA-EDIT')).toBe(false);
+      mon.expectNone();
+    });
+
+    test('N1-07 repeated exports of the same snapshot are byte-identical', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH-EDIT-SAME');
+      const first = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      const second = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      expect(second.bytes).toBe(first.bytes);
+      expect(second.name).toBe(first.name);
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // N05 + P01: toolbar Save fallback download (N1-05)
+    // -------------------------------------------------------------------
+    test('N1-05 toolbar Save fallback writes the edited .nb with the same name', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      // API-boundary double (labeled): remove the File System Access API so the
+      // real fallback path runs; allowed per the Phase 1 picker/denial rules.
+      await h.installNoPicker(page);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FRESH-SAVE-TEXT');
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnSaveNotebook');
+      });
+      expect(dl.name).toBe('solo.nb');
+      const parsed = JSON.parse(dl.bytes);
+      expect(parsed.cells[1].content).toBe('FRESH-SAVE-TEXT');
+      const toast = await h.readToast(page);
+      expect(toast).toContain('downloaded');
+      expect(toast.includes('directly to disk')).toBe(false);
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // N11: honest persistence + autosave (N1-08, N1-09, N1-10)
+    // -------------------------------------------------------------------
+    test('N1-08 autosave persists edits past the debounce and survives reload', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'AUTOSAVED-TEXT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      const stored = await h.readStorage(page, 'np_notebook_state');
+      expect(stored).toContain('AUTOSAVED-TEXT');
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.getCellContent(page, 1)).toBe('AUTOSAVED-TEXT');
+      mon.expectNone();
+    });
+
+    test('N1-09 pagehide flush persists edits made right before reload', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'FLUSHED-TEXT');
+      await page.reload(); // reload happens before the autosave debounce fires
+      await h.waitForApp(page);
+      const stored = await h.readStorage(page, 'np_notebook_state');
+      expect(stored).toContain('FLUSHED-TEXT');
+      expect(await h.getCellContent(page, 1)).toBe('FLUSHED-TEXT');
+      mon.expectNone();
+    });
+
+    test('N1-10 quota failure keeps dirty status, payload and export path intact', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const seeded = JSON.stringify(h.soloWorkspace());
+      // Seed FIRST, then install the API-boundary double (labeled): localStorage
+      // quota denial for the state key. Init scripts run in add order.
+      await h.seedStorage(page, { np_notebook_state: seeded });
+      await h.installQuotaDouble(page);
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'QUOTA-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Unsaved changes');
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      const toast = await h.readToast(page);
+      expect(toast.toLowerCase()).toContain('save failed');
+      // Previous stored payload untouched.
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(seeded);
+      // Export still works from the live editor.
+      const dl = await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      });
+      expect(JSON.parse(dl.bytes).cells[1].content).toBe('QUOTA-EDIT');
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // N11: corrupt-storage recovery (N1-11..N1-14)
+    // -------------------------------------------------------------------
+    test('N1-11 corrupt state enters recovery, preserves raw, survives reload', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const corrupt = '{corrupt-notebook-data-not-json';
+      await h.seedStorage(page, { np_notebook_state: corrupt });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(corrupt);
+      const envelopeRaw = await h.readStorage(page, 'np_notebook_state_recovery');
+      expect(envelopeRaw).not.toBeNull();
+      const envelope = JSON.parse(envelopeRaw);
+      expect(envelope.raw).toBe(corrupt);
+      expect(envelope.reason).toBe('parse_error');
+      expect(envelope.capturedAt).toBeTruthy();
+      expect(await h.tabCount(page)).toBeGreaterThanOrEqual(1);
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+      const envelope2 = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope2.raw).toBe(corrupt);
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(corrupt);
+      mon.expectNone();
+    });
+
+    test('N1-12 recovery backup download equals raw; discard clears and resumes saving', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const corrupt = '{"notebooks": [truncated';
+      await h.seedStorage(page, { np_notebook_state: corrupt });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.readStatus(page)).toContain('Recovery mode');
+
+      // Download the exact preserved raw bytes.
+      const dl = await h.captureDownload(page, async () => {
+        await h.runPaletteCommand(page, 'download recovery');
+      });
+      expect(dl.name.startsWith('notebook-studio-storage-recovery-')).toBe(true);
+      expect(dl.bytes).toBe(corrupt);
+
+      // Discard with explicit confirmation.
+      const dialogs = h.armDialog(page, 'accept');
+      await h.runPaletteCommand(page, 'discard');
+      expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('Discard');
+      await page.waitForTimeout(200);
+      const stateNow = await h.readStorage(page, 'np_notebook_state');
+      expect(stateNow).not.toBeNull();
+      const parsedState = JSON.parse(stateNow);
+      expect(Array.isArray(parsedState.notebooks)).toBe(true);
+      expect(parsedState.notebooks.length).toBeGreaterThanOrEqual(1);
+      expect(await h.readStorage(page, 'np_notebook_state_recovery')).toBeNull();
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+
+      // Normal saving continues and survives reload.
+      await h.editCell(page, 0, 'AFTER-DISCARD-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.getCellContent(page, 0)).toBe('AFTER-DISCARD-EDIT');
+      mon.expectNone();
+    });
+
+    test('N1-13 partially invalid state repairs, preserves raw, keeps saving', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const payload = JSON.stringify({
+        activeId: 'ok1',
+        notebooks: [
+          { id: 'ok1', name: 'good.nb', cells: [{ id: 'g1', type: 'code', language: 'javascript', content: 'GOOD-CONTENT', executionCount: null }] },
+          { id: 'bad1', name: 'bad.nb', cells: 'not-an-array' },
+          { id: 'mix1', name: 'mixed.nb', cells: [42, { id: 'm1', type: 'code', language: 'javascript', content: 'MIXED-CONTENT', executionCount: null }] },
+        ],
+      });
+      await h.seedStorage(page, { np_notebook_state: payload });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      // The valid notebooks load; the invalid notebook and cell are dropped.
+      expect(await h.tabCount(page)).toBe(2);
+      const names = await h.tabNames(page);
+      expect(names).toContain('good.nb');
+      expect(names).toContain('mixed.nb');
+      expect(names).not.toContain('bad.nb');
+      // raw preserved in the recovery key, no full recovery mode.
+      const envelope = JSON.parse(await h.readStorage(page, 'np_notebook_state_recovery'));
+      expect(envelope.raw).toBe(payload);
+      expect(envelope.reason).toBe('repaired');
+      expect(await h.readStatus(page)).not.toContain('Recovery mode');
+      expect(await h.errorCount(page)).toBeGreaterThan(0);
+      // Normal saving continues.
+      await h.editCell(page, 0, 'REPAIRED-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      expect(await h.readStatus(page)).toBe('Saved to browser');
+      expect(await h.readStorage(page, 'np_notebook_state')).toContain('REPAIRED-EDIT');
+      mon.expectNone();
+    });
+
+    test('N1-14 legacy payload without schemaVersion loads unchanged', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('alpha.nb');
+      expect(await h.getCellContent(page, 0)).toBe('# Alpha\n\nAlpha doc.');
+      expect(await h.getCellContent(page, 1)).toBe('// alpha js\nconst a = 1;');
+      await h.switchToTab(page, 1);
+      expect(await h.getCellContent(page, 0)).toBe('# beta py\nprint("hi")');
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // N04: close and switch behavior (N1-15..N1-18)
+    // -------------------------------------------------------------------
+    test('N1-15 close dirty active notebook — cancel keeps everything', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'KEPT-EDIT');
+      const before = await h.readStorage(page, 'np_notebook_state');
+      const dialogs = h.armDialog(page, 'dismiss');
+      await h.closeTab(page, 0);
+      expect(dialogs.length).toBe(1);
+      expect(await h.tabCount(page)).toBe(2);
+      expect(await h.activeTabName(page)).toBe('alpha.nb');
+      expect(await h.getCellContent(page, 1)).toBe('KEPT-EDIT');
+      expect(await h.readStorage(page, 'np_notebook_state')).toBe(before);
+      mon.expectNone();
+    });
+
+    test('N1-16 close dirty active notebook — accept removes it and persists', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'DISCARDED-EDIT');
+      const dialogs = h.armDialog(page, 'accept');
+      await h.closeTab(page, 0);
+      expect(dialogs.length).toBe(1);
+      await page.waitForTimeout(150);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      expect(await h.getCellContent(page, 0)).toBe('# beta py\nprint("hi")');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(1);
+      expect(stored.notebooks[0].name).toBe('beta.nb');
+      mon.expectNone();
+    });
+
+    test('N1-17 close inactive notebook — no prompt, active edits retained', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 1, 'ACTIVE-KEPT-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS); // settle autosave; the active edit is saved
+      await h.editCell(page, 1, 'ACTIVE-KEPT-EDIT-2');
+      const dialogs = h.armDialog(page, 'accept'); // would accept if wrongly prompted
+      await h.closeTab(page, 1); // close inactive beta
+      await page.waitForTimeout(150);
+      expect(dialogs.length).toBe(0);
+      expect(await h.tabCount(page)).toBe(1);
+      expect(await h.activeTabName(page)).toBe('alpha.nb');
+      expect(await h.getCellContent(page, 1)).toBe('ACTIVE-KEPT-EDIT-2');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(1);
+      expect(stored.notebooks[0].cells[1].content).toBe('ACTIVE-KEPT-EDIT-2');
+      mon.expectNone();
+    });
+
+    test('N1-18 edits in both tabs persist across switching and reload', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+      await h.editCell(page, 0, 'ALPHA-TAB-EDIT');
+      await h.switchToTab(page, 1);
+      await h.editCell(page, 0, 'BETA-TAB-EDIT');
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      await page.reload();
+      await h.waitForApp(page);
+      expect(await h.activeTabName(page)).toBe('beta.nb');
+      expect(await h.getCellContent(page, 0)).toBe('BETA-TAB-EDIT');
+      await h.switchToTab(page, 0);
+      expect(await h.getCellContent(page, 0)).toBe('ALPHA-TAB-EDIT');
+      mon.expectNone();
+    });
+
+    // -------------------------------------------------------------------
+    // D001: native save races (N1-27..N1-29), with labeled picker doubles
+    // -------------------------------------------------------------------
+    test.describe('native save races', () => {
+      test('N1-27 Save As pending, switch tab, finish — handle binds to original notebook', async ({ page }) => {
+        const mon = h.trackErrors(page, origin);
+        // API-boundary double (labeled): File System Access save picker + writable.
+        await h.installSaveDouble(page);
+        await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+        await page.goto(appUrl);
+        await h.waitForApp(page);
+        await h.holdNativeClose(page);
+        await h.runPaletteCommand(page, 'save notebook as');
+        await page.waitForFunction(() => window.__nbTest.closeCalled === true, null, { timeout: 5000 });
+        // Switch tabs while the disk write is pending.
+        await h.switchToTab(page, 1);
+        await h.releaseNativeClose(page);
+        await page.waitForTimeout(300);
+        // The write contains the original alpha snapshot.
+        const chunk0 = await page.evaluate(() => window.__nbTest.writableChunks[0]);
+        expect(chunk0).toBeTruthy();
+        expect(chunk0).toContain('// alpha js');
+        expect(chunk0.includes('# beta py')).toBe(false);
+        // The captured notebook got the chosen name; the new active one is untouched.
+        const names = await h.tabNames(page);
+        expect(names).toContain('chosen.nb');
+        expect(names).toContain('beta.nb');
+        expect(await h.activeTabName(page)).toBe('beta.nb');
+        const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+        expect(stored.notebooks.find((n) => n.id === 'nbA').name).toBe('chosen.nb');
+        expect(stored.notebooks.find((n) => n.id === 'nbB').name).toBe('beta.nb');
+        // A later Ctrl+S on the original notebook reuses the handle (no second picker).
+        await h.switchToTab(page, 0);
+        await page.keyboard.press('Control+s');
+        await page.waitForTimeout(400);
+        expect(await page.evaluate(() => window.__nbTest.pickerCalls)).toBe(1);
+        expect(await page.evaluate(() => window.__nbTest.writableChunks.length)).toBe(2);
+        mon.expectNone();
+      });
+
+      test('N1-28 edit during pending write — browser status stays honest', async ({ page }) => {
+        const mon = h.trackErrors(page, origin);
+        // API-boundary double (labeled): File System Access save picker + writable.
+        await h.installSaveDouble(page);
+        await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+        await page.goto(appUrl);
+        await h.waitForApp(page);
+        await h.holdNativeClose(page);
+        await h.runPaletteCommand(page, 'save notebook as');
+        await page.waitForFunction(() => window.__nbTest.closeCalled === true, null, { timeout: 5000 });
+        // Edit while the write is pending.
+        await h.editCell(page, 1, 'NEWER-EDIT-DURING-WRITE');
+        expect(await h.readStatus(page)).toBe('Unsaved changes');
+        await h.releaseNativeClose(page);
+        await page.waitForTimeout(300);
+        // Disk holds the older snapshot; browser holds the newer text.
+        const chunk0 = await page.evaluate(() => window.__nbTest.writableChunks[0]);
+        expect(chunk0.includes('NEWER-EDIT-DURING-WRITE')).toBe(false);
+        expect(await h.readStorage(page, 'np_notebook_state')).toContain('NEWER-EDIT-DURING-WRITE');
+        expect(await h.readStatus(page)).toBe('Saved to browser');
+        const toast = await h.readToast(page);
+        expect(toast).toContain('newer edits');
+        mon.expectNone();
+      });
+
+      test('N1-29a picker AbortError — silent cancel, no download, no state change', async ({ page }) => {
+        const mon = h.trackErrors(page, origin);
+        // API-boundary double (labeled): picker throws AbortError.
+        await h.installSaveDouble(page);
+        await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.soloWorkspace()) });
+        await page.goto(appUrl);
+        await h.waitForApp(page);
+        const before = await h.readStorage(page, 'np_notebook_state');
+        const downloads = h.trackDownloads(page);
+        await page.evaluate(() => { window.__nbTest.mode = 'cancel'; });
+        await h.runPaletteCommand(page, 'save notebook as');
+        await page.waitForTimeout(500);
+        expect(await page.evaluate(() => window.__nbTest.pickerCalls)).toBe(1);
+        expect(downloads).toHaveLength(0);
+        expect(await h.readStorage(page, 'np_notebook_state')).toBe(before);
+        const toast = await h.readToast(page);
+        expect(toast.includes('directly to disk')).toBe(false);
+        expect(toast.includes('downloaded')).toBe(false);
+        mon.expectNone();
+      });
+
+      test('N1-29b write failure after tab switch — fallback uses captured snapshot', async ({ page }) => {
+        const mon = h.trackErrors(page, origin);
+        // API-boundary double (labeled): writable.close() fails after the switch.
+        await h.installSaveDouble(page);
+        await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+        await page.goto(appUrl);
+        await h.waitForApp(page);
+        await page.evaluate(() => { window.__nbTest.mode = 'fail'; });
+        const downloads = h.trackDownloads(page);
+        await h.runPaletteCommand(page, 'save notebook as');
+        await page.waitForFunction(() => window.__nbTest.closeCalled === true, null, { timeout: 5000 });
+        // Switch tabs, then let the write fail.
+        await h.switchToTab(page, 1);
+        await page.waitForTimeout(800);
+        expect(downloads).toHaveLength(1);
+        const dl = downloads[0];
+        expect(dl.suggestedFilename()).toBe('alpha.nb');
+        const bytes = await h.readDownloadBytes(dl);
+        const parsed = JSON.parse(bytes);
+        expect(parsed.name).toBe('alpha.nb');
+        expect(parsed.cells[1].content).toBe('// alpha js\nconst a = 1;');
+        expect(bytes.includes('# beta py')).toBe(false);
+        // The failing save must not have renamed the original notebook.
+        const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+        expect(stored.notebooks.find((n) => n.id === 'nbA').name).toBe('alpha.nb');
+        mon.expectNone();
+      });
+    });
+
+    // -------------------------------------------------------------------
+    // N1-30 regression smoke
+    // -------------------------------------------------------------------
+    test('N1-30 regression smoke: run/render/structure/palette/theme/transfer', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const solo = h.soloWorkspace();
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(solo),
+        // Seed a pending studio-bus transfer for the receive path (file:// has no
+        // cross-page BroadcastChannel guarantee; HTTP covers the live-bus path).
+        gemini_studio_transfer_queue_v1: JSON.stringify([{
+          id: 'tx-smoke-1',
+          targetApp: 'notebook',
+          title: 'transferred.txt',
+          language: 'javascript',
+          content: '// TRANSFERRED-CELL-CONTENT',
+          timestamp: Date.now(),
+        }]),
+      });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+
+      // Incoming transfer appended a cell and scrolled it into view.
+      await page.waitForFunction(() => document.querySelectorAll('.notebook-cell').length >= 3, null, { timeout: 5000 });
+      expect(await h.cellCount(page)).toBe(3);
+      expect(await h.getCellContent(page, 2)).toBe('// TRANSFERRED-CELL-CONTENT');
+
+      // Run a JavaScript cell.
+      await h.runCell(page, 1);
+      await page.waitForTimeout(400);
+      const out1 = await page.locator('.notebook-cell').nth(1).locator('.cell-output').textContent();
+      expect(out1).toContain('2');
+
+      // Render a Markdown cell.
+      await h.runCell(page, 0);
+      await page.waitForTimeout(250);
+      await expect(page.locator('.notebook-cell').nth(0).locator('.markdown-rendered-view h1')).toHaveText('Solo');
+
+      // Add a cell between cells.
+      await page.locator('.between-cell-adder').first().locator('.btn-add-mini[data-lang="python"]').click();
+      await page.waitForTimeout(200);
+      expect(await h.cellCount(page)).toBe(4);
+      expect(await h.cellLanguage(page, 1)).toBe('python');
+
+      // Move the new cell down.
+      await page.locator('.notebook-cell').nth(1).locator('.cell-action-btn[data-action="move-down"]').click();
+      await page.waitForTimeout(200);
+      expect(await h.cellLanguage(page, 1)).toBe('javascript');
+      expect(await h.cellLanguage(page, 2)).toBe('python');
+
+      // Delete a cell.
+      await page.locator('.notebook-cell').nth(2).locator('.cell-action-btn[data-action="delete"]').click();
+      await page.waitForTimeout(200);
+      expect(await h.cellCount(page)).toBe(3);
+
+      // Command palette: toggle theme via palette.
+      const themeBefore = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+      await h.runPaletteCommand(page, 'theme');
+      await page.waitForTimeout(150);
+      const themeAfter = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+      expect(themeAfter).not.toBe(themeBefore);
+      expect(await h.readStorage(page, 'np_theme')).toBe(themeAfter);
+
+      // Layout width toggle persists.
+      await page.click('#btnToggleWidth');
+      await page.waitForTimeout(150);
+      expect(await h.readStorage(page, 'np_layout_width')).toBe('centered');
+
+      // Storage keys unchanged (no output persistence, no new np_ keys).
+      const keys = await h.storageKeys(page);
+      const npKeys = keys.filter((k) => k.startsWith('np_'));
+      expect(npKeys.sort()).toEqual(['np_layout_width', 'np_notebook_state', 'np_theme']);
+      mon.expectNone();
+    });
+  });
+}
