@@ -662,6 +662,26 @@
     display: block;
   }
 
+  /* CSS Preview Container (N02: isolated, scriptless, CSP-restricted iframe) */
+  .css-preview-frame {
+    width: 100%;
+    height: 180px;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    background: #ffffff;
+    display: block;
+  }
+
+  /* Restore placeholder for HTML previews (N03 compatibility change) */
+  .output-html-placeholder {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    padding: 8px 10px;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    background: var(--bg-surface);
+  }
+
   /* Markdown Cell Rendered View */
   .markdown-rendered-view {
     padding: 12px 18px;
@@ -1451,7 +1471,9 @@
     renderErrorLogUI();
   }
 
-  window.dismissError = function(id) {
+  // N14: internal helper (no window exposure — rows use delegated data-*
+  // events, never inline onclick handlers).
+  function dismissError(id) {
     errorLogs = errorLogs.filter(function(e) { return e.id !== id; });
     renderErrorLogUI();
   };
@@ -1470,11 +1492,32 @@
     drawer.style.display = shouldOpen ? 'flex' : 'none';
   }
 
-  window.copyErrorText = function(text) {
+  // N14: internal helper (no window exposure — copy is reached through the
+  // delegated data-error-action listener below).
+  function copyErrorText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function() { showToast('Error copied to clipboard'); });
     }
-  };
+  }
+
+  // N14: one delegated listener for the copy/dismiss buttons. Rows carry only
+  // data-* attributes and textContent — no message is ever interpolated into
+  // JavaScript or markup.
+  (function registerErrorLogDelegation() {
+    const listEl = document.getElementById('errorLogList');
+    if (!listEl) return;
+    listEl.addEventListener('click', function(e) {
+      const btn = e.target && e.target.closest ? e.target.closest('button[data-error-action]') : null;
+      if (!btn) return;
+      const id = btn.getAttribute('data-error-id');
+      if (btn.getAttribute('data-error-action') === 'copy') {
+        const item = errorLogs.find(function(x) { return x.id === id; });
+        if (item) copyErrorText(item.message);
+      } else if (btn.getAttribute('data-error-action') === 'dismiss') {
+        dismissError(id);
+      }
+    });
+  })();
 
   function renderErrorLogUI() {
     const indicator = document.getElementById('statusErrorIndicator');
@@ -1511,22 +1554,69 @@
         listEl.innerHTML = '';
       } else {
         emptyEl.style.display = 'none';
-        listEl.innerHTML = errorLogs.map(function(item) {
-          const sourceClass = (item.source || '').toLowerCase();
-          const countPill = item.count > 1 ? '<span style="background:var(--bg-panel); border:1px solid var(--border); border-radius:999px; padding:0 5px; font-size:10px; font-weight:700; margin-left:4px;">×' + item.count + '</span>' : '';
-          const escapedSnippet = item.snippet ? escapeHtml(item.snippet.slice(0, 100)) + (item.snippet.length > 100 ? '...' : '') : '';
-          const copyMsg = item.message.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
-          return '<div class="error-log-row">' +
-            '<span class="error-log-time">' + escapeHtml(item.time) + '</span>' +
-            '<span class="error-log-tag ' + escapeHtml(sourceClass) + '">' + escapeHtml(item.source) + '</span>' +
-            '<div class="error-log-msg">' +
-              '<span>' + escapeHtml(item.message) + '</span>' + countPill +
-              (escapedSnippet ? '<div style="opacity:0.75; font-size:10.5px; margin-top:2px;">' + escapedSnippet + '</div>' : '') +
-            '</div>' +
-            '<button class="error-log-copy-btn" onclick="copyErrorText(\'' + copyMsg + '\')" title="Copy Error Message">📋</button>' +
-            '<button class="error-log-dismiss-btn" onclick="dismissError(\'' + item.id + '\')" title="Dismiss">✕</button>' +
-          '</div>';
-        }).join('');
+        // N14: rows are built exclusively with DOM APIs and textContent —
+        // data-only rows, no inline onclick, no message interpolation.
+        listEl.innerHTML = '';
+        errorLogs.forEach(function(item) {
+          const sourceClass = String(item.source || 'General').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'general';
+          const row = document.createElement('div');
+          row.className = 'error-log-row';
+
+          const timeEl = document.createElement('span');
+          timeEl.className = 'error-log-time';
+          timeEl.textContent = item.time;
+          row.appendChild(timeEl);
+
+          const tagEl = document.createElement('span');
+          tagEl.className = 'error-log-tag ' + sourceClass;
+          tagEl.textContent = item.source;
+          row.appendChild(tagEl);
+
+          const msgWrap = document.createElement('div');
+          msgWrap.className = 'error-log-msg';
+          const msgEl = document.createElement('span');
+          msgEl.textContent = item.message;
+          msgWrap.appendChild(msgEl);
+          if (item.count > 1) {
+            const pill = document.createElement('span');
+            pill.style.background = 'var(--bg-panel)';
+            pill.style.border = '1px solid var(--border)';
+            pill.style.borderRadius = '999px';
+            pill.style.padding = '0 5px';
+            pill.style.fontSize = '10px';
+            pill.style.fontWeight = '700';
+            pill.style.marginLeft = '4px';
+            pill.textContent = '\u00d7' + item.count;
+            msgWrap.appendChild(pill);
+          }
+          if (item.snippet) {
+            const snippetEl = document.createElement('div');
+            snippetEl.style.opacity = '0.75';
+            snippetEl.style.fontSize = '10.5px';
+            snippetEl.style.marginTop = '2px';
+            snippetEl.textContent = item.snippet.slice(0, 100) + (item.snippet.length > 100 ? '...' : '');
+            msgWrap.appendChild(snippetEl);
+          }
+          row.appendChild(msgWrap);
+
+          const copyBtn = document.createElement('button');
+          copyBtn.className = 'error-log-copy-btn';
+          copyBtn.setAttribute('data-error-action', 'copy');
+          copyBtn.setAttribute('data-error-id', item.id);
+          copyBtn.title = 'Copy Error Message';
+          copyBtn.textContent = '\ud83d\udccb';
+          row.appendChild(copyBtn);
+
+          const dismissBtn = document.createElement('button');
+          dismissBtn.className = 'error-log-dismiss-btn';
+          dismissBtn.setAttribute('data-error-action', 'dismiss');
+          dismissBtn.setAttribute('data-error-id', item.id);
+          dismissBtn.title = 'Dismiss';
+          dismissBtn.textContent = '\u2715';
+          row.appendChild(dismissBtn);
+
+          listEl.appendChild(row);
+        });
 
         if (bodyEl) bodyEl.scrollTop = bodyEl.scrollHeight;
       }
@@ -1587,13 +1677,13 @@
         bannerText.textContent = 'Compiling WebAssembly modules...';
         pyodideInstance = await loadPyodide({
           stdout: function(text) {
-            if (activeExecutingCellOutput) {
-              appendCellOutput(activeExecutingCellOutput, text, 'stdout');
+            if (activeOutputSink) {
+              activeOutputSink.append(text, 'stdout');
             }
           },
           stderr: function(text) {
-            if (activeExecutingCellOutput) {
-              appendCellOutput(activeExecutingCellOutput, text, 'stderr');
+            if (activeOutputSink) {
+              activeOutputSink.append(text, 'stderr');
             }
           }
         });
@@ -1618,14 +1708,302 @@
     return pyodideLoadingPromise;
   }
 
-  let activeExecutingCellOutput = null;
+  let activeOutputSink = null; // N03: output-sink reference ({ append, add }) during a Python run
 
   function appendCellOutput(container, text, type) {
     if (!container) return;
     const div = document.createElement('div');
-    div.className = 'output-line output-' + type;
+    div.className = 'output-line output-' + validTone(type);
     div.textContent = text;
     container.appendChild(div);
+  }
+
+  // --------------------------------------------------------------------------
+  // Structured output renderer (Phase 2 P2-A, N03)
+  //
+  // Rendered output is stored as a transient, structured `cell.outputModel`
+  // ({ blocks: Block[] }) — never as rendered HTML. One renderer
+  // (renderOutputBlock / renderOutputBlocks) is used for live execution AND
+  // restore; blocks are built only from strings/data the producers already
+  // own (never from outputEl.innerHTML). DOM APIs + textContent everywhere;
+  // the only innerHTML writes are (a) clearing the box and (b) sanitized
+  // Markdown after sanitizeMarkdownHtml() returns a string.
+  // --------------------------------------------------------------------------
+
+  const OUTPUT_TONES = ['stdout', 'stderr', 'error', 'return'];
+
+  function validTone(tone) {
+    return OUTPUT_TONES.indexOf(tone) !== -1 ? tone : 'stdout';
+  }
+
+  const PNG_DATA_URI_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+
+  /** Shared fail-closed Markdown sanitizer (production, restore and export). */
+  function sanitizeMarkdownHtml(html) {
+    if (typeof DOMPurify === 'undefined' || !DOMPurify ||
+        typeof DOMPurify.sanitize !== 'function') return null;
+    try {
+      const safe = DOMPurify.sanitize(String(html), {
+        FORBID_TAGS: ['style', 'link', 'meta', 'base', 'iframe', 'object', 'embed',
+                      'form', 'input', 'button', 'textarea', 'select', 'option'],
+        FORBID_ATTR: ['style', 'srcdoc'],
+        ALLOW_DATA_ATTR: false
+      });
+      return typeof safe === 'string' ? safe : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /** Neutralize a nested </style terminator before srcdoc insertion. */
+  function neutralizeStyleEnd(css) {
+    return String(css).replace(/<\/style/gi, '<\\/style');
+  }
+
+  /**
+   * Streaming/structured output collector for one Run. Producers push blocks
+   * they build from their own data; every block is rendered immediately.
+   */
+  function createOutputContext(outputEl, inst) {
+    const blocks = [];
+    return {
+      blocks: blocks,
+      append: function(text, tone) {
+        const block = { type: 'line', text: String(text), tone: validTone(tone) };
+        blocks.push(block);
+        renderOutputBlock(outputEl, block, inst, true);
+      },
+      add: function(block) {
+        blocks.push(block);
+        renderOutputBlock(outputEl, block, inst, true);
+      }
+    };
+  }
+
+  /** Render one structured block (live execution and restore share this). */
+  function renderOutputBlock(outputEl, block, inst, live) {
+    if (!block || typeof block !== 'object') return;
+
+    if (block.type === 'line') {
+      appendCellOutput(outputEl, String(block.text), validTone(block.tone));
+      return;
+    }
+
+    if (block.type === 'table') {
+      if (!Array.isArray(block.columns) || !Array.isArray(block.rows)) return;
+      const table = document.createElement('table');
+      table.className = 'sql-result-table';
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      block.columns.forEach(function(col) {
+        const th = document.createElement('th');
+        th.textContent = col === null || col === undefined ? '' : String(col);
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      block.rows.forEach(function(row) {
+        if (!Array.isArray(row)) return;
+        const tr = document.createElement('tr');
+        row.forEach(function(val) {
+          const td = document.createElement('td');
+          td.textContent = val === null ? 'NULL' : String(val);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      outputEl.appendChild(table);
+      return;
+    }
+
+    if (block.type === 'plot') {
+      const src = typeof block.src === 'string' ? block.src : '';
+      if (!PNG_DATA_URI_RE.test(src)) return; // unvalidated URLs are skipped
+      const plotDiv = document.createElement('div');
+      plotDiv.className = 'output-plot';
+      const img = document.createElement('img');
+      img.src = src; // set only after the PNG data-URI check passes
+      plotDiv.appendChild(img);
+      outputEl.appendChild(plotDiv);
+      return;
+    }
+
+    if (block.type === 'markdown') {
+      const safe = sanitizeMarkdownHtml(typeof block.html === 'string' ? block.html : '');
+      if (safe === null) {
+        // Fail closed: never insert the original HTML.
+        appendCellOutput(outputEl, 'Markdown output withheld: HTML sanitizer unavailable.', 'error');
+        const pre = document.createElement('pre');
+        pre.textContent = typeof block.source === 'string' ? block.source : '';
+        outputEl.appendChild(pre);
+        return;
+      }
+      const view = document.createElement('div');
+      view.className = 'markdown-rendered-view';
+      view.title = 'Double-click to edit Markdown';
+      view.innerHTML = safe; // sanitized above by sanitizeMarkdownHtml()
+      view.ondblclick = function() {
+        if (inst && inst.card) {
+          const editorWrap = inst.card.querySelector('.cell-editor-wrap');
+          if (editorWrap) editorWrap.style.display = 'block';
+        }
+        if (inst && inst.editor) {
+          inst.editor.focus();
+          inst.editor.refresh();
+        }
+      };
+      outputEl.appendChild(view);
+      return;
+    }
+
+    if (block.type === 'raw') {
+      const pre = document.createElement('pre');
+      pre.textContent = String(block.text);
+      outputEl.appendChild(pre);
+      return;
+    }
+
+    if (block.type === 'formatted') {
+      const isYaml = block.language === 'yaml';
+      const header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.alignItems = 'center';
+      header.style.justifyContent = 'space-between';
+      header.style.marginBottom = '6px';
+      const label = document.createElement('span');
+      label.style.color = 'var(--success)';
+      label.style.fontWeight = '600';
+      label.textContent = isYaml ? '\u2713 Valid YAML' : '\u2713 Valid JSON';
+      header.appendChild(label);
+      if (isYaml) {
+        const note = document.createElement('span');
+        note.style.fontSize = '11px';
+        note.style.color = 'var(--text-muted)';
+        note.textContent = 'Converted JSON';
+        header.appendChild(note);
+      } else {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-sm';
+        btn.textContent = 'Format in Editor';
+        btn.onclick = function() {
+          if (inst && inst.editor) {
+            inst.editor.setValue(String(block.text));
+            showToast('JSON formatted in editor');
+          }
+        };
+        header.appendChild(btn);
+      }
+      outputEl.appendChild(header);
+      const pre = document.createElement('pre');
+      pre.style.margin = '0';
+      pre.style.overflowX = 'auto';
+      pre.textContent = String(block.text);
+      outputEl.appendChild(pre);
+      return;
+    }
+
+    if (block.type === 'html') {
+      if (!live) {
+        // Documented compatibility change: HTML previews are not re-created
+        // on restore — the user runs the cell again.
+        const ph = document.createElement('div');
+        ph.className = 'output-html-placeholder';
+        ph.textContent = 'HTML preview not restored. Run the cell to preview.';
+        outputEl.appendChild(ph);
+        return;
+      }
+      outputEl.appendChild(buildHtmlPreviewFrame(
+        typeof block.code === 'string' ? block.code : '',
+        typeof block.css === 'string' ? block.css : ''
+      ));
+      return;
+    }
+
+    if (block.type === 'css') {
+      const note = document.createElement('div');
+      note.style.fontSize = '11.5px';
+      note.style.color = 'var(--text-muted)';
+      note.style.marginBottom = '8px';
+      note.textContent = '\u2713 Stylesheet validated. Preview is isolated; it does not style this page.';
+      outputEl.appendChild(note);
+      outputEl.appendChild(buildCssPreviewFrame(typeof block.code === 'string' ? block.code : ''));
+      return;
+    }
+
+    // Unknown block types are ignored.
+  }
+
+  /** Render a full block list (restore path). */
+  function renderOutputBlocks(outputEl, blocks, inst, live) {
+    outputEl.innerHTML = ''; // permitted clear
+    (Array.isArray(blocks) ? blocks : []).forEach(function(block) {
+      renderOutputBlock(outputEl, block, inst, live);
+    });
+  }
+
+  /**
+   * N02: the HTML preview iframe (sandboxed; never granted the same-origin
+   * permission). Companion CSS lives only inside the iframe's srcdoc.
+   */
+  function buildHtmlPreviewFrame(code, companionCss) {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'html-preview-frame';
+    iframe.sandbox = 'allow-scripts allow-modals allow-forms';
+
+    const resizeScript = '<script>' +
+      '(function() {' +
+      '  function notifyHeight() {' +
+      '    var wrap = document.getElementById("__nb_content__");' +
+      '    if (!wrap) return;' +
+      '    var h = wrap.getBoundingClientRect().height;' +
+      '    if (h && window.parent) {' +
+      '      window.parent.postMessage({ type: "notebook-html-resize", height: Math.ceil(h) }, "*");' +
+      '    }' +
+      '  }' +
+      '  window.addEventListener("load", notifyHeight);' +
+      '  if (window.ResizeObserver) {' +
+      '    var ro = new ResizeObserver(notifyHeight);' +
+      '    var el = document.getElementById("__nb_content__");' +
+      '    if (el) ro.observe(el);' +
+      '  }' +
+      '})();' +
+      '<\/script>';
+
+    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' + neutralizeStyleEnd(companionCss) +
+      '<style>' +
+      '  html, body { margin: 0; padding: 0; background: #ffffff; overflow: hidden; }' +
+      '  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
+      '  #__nb_content__ { padding: 12px; box-sizing: border-box; display: flow-root; }' +
+      '</style>' +
+      '</head><body><div id="__nb_content__">' + code + '</div>' + resizeScript + '</body></html>';
+    return iframe;
+  }
+
+  /**
+   * N02: the CSS preview iframe — fully sandboxed (empty sandbox attribute:
+   * no scripts, forms, popups, navigation or same-origin) and restricted by
+   * a CSP meta tag. The cell's CSS never enters the host document.
+   */
+  function buildCssPreviewFrame(code) {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'css-preview-frame';
+    iframe.sandbox = '';
+
+    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; media-src data:; form-action \'none\'; base-uri \'none\'">' +
+      '<style>' +
+      '  html, body { margin: 0; padding: 0; background: #ffffff; overflow: hidden; }' +
+      '  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
+      '</style>' +
+      '</head><body>' + neutralizeStyleEnd(code) +
+      '<div style="padding:10px; margin:10px; border:1px dashed #cbd5e1; border-radius:6px; background:#f8fafc;">' +
+      '<div style="font-weight:600; margin-bottom:4px;">Sample CSS Target Box</div>' +
+      '<p style="margin:0; font-size:12px;">This element reflects the stylesheet defined in this cell.</p>' +
+      '</div>' +
+      '</body></html>';
+    return iframe;
   }
 
   // --------------------------------------------------------------------------
@@ -1691,10 +2069,27 @@
       type: type || 'code',
       language: language || 'python',
       content: content || '',
-      output: '',
+      // N03: transient in-memory render record only — never persisted,
+      // imported or exported (saveState/toPersistedCell drop it).
+      outputModel: null,
       executionCount: null,
       lastExecutionTime: null,
       isEditingMd: false
+    };
+  }
+
+  /**
+   * The persisted cell shape — the only fields saved to browser storage, the
+   * JSON export and the .nb save paths. Transient render state (outputModel,
+   * lastExecutionTime) and editor state (isEditingMd) never leave memory.
+   */
+  function toPersistedCell(cell) {
+    return {
+      id: cell.id,
+      type: cell.type,
+      language: cell.language,
+      content: cell.content,
+      executionCount: cell.executionCount
     };
   }
 
@@ -1828,13 +2223,7 @@
             id: n.id,
             name: n.name,
             cells: n.cells.map(function(c) {
-              return {
-                id: c.id,
-                type: c.type,
-                language: c.language,
-                content: c.content,
-                executionCount: c.executionCount
-              };
+              return toPersistedCell(c);
             })
           };
         })
@@ -2391,13 +2780,6 @@
 
       const outputBox = document.createElement('div');
       outputBox.className = 'cell-output';
-      if (cell.output) {
-        if (cell.language === 'html' && typeof cell.output === 'string' && cell.output.includes('Blocked a frame with origin')) {
-          cell.output = '';
-        } else {
-          outputBox.innerHTML = cell.output;
-        }
-      }
 
       cellCard.appendChild(header);
       cellCard.appendChild(editorWrap);
@@ -2443,6 +2825,14 @@
         cellData: cell
       });
 
+      // N03: typed output restore — rebuild the output from the transient
+      // structured record with DOM APIs; saved HTML is never re-inserted.
+      // HTML previews are not re-created automatically (placeholder); CSS
+      // previews are re-created inside their isolated iframe.
+      if (cell.outputModel && Array.isArray(cell.outputModel.blocks)) {
+        renderOutputBlocks(outputBox, cell.outputModel.blocks, cellInstances.get(cell.id), false);
+      }
+
       const runBtn = header.querySelector('.cell-run-btn');
       runBtn.onclick = function() { runCell(cell.id); };
 
@@ -2471,7 +2861,7 @@
             navigator.clipboard.writeText(cm.getValue()).then(function() { showToast('Cell code copied to clipboard'); });
           } else if (action === 'clear-output') {
             outputBox.innerHTML = '';
-            cell.output = '';
+            cell.outputModel = null;
             cell.executionCount = null;
             header.querySelector('.cell-prompt').textContent = '[ ]';
             header.querySelector('.cell-time-badge').textContent = '';
@@ -2613,32 +3003,36 @@
     promptEl.textContent = '[*]';
     outputEl.innerHTML = '';
 
+    const ctx = createOutputContext(outputEl, inst);
+
     const startTime = performance.now();
 
     try {
       if (lang === 'python') {
-        await executePython(code, outputEl);
+        await executePython(code, ctx);
       } else if (lang === 'javascript') {
-        await executeJavaScript(code, outputEl);
+        await executeJavaScript(code, ctx);
       } else if (lang === 'html') {
-        executeHtml(code, outputEl);
+        executeHtml(code, ctx);
       } else if (lang === 'css') {
-        executeCss(code, outputEl);
+        executeCss(code, ctx);
       } else if (lang === 'json') {
-        executeJson(code, outputEl, editor);
+        executeJson(code, ctx, editor);
       } else if (lang === 'yaml') {
-        executeYaml(code, outputEl);
+        executeYaml(code, ctx);
       } else if (lang === 'markdown') {
-        executeMarkdown(code, outputEl, inst);
+        executeMarkdown(code, ctx, inst);
       } else if (lang === 'sql') {
-        await executeSql(code, outputEl);
+        await executeSql(code, ctx);
       }
 
       const elapsed = Math.round(performance.now() - startTime);
       cellExecCounter++;
       cellData.executionCount = cellExecCounter;
       cellData.lastExecutionTime = elapsed;
-      cellData.output = outputEl.innerHTML;
+      // N03: transient structured render record — never serialized to
+      // storage/exports (toPersistedCell drops it).
+      cellData.outputModel = { blocks: ctx.blocks };
 
       promptEl.textContent = '[' + cellExecCounter + ']';
       timeBadgeEl.textContent = elapsed + 'ms';
@@ -2648,7 +3042,8 @@
       promptEl.textContent = '[!]';
 
       const errorMsg = err && err.message ? err.message : String(err);
-      appendCellOutput(outputEl, errorMsg, 'error');
+      ctx.append(errorMsg, 'error');
+      cellData.outputModel = { blocks: ctx.blocks };
       logError(lang.toUpperCase(), errorMsg, code.slice(0, 100));
     } finally {
       runBtn.classList.remove('running');
@@ -2657,8 +3052,8 @@
     }
   }
 
-  async function executePython(code, outputEl) {
-    activeExecutingCellOutput = outputEl;
+  async function executePython(code, ctx) {
+    activeOutputSink = ctx;
     const py = await getPyodide();
     try {
       if (/matplotlib|plt\./.test(code)) {
@@ -2667,21 +3062,16 @@
       }
       const result = await py.runPythonAsync(code);
       if (result !== undefined && result !== null) {
-        appendCellOutput(outputEl, 'Out: ' + String(result), 'return');
+        ctx.append('Out: ' + String(result), 'return');
       }
       const plotsJson = await captureMatplotlibFigures(py);
       if (plotsJson && plotsJson.length) {
         plotsJson.forEach(function(b64) {
-          const plotDiv = document.createElement('div');
-          plotDiv.className = 'output-plot';
-          const img = document.createElement('img');
-          img.src = 'data:image/png;base64,' + b64;
-          outputEl.appendChild(plotDiv);
-          plotDiv.appendChild(img);
+          ctx.add({ type: 'plot', src: 'data:image/png;base64,' + b64 });
         });
       }
     } finally {
-      activeExecutingCellOutput = null;
+      activeOutputSink = null;
     }
   }
 
@@ -2746,41 +3136,25 @@
     }
   }
 
-  async function executeSql(code, outputEl) {
+  async function executeSql(code, ctx) {
     const db = await initSqlJsEngine();
     const results = db.exec(code);
     if (!results || results.length === 0) {
-      appendCellOutput(outputEl, '✓ SQL query executed successfully.', 'stdout');
+      ctx.append('✓ SQL query executed successfully.', 'stdout');
       return;
     }
     results.forEach(function(result) {
-      const table = document.createElement('table');
-      table.className = 'sql-result-table';
-      const thead = document.createElement('thead');
-      const headRow = document.createElement('tr');
-      (result.columns || []).forEach(function(col) {
-        const th = document.createElement('th');
-        th.textContent = col;
-        headRow.appendChild(th);
+      ctx.add({
+        type: 'table',
+        columns: (result.columns || []).map(function(col) { return col === null || col === undefined ? '' : String(col); }),
+        rows: (result.values || []).map(function(row) {
+          return (row || []).map(function(val) { return val === null ? 'NULL' : String(val); });
+        })
       });
-      thead.appendChild(headRow);
-      table.appendChild(thead);
-      const tbody = document.createElement('tbody');
-      (result.values || []).forEach(function(row) {
-        const tr = document.createElement('tr');
-        row.forEach(function(val) {
-          const td = document.createElement('td');
-          td.textContent = val === null ? 'NULL' : String(val);
-          tr.appendChild(td);
-        });
-        tbody.appendChild(tr);
-      });
-      table.appendChild(tbody);
-      outputEl.appendChild(table);
     });
   }
 
-  async function executeJavaScript(code, outputEl) {
+  async function executeJavaScript(code, ctx) {
     const logs = [];
     const customConsole = {
       log: function() {
@@ -2814,14 +3188,14 @@
     const runner = new Function('console', 'nbVars', 'return (async () => {\n' + code + '\n})();');
     const result = await runner(customConsole, window.nbVars);
 
-    logs.forEach(function(l) { appendCellOutput(outputEl, l.msg, l.type); });
+    logs.forEach(function(l) { ctx.append(l.msg, l.type); });
 
     if (result !== undefined) {
-      appendCellOutput(outputEl, 'Out: ' + formatJsArg(result), 'return');
+      ctx.append('Out: ' + formatJsArg(result), 'return');
     }
   }
 
-  function executeHtml(code, outputEl) {
+  function executeHtml(code, ctx) {
     const nb = getActiveNotebook();
     let companionCss = '';
     if (nb) {
@@ -2832,114 +3206,63 @@
       });
     }
 
-    const iframe = document.createElement('iframe');
-    iframe.className = 'html-preview-frame';
-    iframe.sandbox = 'allow-scripts allow-modals allow-forms';
-
-    const resizeScript = '<script>' +
-      '(function() {' +
-      '  function notifyHeight() {' +
-      '    var wrap = document.getElementById("__nb_content__");' +
-      '    if (!wrap) return;' +
-      '    var h = wrap.getBoundingClientRect().height;' +
-      '    if (h && window.parent) {' +
-      '      window.parent.postMessage({ type: "notebook-html-resize", height: Math.ceil(h) }, "*");' +
-      '    }' +
-      '  }' +
-      '  window.addEventListener("load", notifyHeight);' +
-      '  if (window.ResizeObserver) {' +
-      '    var ro = new ResizeObserver(notifyHeight);' +
-      '    var el = document.getElementById("__nb_content__");' +
-      '    if (el) ro.observe(el);' +
-      '  }' +
-      '})();' +
-      '<\/script>';
-
-    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' + companionCss +
-      '<style>' +
-      '  html, body { margin: 0; padding: 0; background: #ffffff; overflow: hidden; }' +
-      '  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
-      '  #__nb_content__ { padding: 12px; box-sizing: border-box; display: flow-root; }' +
-      '</style>' +
-      '</head><body><div id="__nb_content__">' + code + '</div>' + resizeScript + '</body></html>';
-
-    outputEl.appendChild(iframe);
+    // N03: preview-only descriptor — the iframe is built (live only) by the
+    // shared renderer, never by the executor.
+    ctx.add({ type: 'html', code: code, css: companionCss });
   }
 
-  function executeCss(code, outputEl) {
-    outputEl.innerHTML = '<div style="font-size:11.5px; color:var(--text-muted); margin-bottom:8px;">' +
-        '✓ Stylesheet validated. Any HTML cell in this notebook will automatically apply these styles.' +
-      '</div>' +
-      '<div style="padding:10px; border:1px dashed var(--border); border-radius:6px; background:var(--bg-surface);">' +
-        '<style>' + code + '</style>' +
-        '<div style="font-weight:600; margin-bottom:4px;">Sample CSS Target Box</div>' +
-        '<p style="margin:0; font-size:12px;">This element reflects the stylesheet defined in this cell.</p>' +
-      '</div>';
+  function executeCss(code, ctx) {
+    // N02: never write a host <style> — the preview lives in the isolated
+    // scriptless iframe built by the renderer.
+    ctx.add({ type: 'css', code: code });
   }
 
-  function executeJson(code, outputEl, editor) {
+  function executeJson(code, ctx, editor) {
     try {
       const parsed = JSON.parse(code);
       const formatted = JSON.stringify(parsed, null, 2);
-
-      outputEl.innerHTML = '<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">' +
-          '<span style="color:var(--success); font-weight:600;">✓ Valid JSON</span>' +
-          '<button class="btn btn-sm" id="btnBeautifyJson">Format in Editor</button>' +
-        '</div>' +
-        '<pre style="margin:0; overflow-x:auto;">' + escapeHtml(formatted) + '</pre>';
-
-      const btn = outputEl.querySelector('#btnBeautifyJson');
-      if (btn) {
-        btn.onclick = function() {
-          editor.setValue(formatted);
-          showToast('JSON formatted in editor');
-        };
-      }
+      ctx.add({ type: 'formatted', text: formatted, language: 'json' });
     } catch (err) {
-      outputEl.innerHTML = '<div class="output-error"><strong>JSON Parse Error:</strong> ' + escapeHtml(err.message) + '</div>';
+      ctx.append('JSON Parse Error: ' + err.message, 'error');
       logError('JSON', err.message, code.slice(0, 100));
     }
   }
 
-  function executeYaml(code, outputEl) {
+  function executeYaml(code, ctx) {
     try {
       const parsed = jsyaml.load(code);
       const convertedJson = JSON.stringify(parsed, null, 2);
-      outputEl.innerHTML = '<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">' +
-          '<span style="color:var(--success); font-weight:600;">✓ Valid YAML</span>' +
-          '<span style="font-size:11px; color:var(--text-muted);">Converted JSON</span>' +
-        '</div>' +
-        '<pre style="margin:0; overflow-x:auto;">' + escapeHtml(convertedJson) + '</pre>';
+      ctx.add({ type: 'formatted', text: convertedJson, language: 'yaml' });
     } catch (err) {
-      outputEl.innerHTML = '<div class="output-error"><strong>YAML Parse Error:</strong> ' + escapeHtml(err.message) + '</div>';
+      ctx.append('YAML Parse Error: ' + err.message, 'error');
       logError('YAML', err.message, code.slice(0, 100));
     }
   }
 
-  function executeMarkdown(code, outputEl, inst) {
-    let renderedHtml = marked.parse(code || '');
-    if (typeof DOMPurify !== 'undefined') {
-      renderedHtml = DOMPurify.sanitize(renderedHtml);
-    }
-    outputEl.innerHTML = '<div class="markdown-rendered-view" title="Double-click to edit Markdown">' + renderedHtml + '</div>';
+  function executeMarkdown(code, ctx, inst) {
+    // N12: fail closed — missing/throwing `marked` or `DOMPurify` shows
+    // escaped source plus an error, never unsanitized HTML.
+    try {
+      if (typeof marked === 'undefined' || typeof marked.parse !== 'function') {
+        throw new Error('Markdown renderer unavailable');
+      }
+      if (typeof DOMPurify === 'undefined' || !DOMPurify ||
+          typeof DOMPurify.sanitize !== 'function') {
+        throw new Error('HTML sanitizer unavailable');
+      }
+      const safe = sanitizeMarkdownHtml(marked.parse(code || ''));
+      if (safe === null) throw new Error('HTML sanitizer rejected the output');
+      ctx.add({ type: 'markdown', html: safe, source: code || '' });
 
-    if (code.trim().length > 0 && inst && inst.card) {
-      const editorWrap = inst.card.querySelector('.cell-editor-wrap');
-      if (editorWrap) editorWrap.style.display = 'none';
-    }
-
-    const renderedView = outputEl.querySelector('.markdown-rendered-view');
-    if (renderedView) {
-      renderedView.ondblclick = function() {
-        if (inst && inst.card) {
-          const editorWrap = inst.card.querySelector('.cell-editor-wrap');
-          if (editorWrap) editorWrap.style.display = 'block';
-        }
-        if (inst && inst.editor) {
-          inst.editor.focus();
-          inst.editor.refresh();
-        }
-      };
+      // Hide the editor only after a successful render.
+      if (code.trim().length > 0 && inst && inst.card) {
+        const editorWrap = inst.card.querySelector('.cell-editor-wrap');
+        if (editorWrap) editorWrap.style.display = 'none';
+      }
+    } catch (err) {
+      ctx.append('Markdown output withheld: ' + err.message, 'error');
+      ctx.add({ type: 'raw', text: code || '' });
+      logError('Markdown', err.message, (code || '').slice(0, 100));
     }
   }
 
@@ -2963,7 +3286,7 @@
         inst.headerEl.querySelector('.cell-prompt').textContent = '[ ]';
         inst.headerEl.querySelector('.cell-time-badge').textContent = '';
       }
-      cell.output = '';
+      cell.outputModel = null;
       cell.executionCount = null;
     });
     saveState();
@@ -3007,6 +3330,73 @@
   };
   window.addEventListener('click', function() { exportDropdown.classList.remove('show'); });
 
+  /**
+   * N03: static/inert output rendering for the standalone HTML export.
+   * Only escaped text, sanitized Markdown and validated data-URI images are
+   * emitted — no script, iframe, event-handler attribute, javascript: URL or
+   * cell CSS. HTML/CSS previews are omitted with an explicit note.
+   */
+  function exportOutputBlockHtml(block) {
+    if (!block || typeof block !== 'object') return '';
+
+    if (block.type === 'line' || block.type === 'raw' || block.type === 'formatted') {
+      const tag = block.type === 'line' ? 'div' : 'pre';
+      const styleAttr = block.type === 'line'
+        ? ' style="white-space:pre-wrap; word-break:break-word;"'
+        : ' style="margin:0; overflow-x:auto;"';
+      return '<' + tag + styleAttr + '>' + escapeHtml(String(block.text)) + '</' + tag + '>';
+    }
+
+    if (block.type === 'table') {
+      if (!Array.isArray(block.columns) || !Array.isArray(block.rows)) return '';
+      let html = '<table style="border-collapse:collapse; margin:8px 0;">';
+      html += '<thead><tr>' + block.columns.map(function(col) {
+        return '<th style="border:1px solid #e2e8f0; padding:4px 8px; text-align:left;">' + escapeHtml(col === null || col === undefined ? '' : String(col)) + '</th>';
+      }).join('') + '</tr></thead><tbody>';
+      block.rows.forEach(function(row) {
+        if (!Array.isArray(row)) return;
+        html += '<tr>' + row.map(function(val) {
+          return '<td style="border:1px solid #e2e8f0; padding:4px 8px;">' + escapeHtml(val === null ? 'NULL' : String(val)) + '</td>';
+        }).join('') + '</tr>';
+      });
+      html += '</tbody></table>';
+      return html;
+    }
+
+    if (block.type === 'plot') {
+      const src = typeof block.src === 'string' ? block.src : '';
+      if (!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(src)) return '';
+      return '<img alt="plot output" style="max-width:100%;" src="' + src + '"/>';
+    }
+
+    if (block.type === 'markdown') {
+      const safe = sanitizeMarkdownHtml(typeof block.html === 'string' ? block.html : '');
+      if (safe === null) {
+        return '<div class="nb-export-warning">Markdown output omitted: HTML sanitizer unavailable.</div>';
+      }
+      return safe;
+    }
+
+    if (block.type === 'html') {
+      return '<div class="nb-export-note">HTML preview omitted from static export.</div>';
+    }
+    if (block.type === 'css') {
+      return '<div class="nb-export-note">CSS preview omitted from static export.</div>';
+    }
+
+    return ''; // unknown block types are ignored
+  }
+
+  function exportOutputHtml(cell) {
+    if (!cell.outputModel || !Array.isArray(cell.outputModel.blocks) || cell.outputModel.blocks.length === 0) return '';
+    let html = '<div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:12px;">';
+    cell.outputModel.blocks.forEach(function(block) {
+      html += exportOutputBlockHtml(block);
+    });
+    html += '</div>';
+    return html;
+  }
+
   document.getElementById('exportHtml').onclick = function() {
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
@@ -3017,7 +3407,7 @@
       bodyHtml += '<div style="margin:20px 0; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">' +
         '<div style="background:#f1f5f9; padding:6px 12px; font-size:12px; font-weight:600;">[' + (idx+1) + '] ' + cell.language.toUpperCase() + '</div>' +
         '<pre style="background:#fff; margin:0; padding:12px; overflow-x:auto;"><code>' + escapeHtml(cell.content) + '</code></pre>' +
-        (cell.output ? '<div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:12px;">' + cell.output + '</div>' : '') +
+        exportOutputHtml(cell) +
       '</div>';
     });
 
@@ -3056,7 +3446,13 @@
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
-    downloadFile(JSON.stringify(nb, null, 2), nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
+    // N03: persisted notebook shape only — no rendered output or other
+    // transient fields (same mapping as saveState).
+    downloadFile(JSON.stringify({
+      id: nb.id,
+      name: nb.name,
+      cells: nb.cells.map(toPersistedCell)
+    }, null, 2), nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
     showToast('Exported JSON');
   };
 
@@ -3113,17 +3509,21 @@
   });
 
   window.addEventListener('message', function(e) {
-    if (e.data && e.data.type === 'notebook-html-resize' && typeof e.data.height === 'number') {
-      const iframes = document.querySelectorAll('iframe.html-preview-frame');
-      for (let i = 0; i < iframes.length; i++) {
-        if (iframes[i].contentWindow === e.source) {
-          const targetHeight = Math.max(120, Math.ceil(e.data.height));
-          const currentHeight = parseInt(iframes[i].style.height, 10) || iframes[i].offsetHeight;
-          if (Math.abs(currentHeight - targetHeight) > 3) {
-            iframes[i].style.height = targetHeight + 'px';
-          }
-          break;
+    // Phase 2 P2-A: accept only a matching preview-iframe source and a finite
+    // height in [0, 20000]; everything else is ignored (display height clamped).
+    const data = e.data;
+    if (!data || data.type !== 'notebook-html-resize') return;
+    const height = data.height;
+    if (typeof height !== 'number' || !isFinite(height) || height < 0 || height > 20000) return;
+    const iframes = document.querySelectorAll('iframe.html-preview-frame');
+    for (let i = 0; i < iframes.length; i++) {
+      if (iframes[i].contentWindow === e.source) {
+        const targetHeight = Math.max(120, Math.ceil(height));
+        const currentHeight = parseInt(iframes[i].style.height, 10) || iframes[i].offsetHeight;
+        if (Math.abs(currentHeight - targetHeight) > 3) {
+          iframes[i].style.height = targetHeight + 'px';
         }
+        break;
       }
     }
   });
@@ -3549,12 +3949,23 @@
    * saveState()). Markdown/HTML/.ipynb exports deliberately do NOT clear it —
    * they are not a restorable notebook file.
    */
+  /**
+   * The persisted notebook shape for a .nb / JSON download (native save and
+   * fallback). Cells are mapped through toPersistedCell so transient render
+   * state (outputModel, lastExecutionTime) never reaches disk. The import
+   * path (normalizeCellRaw) already drops such fields on load, so the
+   * round-trip semantics are unchanged.
+   */
+  function persistedNotebookJson(nb) {
+    return JSON.stringify({ id: nb.id, name: nb.name, cells: nb.cells.map(toPersistedCell) }, null, 2);
+  }
+
   function downloadNotebookBackup() {
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     if (!nb) return;
     const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
-    downloadFile(JSON.stringify(nb, null, 2), fileName, 'application/json');
+    downloadFile(persistedNotebookJson(nb), fileName, 'application/json');
     unsavedNotebookIds.delete(nb.id);
     showToast('Notebook saved and downloaded');
   }
@@ -3572,7 +3983,7 @@
     if (!nb) return;
     const notebookId = nb.id;
     const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
-    const jsonStr = JSON.stringify(nb, null, 2);
+    const jsonStr = persistedNotebookJson(nb);
     const serialAtSnapshot = editSerial;
 
     if (!forceSaveAs && fileHandles.has(notebookId)) {

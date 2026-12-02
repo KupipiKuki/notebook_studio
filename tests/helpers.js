@@ -13,10 +13,17 @@ import { promisify } from 'node:util';
 
 const fsReadFile = promisify(fsReadFileCb);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const APP_PATH = path.resolve(here, '..', 'scripts', 'notebook-studio.html');
+// Test-only override (Phase 2 handoff §0/§8.4): NB_APP_PATH points the whole
+// suite (file URL + HTTP server) at a different app file — used by the
+// negative control to run the Phase 2 spec against the pre-change app
+// without editing the working tree. Default: the current app (unchanged).
+const APP_PATH = process.env.NB_APP_PATH
+  ? path.resolve(process.env.NB_APP_PATH)
+  : path.resolve(here, '..', 'scripts', 'notebook-studio.html');
 const BASELINE_PATH = path.resolve(here, 'fixtures', 'rollback-baseline.html');
 
 export const APP_FILE_URL = pathToFileURL(APP_PATH).href;
+export { APP_PATH };
 
 let httpServer = null;
 
@@ -55,7 +62,7 @@ export function baselineHttpUrl() {
 // ---------------------------------------------------------------------------
 // Console / pageerror tracking. Every test asserts no unexpected errors.
 // ---------------------------------------------------------------------------
-export function trackErrors(page, originKind) {
+export function trackErrors(page, originKind, extraAllow = []) {
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + (e && e.message ? e.message : String(e))));
   page.on('console', (m) => {
@@ -66,7 +73,11 @@ export function trackErrors(page, originKind) {
     expectNone() {
       // A missing favicon is environmental noise on the HTTP origin, not an app error.
       const allow = originKind === 'http' ? ['favicon'] : [];
-      const unexpected = errors.filter((e) => !allow.some((a) => e.includes(a)));
+      // Additive per-test allowance (Phase 2): broken-resource console noise
+      // from deliberately broken src attributes inside sandboxed previews
+      // (e.g. <img src=x>), never app errors.
+      const unexpected = errors.filter((e) =>
+        !allow.some((a) => e.includes(a)) && !extraAllow.some((a) => e.includes(a)));
       if (unexpected.length) {
         throw new Error('Unexpected page errors:\n' + unexpected.join('\n'));
       }
@@ -80,6 +91,10 @@ export function trackErrors(page, originKind) {
 // ---------------------------------------------------------------------------
 export async function seedStorage(page, entries) {
   await page.addInitScript((kv) => {
+    // Only the top document: Playwright init scripts also run inside every
+    // frame, and the Phase 2 sandboxed preview iframes (opaque origin, no
+    // allow-same-origin) must not touch localStorage (it throws there).
+    if (window.parent !== window) return;
     for (const [key, value] of Object.entries(kv)) {
       if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
     }
@@ -387,3 +402,75 @@ export async function installNoPicker(page) {
 }
 
 export const AUTOSAVE_WAIT_MS = 950;
+
+// ---------------------------------------------------------------------------
+// API-boundary double: SQL engine (sql.js) — labeled per Phase 2 handoff §0/§7.
+// This is a RENDERER-PATH TEST DOUBLE ONLY: it fakes window.initSqlJs so the
+// SQL executor's renderer path (table block production/restore) can run
+// without the CDN. It does not replace real UI interaction — the cell is run
+// with the real run button and asserted through the real DOM.
+// ---------------------------------------------------------------------------
+export async function installSqlDouble(page) {
+  await page.route('**/sql-wasm.js', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/javascript; charset=utf-8',
+    body: `
+// API-boundary double (sql.js engine) — labeled per Phase 2 rules.
+window.__sqlDouble = { queries: [] };
+window.initSqlJs = function() {
+  return Promise.resolve({
+    Database: function() {
+      this.exec = function(sql) {
+        window.__sqlDouble.queries.push(String(sql));
+        return [{
+          columns: ['id', 'name'],
+          values: [[1, 'alpha'], [2, null]]
+        }];
+      };
+    }
+  });
+};
+`,
+  }));
+}
+
+// A valid 1x1 transparent PNG, base64-encoded (used by the Pyodide double).
+export const TEST_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+// ---------------------------------------------------------------------------
+// API-boundary double: Pyodide runtime — labeled per Phase 2 handoff §0/§7.
+// This is a RENDERER-PATH TEST DOUBLE ONLY: it fakes window.loadPyodide so
+// the Python executor's renderer path (stdout/stderr lines, Out: return line,
+// plot block production/restore) can run without the ~12MB CDN download. It
+// does not replace real UI interaction — the cell is run with the real run
+// button and asserted through the real DOM.
+// ---------------------------------------------------------------------------
+export async function installPyodideDouble(page) {
+  await page.addInitScript((pngB64) => {
+    // API-boundary double (Pyodide runtime) — labeled per Phase 2 rules.
+    window.__pyDouble = { stdoutCalls: [], stderrCalls: [] };
+    window.loadPyodide = function(opts) {
+      const stdout = opts && opts.stdout;
+      const stderr = opts && opts.stderr;
+      return Promise.resolve({
+        loadPackage: async function() {},
+        runPythonAsync: function(code) {
+          const src = String(code);
+          // matplotlib AGG bootstrap line issued by the executor
+          if (src.indexOf('matplotlib.use') !== -1) return Promise.resolve(undefined);
+          // matplotlib figure-capture snippet issued by the executor
+          if (src.indexOf('_plt.get_fignums') !== -1) {
+            return Promise.resolve(JSON.stringify([pngB64]));
+          }
+          // "user code" for the double-backed tests
+          if (src.indexOf('plt.plot') !== -1) {
+            if (typeof stdout === 'function') { stdout('PY-STDOUT'); window.__pyDouble.stdoutCalls.push('PY-STDOUT'); }
+            return Promise.resolve('PY-RESULT');
+          }
+          return Promise.resolve(undefined);
+        },
+      });
+    };
+  }, TEST_PNG_B64);
+}

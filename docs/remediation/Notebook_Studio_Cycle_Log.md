@@ -103,3 +103,33 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   232/232 (persistence+import), 2/2 rollback, 234 listed, 40/40 stability (`N1-37|N1-40`),
   inline syntax OK (110,461 chars).
 - Acceptance not declared by the coder; independent QA/QC and auditor review follow.
+
+## P2-A coder pass — Phase 2 (N02, N03, N12, N14, resize bounds) — 2026-12-02
+
+- Scope: passive render/export trust boundaries only, per
+  `docs/remediation/Notebook_Studio_Phase2A_Handoff.md` (binding) and
+  `docs/security/Notebook_Studio_Trust_Model.md`. N01 (JavaScript execution realm) is P2-B and
+  untouched. Started from `wp/phase1` `3b4359f` (clean tree).
+- App: transient structured `cell.outputModel` with the single shared renderer (live = restore);
+  CSS previews in a `sandbox=""` + CSP iframe (never a host `<style>`); HTML previews keep
+  `allow-scripts allow-modals allow-forms` (never same-origin) and are no longer auto-restored
+  (documented placeholder compatibility change); fail-closed Markdown via shared
+  `sanitizeMarkdownHtml` at production/restore/export; error log rows rebuilt with textContent +
+  delegated `data-*` events (no inline handlers, no `window.copyErrorText`/`window.dismissError`);
+  resize messages require a matching iframe source and finite height `[0, 20000]`; exports are
+  static/inert and JSON export emits persisted fields only (`toPersistedCell` shared with
+  `saveState` and the `.nb` save serialization — outputModel never reaches disk).
+- Tests: new `tests/phase2-security.spec.js` (S2-01..S2-12, both origins × both browsers);
+  `tests/helpers.js` gained the `NB_APP_PATH` override, labeled SQL/Pyodide renderer-path doubles
+  and an additive `trackErrors` extra-allow parameter. No existing test skipped/weakened/edited.
+- Evidence (coder-measured, record §5): 54/54 security rows (27 per browser, file+http),
+  288/288 full matrix, 270/270 stability (`--repeat-each=5`), 2/2 rollback, 288 tests listed,
+  inline syntax OK (125,986 chars). Negative control on byte-exact `3b4359f` via `NB_APP_PATH`:
+  38 failed / 16 passed — S2-01/04/04b/05/06/07/08/09/10/12 fail on every browser/origin
+  combination; S2-02/03/11a/11b are pre-green regression guards. Final identity: blob
+  `587d13076cd20ee21a00f1bdbcdad1511938464c`; CRLF 168,835 bytes /
+  `7d3e47b06f363952896f7067e9493427c7e2bbf5fd5efbd4504782e3a0ba3bd1` (4,388 lines); LF 164,448
+  bytes / `00618a38cf4c53bb9a0c68c4588c2946e3a042a4a926c58fcf03a26d622b6635`.
+- Notes: handoff §8.2's PowerShell extraction snippet corrupts the app bytes (record §5);
+  QA/auditor reports and the auditor decision are intentionally not created by the coder.
+- Acceptance not declared by the coder; independent QA/QC and auditor review follow before G2.
