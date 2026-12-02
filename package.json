@@ -1,0 +1,23 @@
+{
+  "name": "notebook_studio",
+  "version": "1.0.0",
+  "description": "A modern, high-performance **Polyglot Code Notebook** supporting **Python**, **JavaScript**, **HTML**, **CSS**, **JSON**, and **YAML** in a single interactive canvas!",
+  "main": "index.js",
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KupipiKuki/notebook_studio.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/KupipiKuki/notebook_studio/issues"
+  },
+  "homepage": "https://github.com/KupipiKuki/notebook_studio#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6"
+  }
+}
