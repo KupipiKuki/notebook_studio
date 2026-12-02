@@ -298,3 +298,66 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   `git diff --check` clean.
 - Acceptance not declared by the coder; QA re-verification and the auditor's amended decision
   follow before G2.
+
+## P2-A QA/QC re-verification - auditor remediation pass `6eb0a7d` (independent) - 2026-12-02
+
+- Reviewer: QA/QC (independent). Subject: coder remediation commit `6eb0a7d` on top of the
+  independent auditor decision `5f6a51a` (which reviewed `8dce39e`), branch `wp/phase1`. Final
+  verdict: **PASS** (P2-A batch only; the auditor decision and G2 are NOT part of this entry).
+  Report section: `docs/audit/Notebook_Studio_Phase2A_QAQC.md` §13 "AUD remediation
+  re-verification".
+- **AUD-P2A-01 CLOSED** - the HTML preview no longer merges the companion CSS into the chrome
+  stylesheet. Verified on both browsers: the preview `<head>` holds 2 `<style>` elements
+  (companion + chrome), the preview body computes `margin 0px` / `rgb(255,255,255)` /
+  `overflow hidden` (identical to the pre-P2-A values the auditor measured), the companion CSS
+  still applies inside the iframe (`rgb(1,2,3)`), a `</style><script>/<img onerror>` payload in
+  the companion CSS creates 0 elements, the CSS-cell preview path is byte-unchanged
+  (`sandbox=""`, CSP, applied CSS) and the host is untouched. QA reproduced the auditor's pre-fix
+  table on the byte-exact `8dce39e` app (1 style, margin 8px, transparent background, overflow
+  visible) and confirmed the fix restores parity.
+- **S2-02's new assertions are load-bearing**: byte-exact `8dce39e` app
+  (`git hash-object` = `316ea8aeb03f25ae45b2628e08bf833733ee73f7` = `git rev-parse
+  8dce39e:scripts/notebook-studio.html`, 164,908 bytes) -> S2-02 fails **4/4** on the head-style
+  signature (`Expected: 2 / Received: 1`); **4/4** pass on `6eb0a7d`.
+- **AUD-P2A-02 CLOSED** - the trust-model status line now cites
+  `70c1af89a2164a1ae6ea693cbfdf07a02c301481`, which equals
+  `git rev-parse HEAD:scripts/notebook-studio.html`; the engine-path disclosure is accurate (the
+  committed matrix uses labeled doubles, the real sql.js path was probed green by the auditor
+  separately, the real Pyodide/matplotlib path remains blocked).
+- **AUD-P2A-03 CLOSED** - `playwright.config.js` sets a global `timeout: 120000` (test-only, 7
+  inserted lines, no assertion touched); QA-P2A-04's spec timeout is kept; the full matrix at
+  default parallelism is 316/316 with **0** boot-timeout-class failures.
+- **AUD-P2A-04 CLOSED** - `executePython` awaits `getPyodide()` before registering the sink.
+  Decisive probe (both browsers): after a rejected load a late stdout callback now adds nothing
+  to the failed cell (on `8dce39e` it produced `loader boomLATE-STDOUT`, 2 lines - the stale
+  sink); the cell success path is unchanged (`Out: PY-OK`).
+- **AUD-P2A-05 unchanged** (informational, P2-B design constraint; not a P2-A defect).
+  **QA-P2A-10** (new, informational, non-blocking): stdout emitted by the Pyodide loader itself is
+  no longer attributed to the running cell (intended consequence of the auditor's requested
+  change; the real Pyodide path is blocked, so the real-world size of the delta is unverified).
+- Scope guards re-checked: no P2-B work, no storage-key/schema/Studio-Bus change, no output
+  persistence, no dependency change (`package.json`/`.github` untouched across the whole chain),
+  no test weakening (no `.skip`/`.only`/`fixme`; the coder's spec diff is +20/-0), the pinned plan
+  and the rollback fixture byte-unchanged, and QA-P2A-04's timeout still present.
+- QA evidence (independent runs on the remediated app): security spec 54/54 (chromium 27 = 13
+  @file + 13 @http + 1 static, firefox 27 same); S2-02 alone 4/4; QA strengthening 28/28
+  (chromium 14, firefox 14); full matrix 316/316 at default parallelism (158 per browser, 0
+  boot-timeout class); stability `--repeat-each=5` 270/270 (security) and 140/140 (QA
+  strengthening); rollback 2/2; `--list` 316 tests in 5 files; inline syntax OK (127,108 chars);
+  `node --check` exit 0 on the checker, both specs, the helpers and the config.
+- Negative control B (pre-P2-A baseline `3b4359f`, `git hash-object` == `6ab704b9...` verified,
+  148,761 bytes): full security spec **38 failed / 16 passed**, **0** goto/selector timeouts, 38
+  assertion failures - the pre-fix app booted and the classification is identical to QA §5 and
+  auditor §3 Control B (S2-02/03/11a/11b remain pre-green regression guards).
+- Identity re-derived: `git rev-parse HEAD` = `6eb0a7dee50c1c4d56a94db5a8b3d724d7a657ef`; app blob
+  `70c1af89a2164a1ae6ea693cbfdf07a02c301481`; CRLF 169,965 bytes /
+  `bf87f88417b1af67ac0b2b36cdb77cf08fe1303cf17f0af98a21a2677aaeaf9c`; LF 165,562 bytes /
+  `47c0ab355161b17f362927fb620751fd31658d1e304c8ad772f7b8374c7288d4`; 4,403 CRLF pairs / 4,404
+  lines / 4,093 non-blank; scoped `git diff --check` clean for the remediation and for the whole
+  chain. All values match the coder record §9.2.
+- Blocked (not passed): real sql.js and real Pyodide/matplotlib paths (labeled doubles only; the
+  real sql.js result stays credited to the auditor's separate probe), WebKit, CDN availability and
+  outage behavior, native OS pickers, and the auditor decision / G2.
+- QA change committed in this pass: QA report §13 + the pointer note at the top of the report,
+  plus this cycle-log line. No application change, no test change, no auditor-decision or
+  implementation-record edit; nothing pushed, merged, reset, cleaned, stashed or switched.

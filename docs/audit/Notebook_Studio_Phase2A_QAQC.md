@@ -1,8 +1,9 @@
 # Notebook Studio — Phase 2 P2-A QA/QC report (independent review)
 
-> **Re-verified after the coder's remediation pass `de7f3d4` — see §12. Final verdict: PASS.**
-> §1–§11 are the original review of `d88e1f9` and are left unchanged as the historical record;
-> the re-verification verdict, the per-finding status and the updated evidence are in §12.
+> **Re-verified twice — after the coder's remediation pass `de7f3d4` (§12) and after the auditor
+> remediation pass `6eb0a7d` (§13). Latest verdict: PASS.** §1–§11 are the original review of
+> `d88e1f9` and are left unchanged as the historical record; the re-verification verdicts, the
+> per-finding status and the updated evidence are in §12 and §13.
 
 Reviewer: QA/QC (independent of the coder batch), branch `wp/phase1`, December 2, 2026.
 Subject of review: coder commit `d88e1f9` ("Phase 2 P2-A: passive render/export trust boundaries")
@@ -784,3 +785,226 @@ The override still points the file URL **and** the loopback HTTP server at the s
   spec or QA's own strengthening spec in this pass. The only QA change in this pass is this §12
   (plus the pointer note at the top of the report). Nothing was pushed, merged, reset, cleaned,
   stashed or switched.
+
+---
+
+## 13. AUD remediation re-verification — coder pass `6eb0a7d` (December 2, 2026)
+
+Reviewer: QA/QC (independent). Subject: coder remediation commit `6eb0a7d` on top of the independent
+auditor decision `5f6a51a` (which itself reviewed `8dce39e`), branch `wp/phase1`. Binding spec:
+`docs/remediation/Notebook_Studio_Phase2A_Handoff.md`. Trust contract:
+`docs/security/Notebook_Studio_Trust_Model.md`. The auditor decision, the implementation record and
+the application were **not** modified by QA. Nothing was pushed, merged, reset, cleaned, stashed or
+switched.
+
+### 13.1 Final verdict
+
+**PASS.**
+
+All **actionable** auditor findings are closed and verified independently (AUD-P2A-01, -02, -03, -04);
+AUD-P2A-05 is unchanged and remains the informational P2-B design constraint it was recorded as.
+No new defect was found in this pass; the only observation (QA-P2A-10) is an intended, documented
+side effect of the auditor-requested change, not a defect.
+
+This verdict covers the **P2-A batch only**. It does **not** close G2 and it is **not** an auditor
+decision: `docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md` remains the auditor's document
+(QA did not touch it), and the blocked items of §13.10 remain blocked (not passed).
+
+### 13.2 Auditor-finding status
+
+| Auditor finding | Status after `6eb0a7d` | Independent evidence (this pass) |
+| --- | --- | --- |
+| **AUD-P2A-01** — the HTML preview merged the companion CSS into the chrome stylesheet, losing the `html, body` reset (Low, functional) | **CLOSED** | Source: `executeHtml` now neutralizes **only the user's CSS text** (`companionCss += '\n<style>\n' + neutralizeStyleEnd(cssVal) + '\n</style>\n';`) and `buildHtmlPreviewFrame` no longer re-neutralizes the whole companion string, so the app's wrapper tags stay intact. Runtime (Chromium **and** Firefox): the preview `<head>` holds **2** `<style>` elements (companion + chrome), the preview body computes `margin: 0px`, `background-color: rgb(255, 255, 255)`, `overflow: hidden` — i.e. exactly the pre-P2-A values the auditor measured — while the companion CSS still applies inside the iframe (`#t` computes `rgb(1, 2, 3)`). The `</style>` breakout payload in companion CSS creates **0** elements. The CSS-cell preview path is byte-unchanged (`sandbox=""`, CSP meta, applied CSS). Host untouched. §13.3. |
+| **AUD-P2A-02** — trust-model status line cited a stale app blob; engine-path disclosure incomplete (Low, documentation) | **CLOSED** | The status line now cites `70c1af89a2164a1ae6ea693cbfdf07a02c301481`, which **equals** `git rev-parse HEAD:scripts/notebook-studio.html` at `6eb0a7d` (§13.4). The new engine-path paragraph is accurate: the committed matrix exercises SQL/Python through **labeled engine doubles** (`installSqlDouble` / `installPyodideDouble`, used only in S2-11a/S2-11b/QA-S2-03), the real sql.js path was probed green by the auditor (decision §9 / AUD-10, cited correctly), and the real Pyodide/matplotlib runtime (~12 MB) remains **blocked**. |
+| **AUD-P2A-03** — the 30 s boot budget broke Phase 1 / QA-strengthening runs under CDN latency (Low, harness) | **CLOSED** | `playwright.config.js` now sets a global `timeout: 120000` (7 inserted lines, **test-only**, no assertion touched). QA-P2A-04's `test.setTimeout(120000)` in `tests/phase2-security.spec.js` is **kept** (both blocks still present). The full matrix re-run at **default parallelism** is **316/316** with **zero** boot-timeout-class failures (§13.5). |
+| **AUD-P2A-04** — `activeOutputSink` leaked when `getPyodide()` rejected (Informational) | **CLOSED** | Source: `executePython` now awaits `getPyodide()` **first** and assigns `activeOutputSink = ctx` only after the loader resolves, inside the existing `try`/`finally`. Decisive runtime probe (Chromium + Firefox): after a rejected load, a **late** stdout callback adds **nothing** to the failed cell (output text unchanged, still 1 output line) — on the pre-fix app `8dce39e` the same probe produced `"loader boomLATE-STDOUT"` (2 lines), i.e. the stale sink existed. Cell success-path output is unchanged. §13.6. |
+| **AUD-P2A-05** — the Markdown boundary trusts the host-realm `DOMPurify` global (Informational) | **UNCHANGED (by design)** | No code change; recorded in the trust model / record as a P2-B design constraint. It is inside the documented P2-A threat model (a JavaScript-realm attacker is explicitly out of scope until P2-B closes N01) and reopens no P2-A boundary. Not a P2-A defect, so not a blocker for this verdict. |
+| **QA-P2A-10** (new, informational, non-blocking) | **OPEN — observation** | The AUD-P2A-04 change has one intended side effect: stdout emitted by the **Pyodide loader itself** is no longer attributed to the running cell (measured: on `8dce39e` the cell showed `LOADER-MSGOut: PY-OK`; on `6eb0a7d` it shows `Out: PY-OK` only). The cell's own output is unaffected. The real Pyodide runtime is blocked/unexercised, so the real-world size of this delta is unverified. Not a defect — the auditor explicitly requested the assignment to move — but it is a user-visible nuance worth a line in the record. |
+
+### 13.3 AUD-P2A-01 — verification detail
+
+**The auditor's pre-fix table reproduced, and the fix compared against it** (QA probe, Chromium
+**and** Firefox, identical values; the pre-fix column is QA's own re-measurement on the byte-exact
+`8dce39e` app):
+
+| Property (HTML preview `body`) | 3b4359f (pre-P2-A, auditor) | 8dce39e (pre-fix, QA re-measurement) | 6eb0a7d (fixed) |
+| --- | --- | --- | --- |
+| `style` elements in the preview `<head>` | 2 | **1** | **2** |
+| `margin` | `0px` | **`8px`** | **`0px`** |
+| `background-color` | `rgb(255, 255, 255)` | **`rgba(0, 0, 0, 0)`** | **`rgb(255, 255, 255)`** |
+| `overflow` | `hidden` | **`visible`** | **`hidden`** |
+
+The fixed values are identical to the pre-P2-A baseline → the P2-A chrome-reset regression is gone.
+
+**The rest of the AUD-P2A-01 contract, verified at runtime (both browsers):**
+
+| Property | Result on `6eb0a7d` |
+| --- | --- |
+| preview `<head>` `<style>` count (1 CSS cell + chrome) | **2** (companion text `.t2 { color: rgb(1, 2, 3); }`, then the chrome rules) |
+| companion CSS still applies inside the iframe | **yes** — `#t` computes `rgb(1, 2, 3)` |
+| preview body `margin` / `background-color` / `overflow` | `0px` / `rgb(255, 255, 255)` / `hidden` |
+| preview body children | `['DIV#__nb_content__', 'SCRIPT']` — the app's own content wrapper + resize script only |
+| `</style><script>window.__brk=1</script><img src=x onerror=…>` in the companion CSS | preview `<head>` still 2 styles; the payload stays **inert CSS text** (`<\/style><script>…`); **0** script/img/onerror elements from the payload; `__brk` `undefined` in the frame **and** in the host |
+| CSS-cell preview path | byte-unchanged: `sandbox=""`, CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'`, `<head>` 2 styles, body `margin 0px` / `rgb(255,255,255)` / `overflow hidden`, `body.children` exactly `['DIV#css-preview-sample']`, 0 script/img elements, the cell CSS still applied (verified in QA §12.3) |
+| host | no `#t` marker in the host, 1 host `<style>` (the app theme only), 0 host styles containing `.t2`, host body background `rgb(11, 15, 23)` (theme) |
+
+**S2-02's new assertions are load-bearing.** Byte-exact pre-fix app
+(`cmd /c "git show 8dce39e:scripts/notebook-studio.html > …"`; `git hash-object` =
+`316ea8aeb03f25ae45b2628e08bf833733ee73f7` = `git rev-parse 8dce39e:scripts/notebook-studio.html`,
+164,908 bytes) with `NB_APP_PATH`:
+
+```
+Error: expect(received).toBe(expected) // Object.is equality
+Expected: 2
+Received: 1
+  at tests/phase2-security.spec.js:209:38
+4 failed   (chromium @file, chromium @http, firefox @file, firefox @http)
+```
+
+→ S2-02 fails **4/4** on the head-style/reset signature (the first new assertion), and passes **4/4**
+on `6eb0a7d`. The new assertions are therefore a genuine regression guard for AUD-P2A-01.
+(Test-quality note: the `head style` count of 2 is a property of the S2-02 fixture — one CSS cell
+plus the chrome — not a general invariant; with N CSS cells the preview legitimately holds N+1
+styles. The assertion still isolates the regression, because the pre-fix app merged everything into
+one element.)
+
+### 13.4 AUD-P2A-02 — verification detail
+
+* `git rev-parse HEAD:scripts/notebook-studio.html` = `70c1af89a2164a1ae6ea693cbfdf07a02c301481`;
+  the trust-model status line cites exactly `70c1af89a2164a1ae6ea693cbfdf07a02c301481` → **matches**.
+* The engine-path disclosure is accurate as stated: the committed matrix exercises the SQL and
+  Python renderer paths through the **labeled doubles** (`tests/helpers.js`
+  `installSqlDouble` / `installPyodideDouble`, used only in S2-11a, S2-11b and QA-S2-03 — verified
+  by grep); the **real** sql.js path is *not* exercised by any committed row and is credited to the
+  auditor's own separate probe (decision §9 / AUD-10, which the auditor recorded as green on
+  Chromium and Firefox at `file://`); the **real** Pyodide/matplotlib runtime remains **blocked**.
+  QA did not re-run the real sql.js path (≈10 MB wasm download) — it stays credited to the auditor
+  and remains outside QA's evidence, exactly as disclosed.
+* The rest of the trust model (§2 transient-field notes, §3 rules 1–6, §4 non-guarantees) is
+  unchanged by this pass and remains accurate for the current app.
+
+### 13.5 AUD-P2A-03 — verification detail
+
+* `playwright.config.js` sets `timeout: 120000` globally (7 inserted lines, all of them the config
+  value plus an explanatory comment; **no** assertion, fixture or selector changed).
+* QA-P2A-04's spec-level `test.setTimeout(120000)` in `tests/phase2-security.spec.js` is **kept**
+  (both describe blocks, lines 48 and 669) — it was not reverted.
+* **Full matrix at default parallelism**: `npx playwright test --project=chromium --project=firefox
+  --reporter=list` → **316 passed / 0 failed** (chromium 158, firefox 158), with **zero**
+  boot-timeout-class failures (`Test timeout` / `Timeout … exceeded` / `waitForSelector`: 0 matches
+  in the run log). The 30 s boot class the auditor hit (runs B/C/E/F) does not reproduce here.
+* The Phase 1 specs and the QA strengthening spec now inherit the global budget, so the
+  "environment-sensitive evidence" caveat the auditor recorded is removed for the committed matrix.
+
+### 13.6 AUD-P2A-04 — verification detail
+
+**Source** (`executePython`): `const py = await getPyodide();` now precedes
+`activeOutputSink = ctx;`, and the assignment sits inside the existing `try` whose `finally` nulls
+the sink. A rejected load therefore never installs a sink, and the `finally` only ever clears an
+assignment that actually happened.
+
+**Decisive runtime probe** (QA, Chromium + Firefox, identical results) — a labeled loader double
+that stores the `stdout`/`stderr` callbacks it is handed and can reject or emit before resolving:
+
+| Probe | `8dce39e` (pre-fix) | `6eb0a7d` (fixed) |
+| --- | --- | --- |
+| cell output after a **rejected** load | `loader boom` (error line), error log populated | `loader boom` (error line), error log populated |
+| a **late** stdout callback after that rejection | output becomes `loader boomLATE-STDOUT`, **2** output lines → **stale sink present** | output stays `loader boom`, **1** output line → **no stale sink** |
+| stdout emitted by the **loader** before it resolves | cell shows `LOADER-MSGOut: PY-OK` | cell shows `Out: PY-OK` (loader message **not** attributed to the cell) |
+| cell's own output on the success path | `Out: PY-OK` | `Out: PY-OK` — **unchanged** |
+
+The stale-sink defect is gone; the only behaviour change is the loader-time attribution recorded as
+QA-P2A-10 (§13.2) — the intended consequence of the auditor's own recommendation.
+
+### 13.7 Scope guards re-checked on the remediated app
+
+| Guard | Result |
+| --- | --- |
+| No P2-B work | The app diff `5f6a51a..6eb0a7d` contains only three code hunks: the companion-CSS producer, the HTML-preview `srcdoc` assembly, and the `activeOutputSink` assignment (plus comments). `new Function('console','nbVars',…)` and `window.nbVars` are untouched. |
+| No storage-key / schema / Studio-Bus change | `np_notebook_state`, `np_notebook_state_recovery`, `SCHEMA_VERSION = 1`, `MAX_SUPPORTED_SCHEMA_VERSION = 1`, `gemini_studio_bus`, `gemini_studio_transfer_queue_v1`, `STUDIO_APP = 'notebook'` — unchanged; no such token appears on any diff line. |
+| No output persistence | `toPersistedCell` is still the single persisted-cell mapping (`saveState`, `exportJson`, `persistedNotebookJson`); QA-S2-03 (key-level, five sinks) and the strengthened S2-07 both assert the absence of `output`, `outputModel`, `lastExecutionTime`, `isEditingMd`. |
+| No dependency change | The page's CDN script set is unchanged (15 cdnjs files; `dompurify/3.5.1`, `marked/12.0.2`, `js-yaml/4.1.0`, CodeMirror 5.65.16 + modes); `package.json` and `.github` are **untouched across the whole chain** (`git diff 3b4359f..6eb0a7d -- package.json .github` → empty). |
+| No test weakening / skipping | **no** `.skip(`, `.only(`, `test.fixme` or `test.slow` in any spec; the coder's diff to `tests/phase2-security.spec.js` is **+20 lines, 0 deletions** (the new S2-02 assertions only); the Phase 1 specs, the QA strengthening spec and the pinned plan / rollback fixture are byte-unchanged; QA-P2A-04's timeout remains. |
+| CSS-cell preview path | `buildCssPreviewFrame()` is **byte-unchanged** by this pass (`git diff` shows no line from that function) — `sandbox=""`, the CSP meta and the applied `<style>` from QA-P2A-01 are all preserved. |
+
+### 13.8 Updated identity and evidence
+
+**Application identity (independently re-derived; the app was not edited by QA):**
+
+| Item | Value | Matches record §9.2? |
+| --- | --- | --- |
+| `git rev-parse HEAD` | `6eb0a7dee50c1c4d56a94db5a8b3d724d7a657ef` | ✔ (parent `5f6a51a`) |
+| `git rev-parse HEAD:scripts/notebook-studio.html` | `70c1af89a2164a1ae6ea693cbfdf07a02c301481` | ✔ |
+| CRLF checkout bytes / SHA-256 | 169,965 / `BF87F88417B1AF67AC0B2B36CDB77CF08FE1303CF17F0AF98A21A2677AAEAF9C` | ✔ |
+| LF-normalized bytes / SHA-256 | 165,562 / `47C0AB355161B17F362927FB620751FD31658D1E304C8AD772F7B8374C7288D4` | ✔ |
+| CRLF pairs / `Get-Content` lines / `Measure-Object -Line` | 4,403 / 4,404 / 4,093 | ✔ |
+| `git diff --check 5f6a51a..6eb0a7d -- scripts/ tests/ playwright.config.js package.json .github` | exit 0 (clean) | ✔ |
+| `git diff --check 3b4359f..6eb0a7d -- scripts/ tests/ playwright.config.js package.json .github` | exit 0 (clean; whole chain) | ✔ |
+| Working tree during the review | clean (QA made no application change) | ✔ |
+
+**Evidence runs (QA, all from `C:\Git\notebook_studio`, fresh contexts, synthetic fixtures only):**
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Security matrix | `npx playwright test tests/phase2-security.spec.js --project=chromium --project=firefox --reporter=list` | **54 passed / 0 failed** — chromium 27 (13 @file + 13 @http + 1 static), firefox 27 (13 @file + 13 @http + 1 static) |
+| S2-02 alone (AUD-P2A-01 row) | `… -g "S2-02"` | **4 passed / 0 failed** on `6eb0a7d`; **4 failed** on byte-exact `8dce39e` |
+| QA strengthening matrix | `npx playwright test tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list` | **28 passed / 0 failed** — chromium 14 (7 @file + 7 @http), firefox 14 |
+| Full regression matrix (default parallelism) | `npx playwright test --project=chromium --project=firefox --reporter=list` | **316 passed / 0 failed** — chromium 158, firefox 158 (per browser: phase1-import 26, phase1-persistence 90, phase1-rollback 1, phase2-security 27, phase2-qa-strengthening 14); **0** boot-timeout-class failures |
+| Stability (security) | `… tests/phase2-security.spec.js … --repeat-each=5` | **270 passed / 0 failed** |
+| Stability (QA strengthening) | `… tests/phase2-qa-strengthening.spec.js … --repeat-each=5` | **140 passed / 0 failed** |
+| Rollback compatibility | `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list` | **2 passed / 0 failed** (1 per browser) |
+| Test inventory | `npx playwright test --list` | **316 tests in 5 files** |
+| Inline script syntax | `node tests/check-inline-syntax.mjs` | **OK** — inline script 1: OK (127,108 chars) |
+| Syntax checks | `node --check` on `tests/check-inline-syntax.mjs`, `tests/phase2-security.spec.js`, `tests/phase2-qa-strengthening.spec.js`, `tests/helpers.js`, `playwright.config.js` | exit 0 (all five) |
+| Negative control A (pre-remediation) | `NB_APP_PATH=<byte-exact 8dce39e app> … -g "S2-02"` | **4 failed** — `Expected: 2 / Received: 1` (head-style signature) |
+| Negative control B (pre-P2-A) | `NB_APP_PATH=<byte-exact 3b4359f app> … tests/phase2-security.spec.js` | **38 failed / 16 passed**; **0** goto/selector timeouts; 38 assertion failures → the pre-fix app booted and every failure is a property assertion; classification identical to QA §5 and auditor §3 Control B (S2-01/04/04b/05/06/07/08/09/10 ×4 + S2-12 ×2 fail; S2-02/03/11a/11b pre-green) |
+
+Both control extractions were byte-exact and hash-verified:
+`8dce39e` → `git hash-object` = `316ea8aeb03f25ae45b2628e08bf833733ee73f7` = `git rev-parse
+8dce39e:scripts/notebook-studio.html` (164,908 bytes); `3b4359f` →
+`6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8` = `git rev-parse 3b4359f:scripts/notebook-studio.html`
+(148,761 bytes).
+
+### 13.9 Residual risks and blocked items (blocked ≠ passed)
+
+**Blocked (unchanged, not passed):**
+
+| Item | Status | Reason |
+| --- | --- | --- |
+| Real `sql.js` engine path | **BLOCKED for the committed matrix** (auditor-probed green separately) | The committed row S2-11a still uses the labeled renderer-path double; the real sql.js path was exercised only by the auditor's own probe (decision §9 / AUD-10), not by any committed row. |
+| Real Pyodide + matplotlib path | **BLOCKED** | The ~12 MB runtime is never exercised; S2-11b and QA-S2-03 use the labeled double. |
+| WebKit / other browsers | **BLOCKED** | Not installed; outside the committed Chromium + Firefox matrix. |
+| CDNs unreachable (true network outage) | **BLOCKED** | The Markdown fail-closed path is verified by stubbing the globals, not by blocking the network; the app cannot boot without its CDN libraries. |
+| Native OS pickers | **Out of scope** | Phase 1 boundary; API-boundary doubles only. |
+| Auditor decision amendment and G2 | **NOT QA's** | QA did not create or amend the auditor decision and does not declare G2. |
+
+**Residual risks (unchanged unless noted):**
+
+1. **P2-B remains open** — JavaScript cells execute in the page realm (`new Function`,
+   `window.nbVars`); AUD-P2A-05 (the host-realm `DOMPurify` trust) is inherited by P2-B as a design
+   constraint.
+2. **The HTML preview iframe keeps `allow-scripts allow-modals allow-forms`** with no CSP and no
+   resource limits (explicit non-guarantee, trust model §4); `allow-same-origin` is never granted.
+3. **CDN integrity** — the DOMPurify pin has no SRI attestation.
+4. **`trackErrors` allowlists** are substring filters (QA-P2A-07, accepted).
+5. **`NB_APP_PATH` redirects the whole suite**, now banner-verified (QA-P2A-06 closed).
+6. **Loader-time stdout is no longer attributed to a cell** (QA-P2A-10, informational).
+7. **The global 120 s test budget** removes the boot-timeout class but also lengthens the worst-case
+   hang of a genuinely stuck test; a real hang now takes up to 120 s instead of 30 s to surface.
+   Test-only, accepted.
+
+### 13.10 What this re-verification did **not** verify (explicit)
+
+* The real `sql.js` engine path and the real Pyodide/matplotlib runtime (doubles only; the real
+  sql.js result stays credited to the auditor's separate probe).
+* WebKit or any browser outside Chromium 159 / Firefox 159.
+* Behaviour with the CDNs unreachable, and the real-world size of the loader-time-stdout delta
+  (QA-P2A-10) — the Pyodide loader is never really loaded.
+* Pixel-level visual parity of the previews (computed styles only, as in the auditor's own check).
+* The auditor's amendment of its decision — QA has no authority over it and did not touch it.
+* The long-term maintainability of the single-file distribution and of the CDN-pinned dependencies.
+* QA did **not** modify the application, the auditor decision, the implementation record, the
+  handoff, the pinned plan, `tests/fixtures/rollback-baseline.html`, any prior audit/QA report, the
+  coder's spec or QA's own strengthening spec in this pass. The only QA change is this §13 (plus
+  the pointer note at the top of the report and one cycle-log line). Nothing was pushed, merged,
+  reset, cleaned, stashed or switched.
