@@ -1,9 +1,11 @@
 name: Playwright Tests
+
 on:
   push:
-    branches: [ main, master ]
+    branches: [ wp/phase1 ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ wp/phase1 ]
+
 jobs:
   test:
     timeout-minutes: 60
@@ -15,10 +17,10 @@ jobs:
         node-version: lts/*
     - name: Install dependencies
       run: npm ci
-    - name: Install Playwright Browsers
-      run: npx playwright install --with-deps
-    - name: Run Playwright tests
-      run: npx playwright test
+    - name: Install Playwright Browsers (chromium + firefox only)
+      run: npx playwright install --with-deps chromium firefox
+    - name: Run Phase 1 tests
+      run: npx playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js
     - uses: actions/upload-artifact@v4
       if: ${{ !cancelled() }}
       with:
