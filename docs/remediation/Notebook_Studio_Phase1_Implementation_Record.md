@@ -1,8 +1,16 @@
 # Notebook Studio — Phase 1 Implementation Record
 
 Coder batch: **Phase 1 — data integrity and persistence safeguards** (N04, N05, N08, N11, D001).
-Status: implementation complete, all Phase 1 specs green on the frozen candidate; awaiting independent QA/QC and auditor G1 decision.
-Prepared December 1, 2026.
+Status: implementation complete, all Phase 1 specs green on the frozen candidate; independently QA/QC-verified on 2026-12-01 (`docs/audit/Notebook_Studio_Phase1_QAQC_Evidence.md`, verdict FAIL on FAIL-1/FAIL-2 and minors FAIL-4/5/6/7/8/9). **Iteration 2 (this record revision) fixes the verified defects, adds the missing regression coverage and corrects the record.** Awaiting re-verification and auditor G1 decision.
+Prepared December 1, 2026; revised December 1, 2026 (iteration 2).
+
+### Iteration 2 commits (this batch)
+
+| Commit | Content |
+| --- | --- |
+| `2dd158c` | App fix: FAIL-1 structural-sync data loss, FAIL-4 plain-Save fallback persistence, FAIL-5 duplicate native-open success toast (`scripts/notebook-studio.html` only) |
+| `8f42103` | Tests: 9 new real-browser regression tests for FAIL-1/2/4/5/9 + labeled recovery-key denial double (`tests/helpers.js`, `tests/phase1-persistence.spec.js`, `tests/phase1-import.spec.js`) |
+| (this commit) | Record update: FAIL-6/7/8 corrections, new identity/hashes/counts, negative-control re-runs, `git diff --check` exceptions, FAIL-10 semantics |
 
 ## 1. Commits, versions, and application identity
 
@@ -14,7 +22,7 @@ Prepared December 1, 2026.
 | Baseline application blob | `d0dddc013c760e3047907d3c7948cede9be85a5a` |
 | Baseline canonical bytes (LF) / SHA-256 | 111,401 / `259c0a7ed880e90c34e2409696494a83cfd59326e33cea4cc1914af9770ad944` |
 | Baseline checkout bytes (CRLF) / SHA-256 | 114,612 / `7e50e310d274064ccc68a8401013251b4f4a88114da32e98293d245fc5c0b06c` |
-| Candidate application (working tree, verified after code edits) | 138,190 bytes CRLF / SHA-256 `89f8f77783c2d16e646ceab41934fd8a172833d2c2ad73573922cf82060d39cf`; 134,471 bytes LF / SHA-256 `ce04424f09b09fa7787392714cb3a0396f2b06ca0527dfe8a7c57e847a55a902`; 3,718 CRLF lines |
+| Candidate application (working tree, verified after the iteration-2 code edits, commit `2dd158c`) | 139,424 bytes CRLF / SHA-256 `96fb2a195fa2e34c91f4f23d22c6eea618d4dfb4d2af84bb7cf4e3886853a79f`; 135,685 bytes LF / SHA-256 `07d629619e7a034eea74b3dc5fcab50e6c4b9e3c68388423e9e1f23ec795ab10`; 3,739 CRLF lines (iteration-1 candidate was 138,190 / `89f8f777…` CRLF, 134,471 / `ce04424f…` LF, 3,719 CRLF lines — the earlier "3,718" was off by one, FAIL-8) |
 | Final application blob and hashes | see §7 (computed at the final commit; identical to the working-tree values above unless later commits touched the app) |
 | Node / npm | v24.20.0 / 11.19.0 (Windows) |
 | Playwright | 1.65.1; Chromium 159 and Firefox 159 (bundled); Chrome and Edge system channels |
@@ -32,6 +40,17 @@ Single-file app `scripts/notebook-studio.html` retained; all changes are inside 
 | **N08** import validation/atomicity | `.ipynb`/`.nb` transformation logic duplicated between the hidden `fileInput` and the native-open path; `parsed.cells` accepted without checks | One shared `parseNotebookDocument(fileName, text)` (+ `parseIpynbCells`, `normalizeNotebookRaw`, `normalizeCellRaw`, `maxExecutionCount`); atomic `applyImportedNotebooks()` is the only mutator; limits enforced before any state change; native open binds the handle to the *imported* notebook id | N1-19..N1-26b, N08 native-open test, N08 dirty-import test |
 | **N11** persistence failures / corrupt storage | `saveState` swallowed errors and always looked saved; `loadState` fell back to a starter notebook and destroyed the raw payload; no autosave/pagehide flush | `saveState()` returns success/failure and stays honest on failure; debounced autosave (`recordChange` → `scheduleAutosave`, 650 ms) + synchronous `flushAutosave` on `pagehide`/`beforeunload`; corrupt/unsupported payloads enter recovery mode (`enterRecoveryMode`, `preserveRecoveryPayload`, `loadFreshWorkspace`) with raw preserved under `np_notebook_state_recovery`; partially valid payloads are repaired and continue normally; recovery actions `downloadRecoveryBackup` and `discardRecoveryAndStartFresh` (palette + clickable status pill) | N1-08, N1-09, N1-10, N1-11, N1-12, N1-13, N1-14 |
 | **D001** native-save pending/tab-switch race | `saveNotebookNativeOrFallback` used `activeNotebookId` after `await` (picker/writable) and the fallback re-read the *current* active notebook | Notebook reference, id, filename and serialized snapshot captured before any `await`; handle bound to the captured id; rename only applies if the captured notebook still exists; fallback download uses the captured bytes/filename; `reportNativeSaveOutcome` distinguishes edits that happened during the pending write (`editSerial`); `AbortError` cancellation is silent | N1-27, N1-28, N1-29a, N1-29b |
+
+### Iteration 2 change register (QA/QC-verified defects)
+
+| Finding | Root cause (iteration-1 candidate) | Fix (commit `2dd158c`) | Regression IDs |
+| --- | --- | --- | --- |
+| **FAIL-1** (material, data loss) | `addCellBelow`, `deleteCell`, the toolbar quick-add handler and `handleIncomingTransfer` had replaced the baseline `saveState()` with `recordChange()` and then called `renderCells()`, which clears `cellInstances` and rebuilds every CodeMirror editor from stale `cell.content` — unsynced live editor text was silently discarded | All four sites now call the single `syncActiveEditorsToModel()` path before the structural mutation/DOM rebuild, mirroring `moveCell`. `recordChange()` is kept (no premature `saveState()` persistence); the debounced autosave writes the synced model | FAIL-1 add-below / delete-other / quick-add / transfer tests (4) |
+| **FAIL-2** (test quality) | The N1-30 smoke asserted only cell counts and languages for its structural steps; no row covered "edit a cell, then a structural change" | 4 dedicated FAIL-1 regression tests in `tests/phase1-persistence.spec.js` (edit + add-below / delete-other / quick-add / incoming transfer), each asserting the edited text survives the rebuild in the editor and in `np_notebook_state` after autosave. N1-30 is unchanged | FAIL-1 tests ×4 |
+| **FAIL-4** | The plain Save / Ctrl+S download-fallback branch (`saveNotebookNativeOrFallback`, final branch) no longer called `saveState()` (the baseline did) | After initiating the download from the bytes captured before any `await`, the branch calls `saveState()`; on success the toast stays `Notebook saved and downloaded`, on failure the toast honestly says the browser save failed and the dirty state is kept (saveState semantics). Download bytes are unchanged (the pre-captured snapshot) | FAIL-4 fallback persistence + honest-failure tests (2) |
+| **FAIL-5** | `openNotebookNativeOrFallback` toasted `Opened notebook: …` after `applyImportedNotebooks`, overwriting that function's honest `in memory — browser save failed` toast | The duplicate success toast was removed; `applyImportedNotebooks` is the single, truthful toast source | FAIL-5 honest-toast test (1) |
+| **FAIL-9** (coverage gap) | The two implemented §6.C recovery triggers with no automated coverage | 2 new tests: unsupported future `schemaVersion: 2` recovery (raw preserved exactly under `np_notebook_state_recovery`, `np_notebook_state` never overwritten, reload re-enters recovery) and recovery-key write denial (labeled `RECOVERY_QUOTA_DOUBLE_SCRIPT`; raw kept in memory, honest toast, byte-exact backup download) | FAIL-9 tests (2) |
+| **FAIL-6/7/8** (record accuracy) | §6 misdescribed `package.json` as a `"type"` tweak; §5 per-suite counts did not match the committed specs; §1 CRLF count off by one | Corrected in this revision: `package.json`/`package-lock.json` are new files in the range (see §6); per-suite counts now match the committed specs (see §5); CRLF count is 3,739 for the iteration-2 app (3,719 for the iteration-1 candidate) | this record |
 
 Also applied from the cross-project list where the analogue existed:
 
@@ -136,29 +155,44 @@ Full-run commands and raw outputs are retained in `%TEMP%\opencode\baseline-run.
 
 - Frozen-spec candidate matrix (Chromium + Firefox):
   `npx playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js --project=chromium --project=firefox`
-- Baseline negative control (temporary worktree of `8321e8c`, only specs/config copied, nothing committed):
-  same command, run in `%TEMP%\opencode\nb-baseline-8321e8c`
-- Supplementary system channels (not CI-covered):
-  `npx playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js --config=playwright.supplementary.config.js`
-- Rollback compatibility: `npx playwright test tests/phase1-rollback.spec.js`
+- Baseline negative control (temporary worktree of `8321e8c`, only specs/config/helpers/fixture copied, nothing committed, worktree removed after the run):
+  same command, run in a detached `git worktree` of `8321e8c`
+- Pre-fix candidate negative control: the iteration-2 tests run against the unfixed candidate (`172dbca`) with `--grep "FAIL-"` before the app fix was applied
+- Rollback compatibility: `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox`
+- Test inventory: `npx playwright test --list`
+- Diff hygiene: `git diff --check 8321e8c..HEAD` (see §5.1 for the accepted exceptions)
 - Inline-script syntax validation (project's static check): `node tests/check-inline-syntax.mjs` (extracts each inline `<script>` and compiles it with `new Function`); self-check `node --check tests/check-inline-syntax.mjs`
 - Diff stat: `git diff --stat 8321e8c..HEAD`
 
+### 5.1 `git diff --check` exceptions (accepted, documented)
+
+`git diff --check 8321e8c..HEAD` exits **2** with trailing-whitespace findings in exactly two files, both intentionally NOT edited:
+
+1. `notebook_studio_remediation_plan.md` lines 3–10 — the pinned pre-implementation planning artifact (handoff forbids modifying it).
+2. `tests/fixtures/rollback-baseline.html` line 1277 — the byte-faithful copy of the baseline app; editing it would break the byte-identity guarantee the rollback test depends on (SHA-256 of the fixture equals the baseline LF hash).
+
+There are **no whitespace findings in `scripts/notebook-studio.html` or in any spec file**; a clean `git diff --check` is NOT claimed.
+
 ### Results
 
-| Suite | Origin(s) | Chromium | Firefox | Chrome (supplementary) | Edge (supplementary) |
-| --- | --- | --- | --- | --- | --- |
-| `tests/phase1-persistence.spec.js` (24 tests × 2 origins) | file:// + http://127.0.0.1 | 48/48 passed | 48/48 passed | 48/48 passed | 48/48 passed |
-| `tests/phase1-import.spec.js` (10 tests × 2 origins) | file:// + http://127.0.0.1 | 20/20 passed | 20/20 passed | 20/20 passed | 20/20 passed |
-| `tests/phase1-rollback.spec.js` (1 test) | http://127.0.0.1 | 1/1 passed | 1/1 passed | — | — |
+| Suite | Origin(s) | Chromium | Firefox |
+| --- | --- | --- | --- |
+| `tests/phase1-persistence.spec.js` (31 tests × 2 origins) | file:// + http://127.0.0.1 | 62/62 passed | 62/62 passed |
+| `tests/phase1-import.spec.js` (12 tests × 2 origins) | file:// + http://127.0.0.1 | 24/24 passed | 24/24 passed |
+| `tests/phase1-rollback.spec.js` (1 test) | http://127.0.0.1 | 1/1 passed | 1/1 passed |
 
-- Baseline negative control (frozen final specs, `8321e8c`, Chromium+Firefox, both origins): **104 failed / 32 passed of 136** — every Phase 1 finding except the baseline-pass cases listed in §3 reproduces; see §3 for the per-ID table.
-- Candidate full matrix: **136/136 passed** (Chromium 68/68, Firefox 68/68), plus the accidental first candidate run of the frozen specs (also 136/136) — two consecutive clean candidate runs.
-- Supplementary channels: **136/136 passed** (Chrome 68/68, Edge 68/68). These are recorded as supplementary evidence only and are not claimed as CI-covered.
-- Inline-script syntax check: `inline script 1: OK (95980 chars)` after the final edits.
+Iteration-2 matrix (commit `8f42103` on app fix `2dd158c`): **172/172 passed** (Chromium 86/86, Firefox 86/86), `npx playwright test --list` → **Total: 174 tests in 3 files**. (The iteration-1 suite was 23 persistence + 11 import tests = 136 executions; the iteration-2 additions are 8 persistence tests + 1 import test = 36 executions.)
+
+Negative controls:
+
+- Iteration-1 baseline control (iteration-1 specs, `8321e8c`, Chromium+Firefox, both origins): **104 failed / 32 passed of 136**.
+- Pre-fix candidate negative control (new FAIL-* tests run against the unfixed candidate `172dbca`): **26 failed / 10 passed of the 36 new executions** — all 4 FAIL-1 structural tests fail on both browsers and both origins (the data-loss defect), both FAIL-4 tests fail, FAIL-5 fails; the 2 FAIL-9 tests pass pre-fix because the implemented behavior was already correct (they close a coverage gap).
+- Iteration-2 baseline control (enlarged specs, `8321e8c`, Chromium+Firefox, both origins, temporary worktree, removed after the run): **120 failed / 52 passed of 172** — the prior 104 original failures persist, plus the 16 FAIL-1 executions (baseline has no autosave); the 20 new baseline passes are FAIL-4 (baseline Save called `saveState()`), FAIL-5 and FAIL-9.
+- Inline-script syntax check: `inline script 1: OK (97208 chars)` after the iteration-2 edits (`node tests/check-inline-syntax.mjs`; `node --check tests/check-inline-syntax.mjs` → exit 0).
 
 ### Environment notes
 
+- Supplementary system-channel run (iteration-1 suite only, not re-run in iteration 2, not CI-covered): Chrome 68/68 and Edge 68/68 on the frozen iteration-1 candidate.
 - CDN dependencies (CodeMirror 5.65.16, js-yaml 4.1.0, marked 12.0.2, DOMPurify 3.0.9, Pyodide 0.25.1 lazy, sql.js 1.10.3 lazy, Google Fonts) were reachable during all runs; `jsdelivr:200`, `cdnjs:200` verified. No dependency was added, removed, pinned or vendored.
 - `file://` boot is preserved: all suites ran the full matrix against `file:///.../scripts/notebook-studio.html` (except the rollback test, which needs a shared HTTP origin between candidate and baseline fixture).
 
@@ -167,16 +201,18 @@ Full-run commands and raw outputs are retained in `%TEMP%\opencode\baseline-run.
 - Storage keys: unchanged — `np_notebook_state`, `np_theme`, `np_layout_width`, `gemini_studio_transfer_queue_v1`; channel `gemini_studio_bus`. **Added (documented): `np_notebook_state_recovery`.**
 - Payload schema: `schemaVersion: 1` added to the saved workspace payload; loading accepts legacy payloads without it (N1-14 tests this). No other shape change; `output` remains unpersisted.
 - Transfer message contract: unchanged (`{ id, targetApp, title, language, content, timestamp }`, target `notebook`, queue cap 10).
-- Dependencies: **none added, removed, or updated.** `package.json` only changed `"type": "commonjs"` → `"type": "module"` so the committed ESM specs resolve `@playwright/test` and `import.meta.url` natively; no runtime dependency is affected. Playwright itself was already a devDependency.
+- Dependencies: **none added, removed, or updated.** In the `8321e8c..HEAD` range, `package.json` and `package-lock.json` are **new files** (added by the pre-implementation scaffold commit, not present on the baseline) — this corrects the earlier wording that called it a `"type": "commonjs"` → `"module"` tweak (QA/QC FAIL-6). They declare only the pre-existing Playwright test harness (`devDependencies: {"@playwright/test": "^1.65.1", "@types/node": "^26.6.6"}`, `dependencies: {}`); `installed node_modules` contains only `playwright`, `playwright-core`, `undici-types`, `@playwright/test`, `@types/node`. `"type": "module"` lets the committed ESM specs resolve `@playwright/test` and `import.meta.url` natively. No runtime dependency of the app is affected; nothing is pinned or vendored.
 - Out-of-scope behavior untouched: JS execution realm, CSS host injection, saved-output rendering, HTML export active content, inline error-handler strings, Studio Bus protocol, execution engines, Markdown rendering, output persistence.
 
 ## 7. Final application identity
 
-Computed from the final `scripts/notebook-studio.html` at the code commit `def8b4a` on `wp/phase1` (worktree hashes match the committed blob content):
+Computed from the final `scripts/notebook-studio.html` at the iteration-2 app-fix commit `2dd158c` on `wp/phase1` (worktree hashes match the committed blob content):
 
-- Git blob: `6e83f5a0cdf4309a70c3737e0b0cf5cde79d307f`
-- Raw CRLF SHA-256: `89f8f77783c2d16e646ceab41934fd8a172833d2c2ad73573922cf82060d39cf` (138,190 bytes)
-- LF-normalized SHA-256: `ce04424f09b09fa7787392714cb3a0396f2b06ca0527dfe8a7c57e847a55a902` (134,471 bytes)
+- Git blob: `25e62c19b8e8f4fe9a638fae7e1e10eaee59158e`
+- Raw CRLF SHA-256: `96fb2a195fa2e34c91f4f23d22c6eea618d4dfb4d2af84bb7cf4e3886853a79f` (139,424 bytes; 3,739 CRLF lines)
+- LF-normalized SHA-256: `07d629619e7a034eea74b3dc5fcab50e6c4b9e3c68388423e9e1f23ec795ab10` (135,685 bytes)
+
+Iteration-1 candidate identity (superseded, kept for traceability): blob `6e83f5a0cdf4309a70c3737e0b0cf5cde79d307f`; CRLF `89f8f77783c2d16e646ceab41934fd8a172833d2c2ad73573922cf82060d39cf` (138,190 bytes); LF `ce04424f09b09fa7787392714cb3a0396f2b06ca0527dfe8a7c57e847a55a902` (134,471 bytes); 3,719 CRLF lines (correcting the earlier "3,718" — QA/QC FAIL-8).
 
 ## 8. Rollback compatibility
 
@@ -206,3 +242,20 @@ No test was weakened, skipped, or deleted to reach green; no app function was st
 - Importing an `.ipynb` preserves numeric `execution_count` values as prompts; new runs continue above the highest imported number.
 - New command: `Save Notebook As…` (uses the native save picker where available).
 - Status text `Recovery mode — storage not written` is a new state.
+
+Iteration 2 additions:
+
+- Plain toolbar Save / Ctrl+S (download fallback) now also writes `np_notebook_state` immediately, as the baseline did; if the browser write fails, the toast says the notebook was downloaded but the browser save failed and the dirty state is kept. The downloaded bytes are unchanged.
+- Native open no longer shows a second `Opened notebook: …` toast after the (truthful) result toast from the import path.
+- Structural cell operations (add below, delete, quick-add) and incoming Studio Bus transfers no longer discard text typed into a cell but not yet autosaved.
+
+## 11. Documented semantics: close confirmation and the global dirty flag (QA/QC FAIL-10, observation — intentionally unchanged)
+
+The close-confirmation prompt in `closeNotebook` is tied to the **global** `stateDirty` flag (`if (isActive && stateDirty)`), which the 650 ms autosave clears. Measured behavior (independently confirmed by QA/QC): closing immediately after an edit prompts; closing ~1.2 s after an edit (after the autosave wrote the text to `np_notebook_state`) does not prompt and removes the notebook together with its already-saved text. This iteration keeps those semantics deliberately: "unsaved changes" means *not yet in browser storage*, the autosave closes that window quickly, and per-notebook dirty tracking would add new state and risk new races in a phase where it is not required. The semantics are recorded here (and were flagged by QA/QC as an undocumented choice in iteration 1 — they are now documented). No regression was introduced: N1-15/16/17 still pass on both browsers and both origins.
+
+## 12. Iteration 2 residual notes
+
+- The FAIL-1 fix uses the single `syncActiveEditorsToModel()` path; `moveCell` already synced and is unchanged.
+- `handleIncomingTransfer` is now covered by a real-path test (queue + the app's own `window` focus handler); no app-function mocks were added.
+- The QA/QC FAIL-11 observation (transfer receive shares the FAIL-1 pattern) is fixed by the same edit and is now covered by the FAIL-1 transfer test.
+- No test was weakened, skipped, or deleted to reach green; the only new API-boundary double is the labeled recovery-key write denial (`RECOVERY_QUOTA_DOUBLE_SCRIPT`), a permitted storage-denial double.
