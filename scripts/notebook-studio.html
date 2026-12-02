@@ -2354,6 +2354,9 @@
   function addCellBelow(cellId, lang) {
     const nb = getActiveNotebook();
     if (!nb) return;
+    // Structural operation that rebuilds the DOM: sync live editors first
+    // (renderCells rebuilds every editor from cell.content).
+    syncActiveEditorsToModel();
     const idx = nb.cells.findIndex(function(c) { return c.id === cellId; });
     const newCell = createCell(lang || 'python', '', (lang === 'markdown') ? 'markdown' : 'code');
     if (idx !== -1) {
@@ -2395,6 +2398,8 @@
       showToast('Cannot delete the only cell in notebook');
       return;
     }
+    // Structural operation that rebuilds the DOM: sync live editors first.
+    syncActiveEditorsToModel();
     nb.cells = nb.cells.filter(function(c) { return c.id !== cellId; });
     recordChange();
     renderCells();
@@ -2406,6 +2411,8 @@
       const nb = getActiveNotebook();
       if (!nb) return;
       const newCell = createCell(lang, '', (lang === 'markdown') ? 'markdown' : 'code');
+      // Structural operation that rebuilds the DOM: sync live editors first.
+      syncActiveEditorsToModel();
       nb.cells.push(newCell);
       recordChange();
       renderCells();
@@ -3197,7 +3204,10 @@
         const importedId = applyImportedNotebooks(result, file.name);
         // Bind the handle to the imported notebook id, never to activeNotebookId.
         fileHandles.set(importedId, handle);
-        showToast('Opened notebook: ' + file.name);
+        // No extra toast here: applyImportedNotebooks already showed the
+        // truthful result ("Opened notebook: …" on a successful browser save,
+        // or the honest "in memory — browser save failed" message). A success
+        // toast here would overwrite that honesty.
       } catch (err) {
         logError('Open', 'Failed to open file: ' + err.message, '');
         showToast('Error opening file: ' + err.message);
@@ -3430,9 +3440,16 @@
     }
 
     // No native API (or plain save without a bound handle): download fallback
-    // with the same captured snapshot and filename.
+    // with the same captured snapshot and filename. The download is initiated
+    // from the bytes captured before any await; the browser state is then
+    // persisted too, but a failed browser write is surfaced honestly and the
+    // dirty state is kept (saveState leaves it dirty on failure).
     downloadFile(jsonStr, fileName, 'application/json');
-    showToast('Notebook saved and downloaded');
+    if (saveState()) {
+      showToast('Notebook saved and downloaded');
+    } else {
+      showToast('Notebook downloaded, but the browser save failed — your edits are kept; use Save/Export to keep them');
+    }
   }
 
   /**
@@ -3510,6 +3527,9 @@
     writeTransferQueue(queue);
     const nb = getActiveNotebook();
     if (!nb) return;
+    // Structural operation that rebuilds the DOM: sync live editors first
+    // so an in-progress edit is not discarded by the rebuild below.
+    syncActiveEditorsToModel();
     const lang = payload.language || 'python';
     const newCell = createCell(lang, payload.content || '', lang === 'markdown' ? 'markdown' : 'code');
     nb.cells.push(newCell);
