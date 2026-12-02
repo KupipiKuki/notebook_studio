@@ -205,3 +205,57 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   `git diff --check` clean.
 - Acceptance not declared by the coder; QA re-verification and the independent auditor decision
   follow before G2.
+
+## P2-A QA/QC re-verification - remediation pass `de7f3d4` (independent) - 2026-12-02
+
+- Reviewer: QA/QC (independent). Subject: coder remediation commit `de7f3d4` on top of the QA/QC
+  review commit `5024106`, branch `wp/phase1`. Final verdict: **PASS** (P2-A batch only; the
+  auditor decision and G2 are NOT part of this entry). Report section: `docs/audit/
+  Notebook_Studio_Phase2A_QAQC.md` §12 "Remediation re-verification".
+- Findings: **QA-P2A-01 CLOSED** - the CSS preview `<head>` now carries the neutralized cell CSS
+  as a real `<style>` element; verified at runtime on both browsers: the sample target computes
+  `rgb(7,7,7)`/`italic`, the preview body computes `rgb(9,9,9)`, the CSS source is no longer
+  body text, `body.children` is exactly `DIV#css-preview-sample`, and a
+  `</style><script>/<img onerror>` payload creates 0 script/img/onerror elements (`sandbox=""`
+  and the CSP meta unchanged; the CSP also blocks `@import`/`url()` in both browsers).
+  **QA-P2A-02 CLOSED** (trust model §3 rule 1 now matches the implementation).
+  **QA-P2A-03/-04 CLOSED/KEPT** (`test.setTimeout(120000)` kept; stability 270/270 and 140/140).
+  **QA-P2A-05 CLOSED** (DOMPurify 3.0.9 -> 3.5.1, same cdnjs path, runtime version verified,
+  sanitizer config byte-identical, independent 28-payload battery clean on both browsers).
+  **QA-P2A-06 CLOSED** (the `NB_APP_PATH` override banner is visible when set, silent when
+  unset). **QA-P2A-08 CLOSED** (S2-07 is key-level and strictly stronger). **QA-P2A-07** remains
+  an accepted informational residual, unchanged. **QA-P2A-09** (new, informational, non-blocking):
+  the implementation record §8.1 says the strengthened S2-01 "removes its former extraAllow
+  list" - S2-01 never had one; the substantive claim is true, only the framing is inaccurate.
+- Strengthened S2-01 proven non-vacuous by a mutation control (a throw-away `%TEMP%` mutant that
+  keeps the preview iframe but puts the cell CSS back into the preview `<body>`): the row fails
+  on the applied-CSS assertion (`Expected "rgb(1, 2, 3)", Received "rgb(0, 0, 0)"`) on all four
+  browser/origin combinations. The mutant was deleted; the repository application was never
+  edited by QA.
+- Negative control A (regression guard for QA-P2A-01): byte-exact `d88e1f9` app extracted with
+  `cmd /c "git show d88e1f9:scripts/notebook-studio.html > file"`; `git hash-object` ==
+  `587d13076cd20ee21a00f1bdbcdad1511938464c` == `git rev-parse d88e1f9:scripts/notebook-studio.html`
+  (164,448 bytes). S2-01 fails 4/4 with "#css-preview-sample not found" - i.e. on the preview
+  content defect, not on host injection (the host-isolation assertions still pass on `d88e1f9`).
+  Negative control B (pre-P2-A baseline `3b4359f`, `git hash-object` == `6ab704b9…` verified):
+  full security spec 38 failed / 16 passed, classification unchanged from QA §5.
+- QA evidence (independent runs on the remediated app): security spec 54/54 (chromium 27 =
+  13 @file + 13 @http + 1 static, firefox 27 same); QA strengthening spec 28/28 (chromium 14,
+  firefox 14); full matrix 316/316 (158 per browser); stability `--repeat-each=5` 270/270
+  (security) and 140/140 (QA strengthening); rollback 2/2; `--list` 316 tests in 5 files; inline
+  syntax OK (126,451 chars); `node --check` exit 0 on the checker and on all three test files.
+- Identity re-derived: `git rev-parse HEAD` = `de7f3d49ec119cb045e2b4a0b9e6eee4a88eec5f`;
+  `HEAD:scripts/notebook-studio.html` = `316ea8aeb03f25ae45b2628e08bf833733ee73f7`; CRLF 169,302
+  bytes / `3e20728908c1e3409ef23ee65f8dc81352699022e64179cefdc2e64bfad036fc`; LF 164,908 bytes /
+  `e25ffa99601a553c8221d2d5e9fd165115f1407423c87608d9bbb5848c58deca`; 4,394 CRLF pairs / 4,395
+  lines / 4,084 non-blank; scoped `git diff --check` clean. All values match the coder record §8.2.
+- Scope guards re-checked: no P2-B work (the app diff contains only the DOMPurify version and the
+  CSS-preview `<style>`), no storage-key/schema/Studio-Bus change, no output persistence, no
+  `.nb` round-trip regression, no test weakening/skip (no `.skip`/`.only`/`fixme` anywhere), the
+  pinned plan and `tests/fixtures/rollback-baseline.html` byte-unchanged, and the coder did not
+  touch the QA report, the QA strengthening spec, or any prior report.
+- Blocked (not passed): real sql.js and real Pyodide/matplotlib paths (doubles only), WebKit,
+  CDN availability, native OS pickers, and the auditor decision / G2.
+- QA change committed in this pass: QA report §12 + the pointer note at the top of the report,
+  plus this cycle-log line. No application change, no test change, nothing pushed, merged, reset,
+  cleaned, stashed or switched.

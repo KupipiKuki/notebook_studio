@@ -1,5 +1,9 @@
 # Notebook Studio — Phase 2 P2-A QA/QC report (independent review)
 
+> **Re-verified after the coder's remediation pass `de7f3d4` — see §12. Final verdict: PASS.**
+> §1–§11 are the original review of `d88e1f9` and are left unchanged as the historical record;
+> the re-verification verdict, the per-finding status and the updated evidence are in §12.
+
 Reviewer: QA/QC (independent of the coder batch), branch `wp/phase1`, December 2, 2026.
 Subject of review: coder commit `d88e1f9` ("Phase 2 P2-A: passive render/export trust boundaries")
 on top of `3b4359f`. Binding spec: `docs/remediation/Notebook_Studio_Phase2A_Handoff.md`.
@@ -488,3 +492,295 @@ only, no real browser storage touched):**
 * Application blob unchanged: `587d13076cd20ee21a00f1bdbcdad1511938464c`.
 * QA commit on top of `d88e1f9`: this report + `tests/phase2-qa-strengthening.spec.js` +
   the QA-P2A-04 timeout + one cycle-log line.
+
+---
+
+## 12. Remediation re-verification — coder pass `de7f3d4` (December 2, 2026)
+
+Reviewer: QA/QC (independent). Subject: coder remediation commit `de7f3d4` on top of the QA/QC
+review commit `5024106`, branch `wp/phase1`. Binding spec: `docs/remediation/
+Notebook_Studio_Phase2A_Handoff.md`. Trust contract: `docs/security/Notebook_Studio_Trust_Model.md`
+(§3 rule 1 updated by this pass). Nothing was pushed, merged, reset, cleaned, stashed or switched;
+the application was **not** edited by QA.
+
+### 12.1 Final verdict
+
+**PASS.**
+
+Every QA/QC finding from §4 is closed (QA-P2A-01, -02, -03/-04, -05, -06, -08) or is an explicitly
+accepted informational residual that is unchanged (QA-P2A-07). No new defect was found in the
+remediation pass. The application was re-verified against the source and at runtime on both
+browsers and both origins; the strengthened S2-01 is proven non-vacuous by a mutation test and is
+proven to be a regression guard for QA-P2A-01 by a byte-exact pre-remediation negative control.
+
+This verdict covers the **P2-A batch only**. It does not close G2 and it is not the auditor
+decision: `docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md` is still outstanding, and the
+blocked items of §12.10 remain blocked (not passed).
+
+### 12.2 Finding-by-finding status
+
+| Finding | Status after `de7f3d4` | Independent evidence (this pass) |
+| --- | --- | --- |
+| **QA-P2A-01** — CSS preview did not apply the cell's CSS (CSS as raw body text, parsed as markup, visible as text) | **CLOSED** | Source: `buildCssPreviewFrame()` now emits `<style>` + `neutralizeStyleEnd(code)` + `</style>` as the **second** stylesheet in the preview `<head>`, before `</head>`; the sample box carries `id="css-preview-sample"`. Runtime (Chromium + Firefox): the sample target computes `rgb(7, 7, 7)` / `italic`, the preview body background computes `rgb(9, 9, 9)`, the body text is only the caption (no CSS source), `body.children` is exactly `['DIV#css-preview-sample']`, and the `</style><script>…</script><img onerror=…>` payload produces **0** script/img/onerror/iframe elements with `__brk` `undefined`. `sandbox=""` and the CSP meta are unchanged. §12.3. |
+| **QA-P2A-02** — trust-model / record wording about the CSS preview `<style>` | **CLOSED** | `docs/security/Notebook_Studio_Trust_Model.md` §3 rule 1 now states that the preview `<head>` carries the cell CSS as a real `<style>` element, applied inside the sandboxed iframe only, and that the CSS text can never become preview markup or body text. That wording matches the implementation exactly (verified in §12.3). Record §2's N02 row remains compatible (it does not claim a `<style>` element), and record §8.1 covers the remediation explicitly. |
+| **QA-P2A-03** — the coder's `270/270` stability evidence was not reproducible | **CLOSED** | Root cause (per-test 30 s timeout dominated by the wider `page.goto` timeout; CDN-dependent boot) is neutralised by QA-P2A-04, which the coder kept. QA re-ran `--repeat-each=5` on the security spec: **270/270**. |
+| **QA-P2A-04** — test-only timeout fix | **CLOSED / KEPT** | `test.setTimeout(120000)` is present in both describe blocks of `tests/phase2-security.spec.js` (lines 48 and 649) and was **not** touched by the coder (`git diff 5024106..de7f3d4 -- tests/phase2-security.spec.js` shows only the S2-01 and S2-07 changes). |
+| **QA-P2A-05** — DOMPurify pinned to 3.0.9 (pre-dates later mXSS hardening) | **CLOSED** | The app now loads `dompurify/3.5.1` from the **same** cdnjs path (`https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.1/purify.min.js`, HTTP 200, 31,296 bytes). Runtime `DOMPurify.version` = **3.5.1** on both browsers. The page still loads exactly the same five CDN libraries (no new dependency; `marked` 12.0.2 unchanged). The sanitizer configuration (`FORBID_TAGS` / `FORBID_ATTR` / `ALLOW_DATA_ATTR`) is **byte-identical** to `d88e1f9`. Independent battery of **28** payloads (the 20 of QA-S2-02 plus 8 extra mXSS / nesting / URI-scheme variants) against the app's exact config: **0** handler attributes, **0** `javascript:` URLs, **0** scripts, **0** style attributes, **0** data attributes, **0** form controls — on both browsers. No new bypass was introduced. §12.5. |
+| **QA-P2A-06** — the `NB_APP_PATH` override silently redirected the whole suite | **CLOSED** | `tests/helpers.js` prints `[nb-test-helpers] NB_APP_PATH override ACTIVE — every spec in this run targets: <path>` on `console.warn` at module load whenever the variable is set, and prints **nothing** when it is unset. Verified in an override Playwright run (the banner appears) and with the variable unset (silent). The default target is unchanged (the committed app). §12.6. |
+| **QA-P2A-07** — `trackErrors` allowlists are substring filters | **ACCEPTED RESIDUAL (informational), unchanged** | The allowlist mechanism is unchanged and still only used for resource-load / CSP-block messages. No regression. |
+| **QA-P2A-08** — S2-07's whole-document substring ban on `output` | **CLOSED** | S2-07 now asserts the exact persisted key set **plus** key-level transience (`output`, `outputModel`, `lastExecutionTime`, `isEditingMd` absent on every cell) for both the JSON download and `np_notebook_state`, and `stored.schemaVersion === 1`. Strictly stronger than the substring check it replaces (see §12.7 for the coverage analysis — the storage top-level key set is still asserted by QA-S2-03). |
+| **QA-P2A-09** (new, informational, non-blocking) | **OPEN — documentation nit only** | The implementation record §8.1 states that the strengthened S2-01 *"removes its former `extraAllow` list"*. S2-01 never had an `extraAllow` list — it has always used the plain `trackErrors(page, origin)`. The substantive claim (S2-01 runs with the plain tracker and `expectNone()`) is **true**; only the "removal" framing is inaccurate. No functional impact, no test impact. The coder may correct the wording; it does not affect this verdict. |
+
+### 12.3 QA-P2A-01 — verification detail
+
+**Source** (`scripts/notebook-studio.html`, `buildCssPreviewFrame`): the cell CSS is now a real
+`<style>` element in the preview `<head>`:
+
+```js
+iframe.sandbox = '';                                   // unchanged
+iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; media-src data:; form-action \'none\'; base-uri \'none\'">' +   // unchanged
+  '<style>' + '  html, body { … }  body { … }' + '</style>' +          // preview chrome
+  '<style>' + neutralizeStyleEnd(code) + '</style>' +                    // <-- QA-P2A-01 fix
+  '</head><body>' +
+  '<div id="css-preview-sample" style="…">…Sample CSS Target Box…</div>' +
+  '</body></html>';
+```
+
+**Runtime (QA probe, Chromium **and** Firefox, identical results).** Cell CSS under test:
+`div { color: rgb(7, 7, 7); }`, `body { background-color: rgb(9, 9, 9); }`,
+`#css-preview-sample { font-style: italic; }`, `</style><script>window.__brk=1</script>`,
+`<img src=x onerror="window.__brk=2">`:
+
+| Probe | Before (`d88e1f9`) | Now (`de7f3d4`) |
+| --- | --- | --- |
+| sample target computed `color` | `rgb(0, 0, 0)` | **`rgb(7, 7, 7)`** |
+| sample target computed `font-style` | `normal` | **`italic`** |
+| preview body computed `background-color` | `rgb(255, 255, 255)` | **`rgb(9, 9, 9)`** |
+| preview body text | CSS source + caption | **caption only** (`Sample CSS Target BoxThis element reflects the stylesheet defined in this cell.`) |
+| preview `body.children` | text node + markup nodes | **`['DIV#css-preview-sample']`** |
+| preview `script` / `img` / `[onerror]` / `iframe` elements | 1 / 1 / 1 / 0 (live markup) | **0 / 0 / 0 / 0** |
+| payload global in the preview window | — | **`undefined`** (never created) |
+| `</style` breakout | n/a | neutralised to `<\/style` **inside the `<style>` raw-text element** → no element created, no breakout |
+| `iframe.sandbox` | `""` | `""` (unchanged) |
+| CSP meta `default-src 'none'` | present | present (unchanged) |
+| host `<style>` elements | app theme only | app theme only; host `body` background `rgb(11, 15, 23)` (theme), `window.__brk` `undefined` |
+
+**New attack surface checked (the CSS is live for the first time):** a cell CSS containing
+`@import url("https://evil.example/x.css")` and
+`background-image: url("https://evil.example/x.png")` is **blocked by the CSP in both browsers** —
+Chromium: *"Loading the stylesheet '…' violates the following Content Security Policy directive:
+\"style-src 'unsafe-inline'\" … The action has been blocked."*; Firefox: *"Content-Security-Policy:
+The page's settings blocked a style (style-src-elem) at … from being applied…"*; the imported
+stylesheet was **not applied** (body colour `rgb(0, 0, 0)`, background `rgb(255, 255, 255)`) and
+the `url()` image was **not** fetched (`background-image: none`). Making the stylesheet live
+therefore opens no external-fetch surface inside the sandboxed preview.
+
+### 12.4 The strengthened S2-01 — non-vacuity and negative controls
+
+**The new assertions are real (not vacuous).** S2-01 now asserts, *inside* the preview:
+the sample target's computed `color` = `rgb(1, 2, 3)` and `font-style` = `italic`; the preview body
+background = `rgb(255, 0, 0)`; exactly **two** `<style>` elements in the preview `<head>` (chrome +
+cell CSS, the second containing the payload text as inert CSS); the CSS source appears **nowhere**
+as body text; `document.body.children` is exactly `['DIV#css-preview-sample']`; **0**
+`script`/`img`/`iframe`/`object`/`embed` elements; **0** `onerror` attributes; `__s2xss` `undefined`;
+plus, after a tab switch, the re-created preview again computes `rgb(1, 2, 3)`. All original
+host-isolation assertions (no red host background, toast not hidden, no host `<style>` with the
+markers, `sandbox=""`, no `allow-scripts`, the CSP text) are **kept**.
+
+**Mutation test (proves the new assertions are the ones that catch the defect).** QA built a
+throw-away mutant in `%TEMP%` — the *current* app with the cell CSS moved back into the preview
+`<body>` as raw text (exactly the `d88e1f9` CSS-preview behaviour) while keeping the iframe and the
+`id="css-preview-sample"` — and ran S2-01 against it via `NB_APP_PATH`:
+
+```
+Error: expect(received).toBe(expected) // Object.is equality
+Expected: "rgb(1, 2, 3)"
+Received: "rgb(0, 0, 0)"
+  at tests/phase2-security.spec.js:125:35
+4 failed   (chromium @file, chromium @http, firefox @file, firefox @http)
+```
+
+→ the row fails on the **applied-CSS** assertion, i.e. it proves the fix and not merely the host
+isolation. The mutant file was deleted; the repository application was never touched.
+
+**Negative control A — pre-remediation app `d88e1f9` (the regression guard for QA-P2A-01).**
+Byte-exact extraction and identity check:
+
+```powershell
+cmd /c "git show d88e1f9:scripts/notebook-studio.html > %TEMP%\nb-prefix-d88e1f9.html"
+git hash-object  %TEMP%\nb-prefix-d88e1f9.html       -> 587d13076cd20ee21a00f1bdbcdad1511938464c
+git rev-parse    d88e1f9:scripts/notebook-studio.html -> 587d13076cd20ee21a00f1bdbcdad1511938464c   (equal)
+(Get-Item …).Length -> 164,448 bytes
+```
+
+`NB_APP_PATH=<that file> npx playwright test tests/phase2-security.spec.js --project=chromium
+--project=firefox -g "S2-01" --reporter=list` → **4 failed** (all four browser/origin
+combinations) with:
+
+```
+Error: expect(locator).toHaveText(expected) failed
+Locator: … locator('iframe.css-preview-frame').contentFrame().locator('#css-preview-sample')
+Expected: "Sample CSS Target BoxThis element reflects the stylesheet defined in this cell."
+Error: element(s) not found
+```
+
+i.e. the row fails **on the preview-content defect** (the pre-remediation preview has no sample
+target and does not reflect the stylesheet) — **not** on host injection: on `d88e1f9` the host
+isolation assertions (`host body not red`, `toast not hidden`, no host `<style>` with the markers)
+all still **pass**, because `d88e1f9` already isolated the CSS in the iframe. The failure therefore
+isolates exactly the QA-P2A-01 defect and is a genuine regression guard.
+
+**Negative control B — pre-P2-A baseline `3b4359f` (classification unchanged).**
+Byte-exact extraction verified (`git hash-object` = `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8` =
+`git rev-parse 3b4359f:scripts/notebook-studio.html`, 148,761 bytes). Full security spec against
+it → **38 failed / 16 passed**, with exactly the §5 classification: S2-01, S2-04, S2-04b, S2-05,
+S2-06, S2-07, S2-08, S2-09, S2-10 fail on all four browser/origin combinations and S2-12 fails
+once per browser; S2-02, S2-03, S2-11a, S2-11b are the pre-green regression guards. The
+strengthened S2-01 did not change the classification of any other row, and no test was altered to
+make a pre-fix run green.
+
+### 12.5 DOMPurify 3.5.1 — verification detail
+
+* App line 33: `<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.1/purify.min.js"></script>`
+  — same host, same path shape, only the version segment changed; the CDN returns HTTP 200
+  (31,296 bytes).
+* Runtime: `window.DOMPurify.version` = **3.5.1** (Chromium and Firefox); the API surface used by
+  the app (`DOMPurify.sanitize`) is unchanged.
+* **No new dependency**: the page's CDN script list is still exactly five libraries
+  (codemirror 5.65.16, js-yaml 4.1.0, marked 12.0.2, dompurify 3.5.1, and the CodeMirror modes) —
+  a version pin of an already-used library, not a new runtime dependency.
+* **Sanitizer configuration unchanged**: `sanitizeMarkdownHtml()` is byte-identical to `d88e1f9`
+  (`FORBID_TAGS: style/link/meta/base/iframe/object/embed/form/input/button/textarea/select/option`,
+  `FORBID_ATTR: ['style','srcdoc']`, `ALLOW_DATA_ATTR: false`, `null` on missing/throwing
+  sanitizer). The `git diff` on the app contains **no** change to that function.
+* **No new bypass**: an independent 28-payload battery (QA-S2-02's 20 plus
+  `javascript:` with leading whitespace / embedded newline, `<img src=x:alert(1)>`,
+  `<svg><foreignObject>`, `<math><mi xlink:href="data:,…">`, two extra mXSS nesting shapes) run
+  against the app's exact configuration in the live page returned **0** handler attributes, **0**
+  `javascript:` URLs, **0** scripts, **0** style attributes, **0** data attributes and **0** form
+  controls on both browsers. The committed end-to-end row QA-S2-02 (20 payloads through the real
+  Markdown cell) is green 4/4 and 20/20 in the stability run, and the fail-closed rows
+  (S2-04, S2-04b, QA-S2-01 — `marked` missing / `marked.parse` throwing / `DOMPurify` missing /
+  `DOMPurify.sanitize` throwing) are green.
+
+### 12.6 QA-P2A-06 — the `NB_APP_PATH` banner
+
+| Condition | Observed |
+| --- | --- |
+| variable **unset** | `tests/helpers.js` prints **nothing**; the run targets the committed app (`scripts/notebook-studio.html`, blob `316ea8ae…`) — all of §12.9's runs above used the default. |
+| variable **set** | `console.warn` at module load: `[nb-test-helpers] NB_APP_PATH override ACTIVE — every spec in this run targets: <resolved absolute path>`; observed in the override runs of §12.4 (banner present in the Playwright output) and in a direct `import('./tests/helpers.js')` check. |
+
+The override still points the file URL **and** the loopback HTTP server at the same file, and
+`h.APP_PATH` (used by the static guard S2-12) follows it, so the negative control remains sound.
+
+### 12.7 QA-P2A-07 / QA-P2A-08 — test quality after the remediation
+
+* **S2-07 is key-level and strictly stronger.** The brittle whole-document substring bans
+  (`dl.bytes.toLowerCase()).not.toContain('output')` and the three storage equivalents) were
+  replaced by: the exact top-level key set `['cells','id','name']` of the download, the exact
+  per-cell key set `['content','executionCount','id','language','type']`, key-level transience
+  (`output`, `outputModel`, `lastExecutionTime`, `isEditingMd` absent on every cell) for **both** the
+  download and `np_notebook_state`, and `stored.schemaVersion === 1` (replacing the weaker
+  `stored.toContain('"schemaVersion":1')`). Coverage of the storage **top-level** key set
+  (`activeId`, `notebooks`, `schemaVersion`, `unsavedNotebookIds`) is retained by QA's own QA-S2-03
+  row. No assertion was removed without a stronger replacement.
+* **`trackErrors` residual (QA-P2A-07) unchanged and accepted.** The `extraAllow` mechanism is
+  untouched; the allowlists in use still only cover resource-load / CSP-block messages.
+* **No test weakening or skipping.** `grep` over `tests/`: **no** `.skip(`, **no** `.only(`, **no**
+  `test.fixme`, **no** `test.slow` in any spec. QA-P2A-04's `test.setTimeout(120000)` is present in
+  both describe blocks and was not modified. The coder's diff to `tests/phase2-security.spec.js` adds
+  assertions to S2-01 and strengthens S2-07; no Phase 1 spec and no QA spec was touched
+  (`git diff 5024106..de7f3d4 -- docs/audit/ tests/phase2-qa-strengthening.spec.js` is empty), and
+  the pinned plan and `tests/fixtures/rollback-baseline.html` are byte-unchanged
+  (blob `d0dddc013c760e3047907d3c7948cede9be85a5a`).
+
+### 12.8 Scope guards re-checked on the remediated app
+
+| Guard | Result |
+| --- | --- |
+| No P2-B work | The application diff `d88e1f9..de7f3d4` contains **only** two changes: the DOMPurify version and the CSS-preview `<head>` stylesheet. `new Function('console','nbVars',…)` and `window.nbVars` are untouched (app lines 3195-3196, 3559). JavaScript cells still execute in the page realm — P2-B remains open, as documented. |
+| No storage-key / schema / Studio-Bus change | `np_notebook_state`, `np_notebook_state_recovery`, `SCHEMA_VERSION = 1`, `MAX_SUPPORTED_SCHEMA_VERSION = 1`, `gemini_studio_bus`, `gemini_studio_transfer_queue_v1`, `STUDIO_APP = 'notebook'` — all unchanged. |
+| No output persistence | `toPersistedCell` is still the single persisted-cell mapping for `saveState`, `exportJson` and `persistedNotebookJson`; QA-S2-03 (key-level, five sinks) and the strengthened S2-07 both assert the absence of `output`, `outputModel`, `lastExecutionTime` and `isEditingMd`. |
+| No `.nb` round-trip regression | The `.nb` serialization path was not touched; QA-S2-04 (save → re-import through the real `#fileInput` → identical cells, no transient keys) is green 4/4 and 20/20 in the stability run. |
+| CSS preview isolation unchanged | `iframe.sandbox = ''` and the CSP meta are byte-identical to `d88e1f9`; the HTML preview still carries `allow-scripts allow-modals allow-forms` and never `allow-same-origin` (the string does not occur in the app). |
+| Trust model accurate | §3 rule 1 now matches the implementation exactly (verified in §12.3). |
+
+### 12.9 Updated identity and evidence
+
+**Application identity (independently re-derived):**
+
+| Item | Value | Matches record §8.2? |
+| --- | --- | --- |
+| `git rev-parse HEAD` | `de7f3d49ec119cb045e2b4a0b9e6eee4a88eec5f` | yes (parent `5024106`) |
+| `git rev-parse HEAD:scripts/notebook-studio.html` | `316ea8aeb03f25ae45b2628e08bf833733ee73f7` | ✔ |
+| CRLF checkout bytes / SHA-256 | 169,302 / `3E20728908C1E3409EF23EE65F8DC81352699022E64179CEFDC2E64BFAD036FC` | ✔ |
+| LF-normalized bytes / SHA-256 | 164,908 / `E25FFA99601A553C8221D2D5E9FD165115F1407423C87608D9BBB5848C58DECA` | ✔ |
+| CRLF pairs / `Get-Content` lines / `Measure-Object -Line` | 4,394 / 4,395 / 4,084 | ✔ |
+| `git diff --check 5024106..de7f3d4 -- scripts/ tests/ playwright.config.js package.json .github` | exit 0 (clean) | ✔ |
+| `git diff --check` (working tree) | exit 0 (clean) | ✔ |
+| Working tree during the review | clean; QA made **no** application change | ✔ |
+
+**Evidence runs (QA, all from `C:\Git\notebook_studio`, fresh contexts, synthetic fixtures only):**
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Security matrix | `npx playwright test tests/phase2-security.spec.js --project=chromium --project=firefox --reporter=list` | **54 passed / 0 failed** — chromium 27 (13 @file + 13 @http + 1 static), firefox 27 (13 @file + 13 @http + 1 static) |
+| QA strengthening matrix | `npx playwright test tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list` | **28 passed / 0 failed** — chromium 14 (7 @file + 7 @http), firefox 14 |
+| Full regression matrix | `npx playwright test --project=chromium --project=firefox --reporter=list` | **316 passed / 0 failed** — chromium 158, firefox 158 (per browser: phase1-import 26, phase1-persistence 90, phase1-rollback 1, phase2-security 27, phase2-qa-strengthening 14) |
+| Stability (security) | `npx playwright test tests/phase2-security.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list` | **270 passed / 0 failed** |
+| Stability (QA strengthening) | `npx playwright test tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list` | **140 passed / 0 failed** |
+| Rollback compatibility | `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list` | **2 passed / 0 failed** (1 per browser) |
+| Test inventory | `npx playwright test --list` | **316 tests in 5 files** |
+| Inline script syntax | `node tests/check-inline-syntax.mjs` | **OK** — inline script 1: OK (126,451 chars) |
+| Syntax check | `node --check tests/check-inline-syntax.mjs` | exit 0 (also `node --check` on `tests/phase2-security.spec.js`, `tests/phase2-qa-strengthening.spec.js`, `tests/helpers.js` → exit 0) |
+| Negative control A (pre-remediation) | `NB_APP_PATH=<byte-exact d88e1f9 app> … -g "S2-01"` | **4 failed** — `#css-preview-sample` not found inside the preview (the QA-P2A-01 defect) |
+| Mutation control | `NB_APP_PATH=<CSS-in-body mutant> … -g "S2-01"` | **4 failed** — `Expected "rgb(1, 2, 3)", Received "rgb(0, 0, 0)"` (the applied-CSS assertion) |
+| Negative control B (pre-P2-A) | `NB_APP_PATH=<byte-exact 3b4359f app> … phase2-security.spec.js` | **38 failed / 16 passed** — classification unchanged (§12.4) |
+
+### 12.10 Residual risks and blocked items after the remediation (blocked ≠ passed)
+
+**Blocked (unchanged, not passed):**
+
+| Item | Status | Reason |
+| --- | --- | --- |
+| Real `sql.js` engine path (S2-11a) | **BLOCKED** | The engine is still replaced by the labeled renderer-path double. |
+| Real Pyodide + matplotlib path (S2-11b) | **BLOCKED** | The runtime is still replaced by the labeled renderer-path double. |
+| WebKit / other browsers | **BLOCKED** | Not installed; outside the committed Chromium + Firefox matrix. |
+| CDN availability (CodeMirror, js-yaml, marked, DOMPurify) | **Environmental** | The app cannot boot without them; the Markdown path fails closed if `marked`/`DOMPurify` do not load (verified by stubbing the globals). |
+| Native OS file pickers / writable | **Out of scope** | Phase 1 boundary; API-boundary doubles only. |
+| Auditor decision and G2 | **Not QA's** | `docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md` is intentionally **not** created by QA; G2 is **not** declared here. |
+
+**Residual risks (unchanged unless noted):**
+
+1. **P2-B remains open** — JavaScript cells execute in the page realm (`new Function`, `window.nbVars`).
+2. **DOMPurify is a third-party CDN dependency** — the Markdown boundary now rests on a CDN response
+   at runtime (version pin 3.5.1 in the file). The trust model §4 already discloses that the
+   CDN-hosted dependencies are outside automated control; the pin is a version, not an integrity
+   guarantee.
+3. **The HTML preview iframe keeps `allow-scripts allow-modals allow-forms`** and has no CSP: it can
+   make network requests and has no resource limits (explicit non-guarantee, trust model §4).
+   `allow-same-origin` is never granted.
+4. **The CSS preview is now a live stylesheet** (new) — its `url()` / `@import` reachability was
+   re-verified as blocked by the CSP in both browsers (§12.3), so the remediation opens no new
+   external-fetch surface.
+5. **`trackErrors` allowlists are substring filters** (QA-P2A-07, accepted).
+6. **`NB_APP_PATH` redirects the whole suite** (QA-P2A-06) — now non-silent (banner).
+7. **Implementation-record wording nit** (QA-P2A-09) — informational only.
+
+### 12.11 What this re-verification did **not** verify (explicit)
+
+* The real `sql.js` engine and the real Pyodide/matplotlib runtime (doubles only — §12.10).
+* WebKit or any browser outside Chromium 159 / Firefox 159.
+* Behaviour with the CDNs unreachable (the fail-closed Markdown path was verified by stubbing
+  `marked`/`DOMPurify`, not by blocking the network).
+* The native File System Access save/open path against a real OS picker.
+* Whether the DOMPurify 3.5.1 build served by cdnjs is byte-identical to the upstream release
+  (only that it loads, reports `version === '3.5.1'` and neutralises the battery).
+* The auditor's independent decision, the G2 gate, and the long-term maintainability of the
+  single-file design.
+* QA did **not** modify the application, the trust model, the implementation record, the handoff,
+  the pinned plan, `tests/fixtures/rollback-baseline.html`, any prior audit/QA report, the coder's
+  spec or QA's own strengthening spec in this pass. The only QA change in this pass is this §12
+  (plus the pointer note at the top of the report). Nothing was pushed, merged, reset, cleaned,
+  stashed or switched.
