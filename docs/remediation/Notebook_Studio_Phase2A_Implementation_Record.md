@@ -10,6 +10,10 @@ handoff document and `docs/security/` were untracked inputs and are committed wi
 
 Status: **implementation complete, all rows green on the coder-measured matrix — pending
 independent QA/QC and auditor decision (G2 not closed). The coder does not self-approve.**
+**Remediation note (December 2, 2026):** QA/QC reviewed commit `d88e1f9` with verdict
+**PASS WITH FINDINGS** (`docs/audit/Notebook_Studio_Phase2A_QAQC.md`). The remediation pass for
+QA-P2A-01/-02/-05/-06/-08 is recorded in **§8** below; the identity in §1 now applies only to
+the reviewed batch (`d88e1f9`), not to the current HEAD.
 
 ## 1. Commits, environment, and application identity
 
@@ -186,3 +190,76 @@ The control above used byte-exact extraction (`cmd /c "git show … > file"`) ve
 Acceptance is **not** declared by the coder. Independent QA/QC
 (`docs/audit/Notebook_Studio_Phase2A_QAQC.md`, to be created by QA) and the independent auditor
 decision (`docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md`) must precede closing G2.
+
+## 8. Remediation pass — QA/QC findings for `d88e1f9` (December 2, 2026)
+
+QA/QC verdict on the batch: **PASS WITH FINDINGS** (`docs/audit/Notebook_Studio_Phase2A_QAQC.md`,
+QA commit `5024106`). This coder pass remediates the open findings on `wp/phase1`; it does **not**
+edit the QA report or the QA strengthening spec, and does not touch the pinned plan or the rollback
+fixture. QA-P2A-03/-04 were already resolved by QA's test-only timeout fix
+(`test.setTimeout(120000)` in `tests/phase2-security.spec.js`), which is kept unchanged.
+
+### 8.1 Change register (QA finding → fix)
+
+| Finding | Severity | Fix |
+| --- | --- | --- |
+| **QA-P2A-01** (CSS preview does not apply the cell's CSS; cell CSS parsed as body text/markup) | Medium | `buildCssPreviewFrame()` now places the neutralized cell CSS as a **second `<style>` element in the preview `<head>`** (chrome `<style>` first, cell CSS `<style>` second, both before `</head>`); the sample box carries a stable `id="css-preview-sample"`. The existing `neutralizeStyleEnd()` `</style` neutralization is the only breakout vector out of a `<style>` raw-text element in HTML parsing, so cell text can never become preview markup or body text. `sandbox=""` and the CSP meta are unchanged. The preview now actually applies the stylesheet (verified at runtime), the caption is true again, and the injected `<script>`/`<img onerror>` payload stays inert CSS text — no elements, no blocked-script console noise. |
+| **QA-P2A-02** (trust-model / record wording) | Low | Resolved by the QA-P2A-01 fix: the trust model §3 rule 1 ("a CSS cell's `<style>` lives only inside its preview iframe") and the record §2 N02 row are now accurate — the `<style>` is real, applied inside the sandboxed iframe only. Trust-model wording tightened in this pass (see §8.4). |
+| **QA-P2A-05** (DOMPurify 3.0.9 pin predates later mXSS hardening) | Informational | **Bumped to `dompurify/3.5.1`** (latest 3.x on the same cdnjs path; same `DOMPurify.sanitize` API; no new dependency — a CDN version pin change only). Kept because every gate stayed green with 3.5.1: the QA 20-payload battery (QA-S2-02, including the `<math><mtext><table><mglyph><style>` mXSS payload), all fail-closed rows (S2-04/S2-04b/QA-S2-01), the full security matrix, the full regression matrix and the stability runs (§8.3). `marked` 12.0.2 is unchanged. |
+| **QA-P2A-06** (`NB_APP_PATH` redirect is silent) | Low | `tests/helpers.js` now emits an unmistakable `console.warn` at module load — `[nb-test-helpers] NB_APP_PATH override ACTIVE — every spec in this run targets: <resolved path>` — whenever the variable is set. Default (unset) behavior is unchanged and silent; the negative-control workflow is unaffected. |
+| **QA-P2A-08** (S2-07's whole-download `'output'` substring ban) | Low | Removed the brittle substring bans (download **and** storage); S2-07 now asserts the exact persisted key set **plus explicit key-level transience** (`output`, `outputModel`, `lastExecutionTime`, `isEditingMd` absent on every cell in the download and in `np_notebook_state`, `schemaVersion === 1`). No assertion weakened — the key-set assertions are strictly stronger than the substring check they replace. |
+| QA-P2A-03 / QA-P2A-04 | Low | No coder action — QA's `test.setTimeout(120000)` fix in `tests/phase2-security.spec.js` is kept as agreed. |
+| QA-P2A-07 (`trackErrors` substring allowlists) | Informational | No change (accepted residual). The strengthened S2-01 actually **removes** its former `extraAllow` list: with the CSS payload no longer parsed as markup, the row runs with the plain `trackErrors(page, origin)` and `expectNone()`. |
+
+Test changes are confined to `tests/phase2-security.spec.js` (S2-01 strengthened, S2-07 key-level)
+and `tests/helpers.js` (override banner). **S2-01 strengthening** (per the remediation brief):
+the CSS cell now also carries `#css-preview-sample` rules plus a `<script>`/`<img onerror>`
+payload, and the row asserts **inside the preview**: the sample target's computed `color`
+(`rgb(1, 2, 3)`) and `font-style` (`italic`) reflect the cell CSS, the preview body background is
+the cell's `rgb(255, 0, 0)` rule, there are exactly two `<style>` elements in the preview `<head>`
+(chrome + cell CSS, the second containing the payload text), the CSS source appears **nowhere** as
+body text, `doc.body.children` is exactly `DIV#css-preview-sample`, and the preview document has
+**0** `script`/`img`/`iframe`/`object`/`embed` elements with `__s2xss` undefined in the preview
+window. All original host-isolation assertions (no host red background, toast not hidden, no host
+`<style>` with the markers, `sandbox=""`, CSP text, re-creation after tab switch) are kept.
+
+### 8.2 App identity after the remediation pass
+
+| Item | Value |
+| --- | --- |
+| Commit | see below (`git log` on `wp/phase1`); parent `5024106` (QA/QC review) |
+| Application blob (`git rev-parse HEAD:scripts/notebook-studio.html`) | `316ea8aeb03f25ae45b2628e08bf833733ee73f7` |
+| CRLF checkout | 169,302 bytes / SHA-256 `3e20728908c1e3409ef23ee65f8dc81352699022e64179cefdc2e64bfad036fc` |
+| LF-normalized | 164,908 bytes / SHA-256 `e25ffa99601a553c8221d2d5e9fd165115f1407423c87608d9bbb5848c58deca` |
+| Line counts | 4,395 lines (`Get-Content … .Count`); 4,084 non-blank (`Measure-Object -Line`); 4,394 CRLF pairs |
+| `git diff --check` (scripts/tests/config/CI) | exit 0 (clean; benign autocrlf notices only) |
+| Negative-control blob (`3b4359f`) | unchanged: `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8` (148,761 bytes, `git hash-object` verified) |
+
+### 8.3 Re-run evidence (all with the remediated app, `--reporter=list`)
+
+| Check | Result |
+| --- | --- |
+| Security spec (incl. strengthened S2-01) | **54 passed / 0 failed** — chromium 27 (13 @file + 13 @http + 1 static), firefox 27 (same) |
+| QA strengthening spec | **28 passed / 0 failed** — 7 rows × 2 origins × 2 browsers; includes QA-S2-02's 20-payload sanitizer battery on DOMPurify 3.5.1 |
+| Full regression matrix | **316 passed / 0 failed** — chromium 158, firefox 158 |
+| Stability (security, `--repeat-each=5`) | **270 passed / 0 failed** |
+| Stability (QA strengthening, `--repeat-each=5`) | **140 passed / 0 failed** (28 × 5) |
+| Rollback compatibility | **2 passed / 0 failed** |
+| Test inventory (`--list`) | **316 tests in 5 files** |
+| Inline script syntax | **OK** — inline script 1: OK (126,451 chars); `node --check` exit 0 |
+| Negative control (byte-exact `3b4359f` via `NB_APP_PATH`, `cmd /c` extraction, `git hash-object` == `6ab704b9…` verified) | **38 failed / 16 passed** — unchanged from the pre-remediation classification (§5 of the QA report): the same 10 rows fail on all 4 combinations + S2-12 per browser; S2-02/03/11a/11b pass pre-fix. The QA-P2A-06 banner is visible during the override run and absent without it. |
+
+### 8.4 Trust-model wording update (QA-P2A-02)
+
+`docs/security/Notebook_Studio_Trust_Model.md` §3 rule 1 now states explicitly that the CSS
+preview's `<style>` element lives in the preview `<head>` and is applied inside the sandboxed
+iframe only — accurate as of this pass. The DOMPurify version note (3.5.1) is reflected in §3
+rule 2's context (the fail-closed sanitizer) via the record; the trust model itself is
+version-agnostic about the CDN dependency.
+
+### 8.5 Residual notes carried forward (unchanged)
+
+P2-B open (JavaScript execution in the page realm); HTML previews have no network-denying CSP or
+resource limits; real sql.js/Pyodide paths remain blocked (doubles only); WebKit outside the
+committed matrix; `trackErrors` allowlists are substring filters (QA-P2A-07, accepted); CDN
+availability is environmental. Acceptance remains with QA and the independent auditor.

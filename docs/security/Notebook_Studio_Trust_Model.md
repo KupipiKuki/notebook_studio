@@ -52,8 +52,11 @@ stylesheet rules in the host document, or inject raw HTML into the host page.
 
 Rules:
 
-1. **CSS never reaches the host document.** A CSS cell's `<style>` lives only inside its preview iframe.
-   HTML cells may receive companion CSS, but only inside their own sandboxed iframe.
+1. **CSS never reaches the host document.** A CSS cell's `<style>` lives only inside its preview
+    iframe: the preview `<head>` carries the cell CSS as a real `<style>` element (applied inside
+    the sandboxed, CSP-restricted iframe so the sample target reflects the stylesheet — QA-P2A-01
+    remediation), and the CSS text can never become preview markup or body text. HTML cells may
+    receive companion CSS, but only inside their own sandboxed iframe.
 2. **Markdown fails closed.** If `marked` or `DOMPurify` is missing or throws, the cell shows escaped
    text and an actionable error; it never inserts unsanitized HTML.
 3. **Output restoration is typed.** Rendered output is stored as a structured, allowlisted record

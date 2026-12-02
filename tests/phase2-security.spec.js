@@ -53,11 +53,20 @@ for (const origin of ORIGINS) {
     });
 
     // -----------------------------------------------------------------
-    // S2-01 (N02): CSS cells never style the host document
+    // S2-01 (N02): CSS cells never style the host document AND the preview
+    // actually applies the cell CSS inside the sandboxed iframe
+    // (QA-P2A-01 remediation coverage: a <style> in the preview <head>,
+    // applied, with no cell text becoming body markup).
     // -----------------------------------------------------------------
-    test('S2-01 N02: CSS preview is an isolated sandboxed scriptless iframe; host is untouched', async ({ page }) => {
+    test('S2-01 N02: CSS preview is an isolated sandboxed scriptless iframe that applies the stylesheet; host is untouched', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
-      const cssSrc = 'body { background-color: rgb(255,0,0) !important; } #toastMessage { display:none !important; }';
+      const cssSrc = [
+        'body { background-color: rgb(255,0,0) !important; }',
+        '#toastMessage { display:none !important; }',
+        '#css-preview-sample { color: rgb(1,2,3); font-style: italic; }',
+        '<script>window.__s2xss=1</' + 'script>',
+        '<img src=x onerror="window.__s2xss=2">',
+      ].join('\n');
       await h.seedStorage(page, {
         np_notebook_state: JSON.stringify(twoNotebookWorkspace(
           [cell('p1', 'css', cssSrc)],
@@ -89,6 +98,49 @@ for (const origin of ORIGINS) {
       expect(host.toastDisplay).not.toBe('none');
       expect(host.markerStyles).toBe(0);
 
+      // QA-P2A-01: the stylesheet is really APPLIED inside the preview —
+      // the sample target reflects the cell CSS and the preview body is
+      // styled — and no cell text became body markup or an element.
+      const inner = page.locator('.cell-output').first().frameLocator('iframe.css-preview-frame');
+      await expect(inner.locator('#css-preview-sample')).toHaveText('Sample CSS Target BoxThis element reflects the stylesheet defined in this cell.');
+      const preview = await inner.locator('#css-preview-sample').evaluate((el) => {
+        const doc = el.ownerDocument;
+        const sampleStyle = getComputedStyle(el);
+        const bodyChildren = Array.from(doc.body.children).map((c) => c.tagName + (c.id ? '#' + c.id : ''));
+        return {
+          sampleColor: sampleStyle.color,
+          sampleFontStyle: sampleStyle.fontStyle,
+          bodyBg: getComputedStyle(doc.body).backgroundColor,
+          bodyText: doc.body.textContent,
+          bodyChildren,
+          headStyles: doc.querySelectorAll('head style').length,
+          styleTexts: Array.from(doc.querySelectorAll('style')).map((s) => s.textContent),
+          scripts: doc.querySelectorAll('script').length,
+          imgs: doc.querySelectorAll('img').length,
+          onErrorImgs: Array.from(doc.querySelectorAll('img')).filter((i) => i.getAttribute('onerror')).length,
+          iframes: doc.querySelectorAll('iframe,object,embed').length,
+        };
+      });
+      expect(await inner.locator('body').evaluate((el) => el.ownerDocument.defaultView.__s2xss)).toBeUndefined();
+      expect(preview.sampleColor).toBe('rgb(1, 2, 3)');
+      expect(preview.sampleFontStyle).toBe('italic');
+      expect(preview.bodyBg).toBe('rgb(255, 0, 0)');
+      // Two stylesheets in the preview <head>: the fixed chrome and the cell
+      // CSS (the cell's text — including the markup payload — never became
+      // elements or body text).
+      expect(preview.headStyles).toBe(2);
+      expect(preview.styleTexts[1]).toContain('rgb(255,0,0)');
+      expect(preview.styleTexts[1]).toContain('#css-preview-sample');
+      expect(preview.styleTexts[1]).toContain('window.__s2xss=1'); // inert CSS text
+      expect(preview.bodyText).not.toContain('background-color');
+      expect(preview.bodyText).not.toContain('#toastMessage');
+      expect(preview.bodyText).not.toContain('script');
+      expect(preview.bodyChildren).toEqual(['DIV#css-preview-sample']);
+      expect(preview.scripts).toBe(0);
+      expect(preview.imgs).toBe(0);
+      expect(preview.onErrorImgs).toBe(0);
+      expect(preview.iframes).toBe(0);
+
       // Tab switch away and back: the CSS preview is re-created in the
       // isolated iframe and the host stays unaffected.
       await h.switchToTab(page, 1);
@@ -96,6 +148,8 @@ for (const origin of ORIGINS) {
       await expect(page.locator('.cell-output iframe.css-preview-frame')).toHaveCount(1);
       expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe('rgb(255, 0, 0)');
       expect(await page.evaluate(() => getComputedStyle(document.getElementById('toastMessage')).display)).not.toBe('none');
+      const sample2 = page.locator('.cell-output').first().frameLocator('iframe.css-preview-frame');
+      expect(await sample2.locator('#css-preview-sample').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(1, 2, 3)');
       mon.expectNone();
     });
 
@@ -343,18 +397,23 @@ for (const origin of ORIGINS) {
       });
       const parsed = JSON.parse(dl.bytes);
       expect(Object.keys(parsed).sort()).toEqual(['cells', 'id', 'name']);
+      // Key-level transience (QA-P2A-08): exactly the persisted key set, and
+      // no transient key on any cell (replaces the brittle whole-download
+      // substring ban).
+      const TRANSIENT_KEYS = ['output', 'outputModel', 'lastExecutionTime', 'isEditingMd'];
       parsed.cells.forEach((c) => {
         expect(Object.keys(c).sort()).toEqual(['content', 'executionCount', 'id', 'language', 'type']);
+        TRANSIENT_KEYS.forEach((k) => expect(k in c).toBe(false));
       });
-      expect(dl.bytes.toLowerCase()).not.toContain('output');
-      expect(dl.bytes).not.toContain('lastExecutionTime');
-      expect(dl.bytes).not.toContain('isEditingMd');
 
-      const stored = await h.readStorage(page, 'np_notebook_state');
-      expect(stored.toLowerCase()).not.toContain('output');
-      expect(stored).not.toContain('lastExecutionTime');
-      expect(stored).not.toContain('isEditingMd');
-      expect(stored).toContain('"schemaVersion":1');
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.schemaVersion).toBe(1);
+      stored.notebooks.forEach((nb) => {
+        nb.cells.forEach((c) => {
+          expect(Object.keys(c).sort()).toEqual(['content', 'executionCount', 'id', 'language', 'type']);
+          TRANSIENT_KEYS.forEach((k) => expect(k in c).toBe(false));
+        });
+      });
 
       // No new np_ keys / no output persistence: every np_ key is one of the
       // documented application keys (np_theme/np_layout_width are only

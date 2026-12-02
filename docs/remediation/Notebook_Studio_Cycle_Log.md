@@ -173,3 +173,35 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   2 browsers), the QA-P2A-04 timeout, and this cycle-log line. The application, the trust model,
   the implementation record, the handoff, the pinned plan and `tests/fixtures/rollback-baseline.html`
   were not modified. Nothing pushed, merged, reset, cleaned, stashed or switched.
+
+## Remediation pass — Phase 2 P2-A QA findings (QA-P2A-01/-02/-05/-06/-08) — 2026-12-02
+
+- QA/QC verdict on `d88e1f9`: PASS WITH FINDINGS (`docs/audit/Notebook_Studio_Phase2A_QAQC.md`,
+  QA commit `5024106`). Coder remediation pass on `wp/phase1` (parent `5024106`); nothing pushed,
+  merged, reset, cleaned, stashed or switched. Pinned plan and rollback fixture untouched; the QA
+  report and QA strengthening spec not edited; QA-P2A-04's test-only timeout kept.
+- QA-P2A-01 (Medium): the CSS preview now carries the neutralized cell CSS as a second `<style>`
+  element in the preview `<head>` (sample box `id="css-preview-sample"`); the stylesheet is really
+  applied inside the sandboxed iframe, cell text can never become preview markup/body text,
+  `sandbox=""` + CSP unchanged. S2-01 strengthened accordingly (computed-style assertions inside
+  the preview, payload-inertness element counts, host isolation kept).
+- QA-P2A-08 (Low): S2-07's whole-download `'output'` substring bans replaced with exact key-set +
+  key-level transience assertions (download + storage); strictly stronger, nothing weakened.
+- QA-P2A-06 (Low): `NB_APP_PATH` override now emits an unmistakable console.warn banner with the
+  resolved path at helper module load; default behavior unchanged.
+- QA-P2A-05 (Informational): DOMPurify bumped `3.0.9` -> `3.5.1` (latest 3.x, same cdnjs path, same
+  API, no new dependency). Kept: the 20-payload QA-S2-02 battery, all fail-closed rows, the full
+  matrix and the stability runs stayed green on 3.5.1.
+- QA-P2A-02 (Low): resolved by the fix; trust-model rule 1 and the implementation record now
+  accurately describe the preview `<style>` (record §8.4).
+- Evidence (record §8.3): security 54/54 (27 per browser), QA strengthening 28/28, full matrix
+  316/316, stability 270/270 (security) + 140/140 (strengthening) with `--repeat-each=5`, rollback
+  2/2, 316 tests listed, inline syntax OK (126,451 chars). Negative control re-run on byte-exact
+  `3b4359f` via `NB_APP_PATH` (cmd /c extraction, `git hash-object` == `6ab704b9...` verified):
+  38 failed / 16 passed, classification unchanged.
+- New app identity: blob `316ea8aeb03f25ae45b2628e08bf833733ee73f7`; CRLF 169,302 bytes /
+  `3e20728908c1e3409ef23ee65f8dc81352699022e64179cefdc2e64bfad036fc` (4,395 lines); LF 164,908
+  bytes / `e25ffa99601a553c8221d2d5e9fd165115f1407423c87608d9bbb5848c58deca`; scoped
+  `git diff --check` clean.
+- Acceptance not declared by the coder; QA re-verification and the independent auditor decision
+  follow before G2.

@@ -22,6 +22,13 @@ const APP_PATH = process.env.NB_APP_PATH
   : path.resolve(here, '..', 'scripts', 'notebook-studio.html');
 const BASELINE_PATH = path.resolve(here, 'fixtures', 'rollback-baseline.html');
 
+// QA-P2A-06: the override redirects the WHOLE suite (every spec, both
+// origins), so it must never be silent. Without the variable nothing is
+// logged and the default (the committed app) is used, unchanged.
+if (process.env.NB_APP_PATH) {
+  console.warn('[nb-test-helpers] NB_APP_PATH override ACTIVE — every spec in this run targets: ' + APP_PATH);
+}
+
 export const APP_FILE_URL = pathToFileURL(APP_PATH).href;
 export { APP_PATH };
 

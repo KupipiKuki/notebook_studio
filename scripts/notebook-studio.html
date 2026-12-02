@@ -30,7 +30,7 @@
 
 <!-- Marked for Markdown Parsing -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.9/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.1/purify.min.js"></script>
 
 <style>
   :root {
@@ -1985,6 +1985,12 @@
    * N02: the CSS preview iframe — fully sandboxed (empty sandbox attribute:
    * no scripts, forms, popups, navigation or same-origin) and restricted by
    * a CSP meta tag. The cell's CSS never enters the host document.
+   * QA-P2A-01 remediation: the cell CSS is a real <style> element in the
+   * preview <head> (never body text, never parsed as markup), so the sample
+   * target actually reflects the stylesheet. The `</style` neutralization
+   * keeps the cell content from breaking out of the style element — raw text
+   * inside <style> cannot create elements, so cell text never becomes
+   * preview markup either.
    */
   function buildCssPreviewFrame(code) {
     const iframe = document.createElement('iframe');
@@ -1997,8 +2003,9 @@
       '  html, body { margin: 0; padding: 0; background: #ffffff; overflow: hidden; }' +
       '  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
       '</style>' +
-      '</head><body>' + neutralizeStyleEnd(code) +
-      '<div style="padding:10px; margin:10px; border:1px dashed #cbd5e1; border-radius:6px; background:#f8fafc;">' +
+      '<style>' + neutralizeStyleEnd(code) + '</style>' +
+      '</head><body>' +
+      '<div id="css-preview-sample" style="padding:10px; margin:10px; border:1px dashed #cbd5e1; border-radius:6px; background:#f8fafc;">' +
       '<div style="font-weight:600; margin-bottom:4px;">Sample CSS Target Box</div>' +
       '<p style="margin:0; font-size:12px;">This element reflects the stylesheet defined in this cell.</p>' +
       '</div>' +
