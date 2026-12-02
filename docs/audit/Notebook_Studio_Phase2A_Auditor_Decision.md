@@ -1,10 +1,14 @@
 # Notebook Studio — Phase 2 P2-A independent auditor decision
 
 Auditor: independent (spawned reviewer, not the coder, not QA/QC).
-Date: 2026-12-02. Branch `wp/phase1`, HEAD at review `8dce39e5ca55ce0e16d2839e01e868ea1f14c7fc`.
+Date: 2026-12-02. Branch `wp/phase1`, HEAD at first review `8dce39e5ca55ce0e16d2839e01e868ea1f14c7fc`.
+**Amended 2026-12-02 after the coder's AUD-remediation pass `6eb0a7d` and QA's re-verification
+`114b6f3` (HEAD at amendment `114b6f35afaf86fdb3d548e567b7b614447eed39`, app blob
+`70c1af89a2164a1ae6ea693cbfdf07a02c301481`) — see §12. The top-line decision is now APPROVE.**
 Subject: the P2-A chain `3b4359f` (approved Phase 1 follow-up) → `d88e1f9` (implementation) →
 `5024106` (QA report + strengthening) → `de7f3d4` (QA-P2A-01 remediation + DOMPurify 3.5.1) →
-`f40514c` (QA re-verification) → `8dce39e` (QA-P2A-09 doc correction).
+`f40514c` (QA re-verification) → `8dce39e` (QA-P2A-09 doc correction) → `5f6a51a` (auditor decision)
+→ `6eb0a7d` (AUD-P2A remediation) → `114b6f3` (QA re-verification).
 Binding spec: `docs/remediation/Notebook_Studio_Phase2A_Handoff.md`. Trust contract:
 `docs/security/Notebook_Studio_Trust_Model.md`. Plan: `notebook_studio_remediation_plan.md`
 §5 Phase 2 / G2 and §12 (both verified byte-unmodified across the chain).
@@ -13,7 +17,15 @@ This decision covers **P2-A only**. It does **not** close G2 and does not cover 
 
 ---
 
-## 1. DECISION: APPROVE WITH FINDINGS
+## 1. DECISION: APPROVE *(amended; originally APPROVE WITH FINDINGS)*
+
+> **Amendment note (2026-12-02, §12):** the coder's remediation pass `6eb0a7d` closed all four
+> actionable findings (AUD-P2A-01/-02/-03/-04); QA re-verified green (`114b6f3`, §13). The
+> independent re-derivation in §12 confirms each closure. AUD-P2A-05 and QA-P2A-10 remain accepted
+> informational residuals. **P2-A is APPROVED. G2 is still NOT declared here** — P2-B (N01,
+> JavaScript execution realm) remains open and the G2 gate decision belongs to the orchestrator.
+> Everything below is the original decision on `8dce39e`, preserved unmodified as history except
+> this banner and the header line.
 
 N02, N03, N12, N14 and the HTML-preview resize bounds are **closed in the implementation**, each
 verified independently from the application source **and** from the auditor's own runtime probes
@@ -389,5 +401,161 @@ substring filters (QA-P2A-07); `NB_APP_PATH` redirects the whole suite but is no
 
 ---
 
-*End of decision. P2-A: **APPROVE WITH FINDINGS** (AUD-P2A-01..05; none blocking). G2 is not
-declared. P2-B remains a separate, open batch.*
+*Original decision on `8dce39e`: APPROVE WITH FINDINGS (AUD-P2A-01..05; none blocking).
+Superseded as to the top line by the amendment below.*
+
+---
+
+## 12. Post-decision amendment — AUD-remediation re-verification (2026-12-02, HEAD `114b6f3`)
+
+Subjects: coder remediation commit `6eb0a7d` (AUD-P2A-01/-02/-03/-04; record §9) and the QA/QC
+re-verification `114b6f3` (report §13). Binding spec and trust contract unchanged. The auditor
+modified none of: application, tests, QA reports, implementation record, handoff, pinned plan,
+rollback fixture, or QA's cycle-log entry.
+
+### 12.1 Amended decision: **APPROVE** (P2-A only — G2 still NOT declared, P2-B remains open)
+
+All four actionable findings are closed with independent re-derivation; no new blocker; AUD-P2A-05
+and QA-P2A-10 stand as accepted informational residuals (§12.5).
+
+### 12.2 Per-finding closure — independent evidence
+
+**AUD-P2A-01 — CLOSED.** Source (`git diff 5f6a51a..114b6f3 -- scripts/notebook-studio.html`,
+17 app lines total): `executeHtml` now wraps each CSS cell value as
+`'\n<style>\n' + neutralizeStyleEnd(cssVal) + '\n</style>\n'` (neutralization moved to the producer,
+user text only) and `buildHtmlPreviewFrame` concatenates the companion string **without**
+re-neutralizing it, so the app's own wrapper closers survive and the chrome `<style>` stays a
+separate element. `buildCssPreviewFrame` is byte-unchanged by this pass (diff-confirmed).
+Runtime (my probes AUD2-01/-02/-03, Chromium **and** Firefox, my own payloads):
+
+| Property (HTML-preview body) | `3b4359f` (round-1 audit) | `8dce39e` (round-1 audit) | `70c1af89` now |
+| --- | --- | --- | --- |
+| `<style>` elements in preview | 2 | 1 | **2** |
+| `margin` | `0px` | `8px` | **`0px`** |
+| `background-color` | `rgb(255,255,255)` | `rgba(0,0,0,0)` | **`rgb(255,255,255)`** |
+| `overflow` | `hidden` | `visible` | **`hidden`** |
+
+Also re-measured: companion CSS still applies inside the iframe (marker computes `rgb(61,62,63)`);
+the `</style><script>/<img onerror>` companion payload stays inert **CSS text** (0 `img` elements,
+script count exactly 1 = the app's own resize script, `body.children` = `['DIV','SCRIPT']`,
+`__aud2brk` undefined in frame and host); **two** CSS cells produce **3 separate** styles
+(companion, companion, chrome — confirming QA's note that "2" is fixture-specific and N+1 is the
+real invariant) with the reset surviving; the CSS-cell preview path is behaviorally unchanged
+(`sandbox=""`, CSP meta, applied stylesheet, `body.children = ['DIV#css-preview-sample']`).
+**Regression guard verified:** the new S2-02 assertions fail **4/4** (chromium+firefox × file+http)
+against the byte-exact `8dce39e` app (`git hash-object` = `316ea8aeb03f25ae45b2628e08bf833733ee73f7`
+= `git rev-parse 8dce39e:scripts/notebook-studio.html`, 164,908 bytes) with the first — and only —
+assertion failure at `tests/phase2-security.spec.js:209`, `Expected: 2 / Received: 1` (the head-style
+signature), while the earlier companion-color assertion still passes there; they pass **4/4** on the
+remediated app; and the whole S2-02 row is still pre-green on `3b4359f` (4/4 ok inside the 38/16
+control run), so the negative-control classification is unchanged.
+
+**AUD-P2A-02 — CLOSED.** The trust-model status line now cites
+`70c1af89a2164a1ae6ea693cbfdf07a02c301481`, which equals my independently computed
+`git rev-parse HEAD:scripts/notebook-studio.html` at `114b6f3` (and at `6eb0a7d` — QA touched no app).
+The added engine-path paragraph is accurate: doubles are labeled and used only in S2-11a/S2-11b/
+QA-S2-03 (re-grepped), the real sql.js credit to my own probe (AUD-10) is correctly cited, and the
+real Pyodide/matplotlib path is stated as blocked. The §3/§4 content I verified in §2/§7 remains
+byte-identical otherwise.
+
+**AUD-P2A-03 — CLOSED.** `playwright.config.js` gains only `timeout: 120000` + comment (7 lines,
+test-only); both `test.setTimeout(120000)` blocks in `tests/phase2-security.spec.js` are kept (not
+reverted); no assertion anywhere was altered (spec diff is +20/−0, config diff has no assertion
+tokens). At default parallelism on this machine the full matrix re-ran **316 passed / 0 failed**
+with **zero** timeout-class lines, the strengthening spec **28/28**, and its stability pass
+**140/140** — the round-1 boot-timeout class no longer reproduces. Honest record-keeping: my first
+capture attempt of the two big runs was corrupted by an auditor-side file-lock collision
+(PowerShell `Tee-Object` contention) and showed meaningless partial counts; I voided those runs and
+re-executed both cleanly with isolated `cmd /c` redirection (§12.3 rows marked "clean re-run").
+
+**AUD-P2A-04 — CLOSED.** Source order verified directly: `const py = await getPyodide();` now
+precedes `activeOutputSink = ctx;`; the assignment sits between the await and the `try` (nothing can
+throw in between, and the `finally` clears any assignment that happened), so a rejected loader
+installs no sink. Wording nit only: record §9.1 / report §13.6 say the assignment is "inside the
+existing `try`/`finally`" — it is strictly immediately before the `try` — the guarantee they claim
+holds regardless. Behavior re-probed with my own labeled loader double (stores `stdout`/`stderr`
+callbacks, rejects): on `70c1af89` a late `stdout('LATE-STDOUT')` after the rejection adds **nothing**
+(1→1 output lines, text unchanged); on byte-exact `8dce39e` the identical probe yields **1→2** lines
+(the stale sink existed) — independently reproducing QA's decisive table. Success path re-probed
+unchanged (mid-run stdout + `Out: PY-OK` both render).
+
+### 12.3 Fresh independent run log on `114b6f3` (exact counts; Chromium + Firefox, this machine, warm CDN)
+
+| Check | Result |
+| --- | --- |
+| `npx playwright test tests/phase2-security.spec.js --project=chromium --project=firefox --reporter=list` | **54 passed / 0 failed** (27/browser: 13 @file + 13 @http + 1 static) |
+| `npx playwright test tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list` | **28 passed / 0 failed**, 0 timeout lines |
+| `npx playwright test --project=chromium --project=firefox --reporter=list` (full matrix, default parallelism — clean re-run) | **316 passed / 0 failed**, 0 boot-timeout-class lines |
+| security `--repeat-each=5` (clean re-run) | **270 passed / 0 failed** |
+| strengthening `--repeat-each=5` | **140 passed / 0 failed** |
+| `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list` | **2 passed / 0 failed** |
+| `npx playwright test --list` | **316 tests in 5 files** |
+| `node tests/check-inline-syntax.mjs` / `node --check` | **OK — inline script 1: OK (127,108 chars)** / exit 0 (matches record §9.3) |
+| Auditor round-2 probes (`%TEMP%`, deleted): AUD2-01…AUD2-06, both browsers | **12/12 passed**; pre-fix stale-sink leg (AUD2-04 on `8dce39e`) **2/2 passed** (1→2 lines) |
+| Control A: `NB_APP_PATH=<byte-exact 8dce39e> … -g "S2-02"` | **4 failed** at spec line 209 (`Expected: 2 / Received: 1`) — load-bearing guard |
+| Control B: `NB_APP_PATH=<byte-exact 3b4359f>` full security spec | **38 failed / 16 passed**, **0** boot/selector timeouts, banner printed (47 lines); S2-02 (incl. the new assertions) pre-green 4/4 — classification unchanged |
+
+### 12.4 Scope audit of the remediation pass
+
+`git diff --name-status 5f6a51a..114b6f3`: app, `tests/phase2-security.spec.js`, `playwright.config.js`,
+trust model, implementation record §9, QA report §13, cycle log. **No** changes to `package.json`,
+`.github`, `tests/helpers.js` (blob-equal), any Phase 1 spec (blob-equal), the pinned plan
+(`9941b6b…`) or the rollback fixture (`d0dddc0…`). The app hunks are exactly the three described
+(companion-CSS producer, HTML-preview `srcdoc` assembly, sink assignment) plus comments — `new
+Function('console','nbVars',…)`, `window.nbVars`, storage keys, `SCHEMA_VERSION`, Studio Bus tokens
+appear on **no** diff line. No `.skip`/`.only`/`fixme`/`slow` anywhere (0 matches). Scoped
+`git diff --check` exit 0 across the whole chain. Identity table matches record §9.2 exactly: CRLF
+169,965 B / `BF87F884…`; LF 165,562 B / `47C0AB35…` (= blob size); 4,404 lines / 4,093 non-blank /
+4,403 CRLF pairs; blob `70c1af89…`; working tree clean. The app diff introduces no new issue in my
+review: neutralization is applied once per producer call on fresh editor values (no double-application
+path), and the CSS-preview and Markdown/export paths are untouched.
+
+### 12.5 Residual and informational register after the amendment
+
+- **QA-P2A-10 (accepted, informational, non-blocking):** stdout emitted by the Pyodide **loader**
+  before `loadPyodide()` resolves is no longer attributed to the running cell (measured with the
+  double: `LOADER-MSGOut: PY-OK` → `Out: PY-OK`). I assess this as an **acceptable consequence** of
+  the AUD-P2A-04 fix I recommended: it is a pure attribution change inside the sandboxed-output
+  contract (no boundary reopens — late/loader text was always rendered via `textContent`; nothing
+  reaches host markup, storage or exports); the success-path cell output is unaffected; and the
+  real Pyodide runtime is blocked/unexercised, so the real-world size of the delta is unmeasured.
+  If loader-time console text proves valuable with the real runtime, the alternative shape
+  (assign the sink first, clear it in the loader's rejection path) preserves attribution — a
+  Phase 3 determinism refinement, not a P2-A obligation.
+- **AUD-P2A-05 (accepted, informational):** the Markdown boundary still trusts the host-realm
+  `DOMPurify` global; unchanged by design; inherited by **P2-B as a design constraint** (the
+  isolated realm must own or verify the sanitizer).
+- Carried forward unchanged: P2-B open; HTML-preview `allow-scripts allow-modals allow-forms` with
+  no CSP/network limits; `trackErrors` substring allowlists; `NB_APP_PATH` whole-suite redirect
+  (banner-verified); CDN availability without SRI attestation; and the new note that the global
+  120 s budget lengthens the worst-case surfacing of a genuinely hung test (test-only, accepted).
+
+### 12.6 Blocked items — status unchanged (blocked ≠ passed)
+
+Real Pyodide + matplotlib runtime; WebKit; true CDN-outage behavior; native OS pickers; the real
+sql.js path beyond my single-table probe (wasm edge cases). Committed-matrix sql.js/Pyodide coverage
+remains double-based, as the trust model now discloses. **G2 remains open by design** — P2-B is a
+separate batch; this amendment approves P2-A only.
+
+### 12.7 What this amendment did **not** verify
+
+The real Pyodide loader's own stdout volume (double-only); real-world visual diff of loader-time
+attribution; WebKit; network-level CDN outage; sql.js wasm edge cases; pixel-level rendering. The
+identity claims of record §9 / report §13 were all independently re-derived rather than trusted.
+
+### 12.8 Amendment identity
+
+| Item | Value |
+| --- | --- |
+| Chain tip at amendment | `114b6f35afaf86fdb3d548e567b7b614447eed39` (QA re-verification; parent `6eb0a7d`, parent `5f6a51a`) |
+| App blob (HEAD and `6eb0a7d` — QA made no app change) | `70c1af89a2164a1ae6ea693cbfdf07a02c301481` ✔ required |
+| CRLF checkout | 169,965 bytes / SHA-256 `BF87F88417B1AF67AC0B2B36CDB77CF08FE1303CF17F0AF98A21A2677AAEAF9C` |
+| LF-normalized | 165,562 bytes / SHA-256 `47C0AB355161B17F362927FB620751FD31658D1E304C8AD772F7B8374C7288D4` |
+| Lines / non-blank / CRLF pairs | 4,404 / 4,093 / 4,403 |
+| Control blobs | `8dce39e` → `316ea8a…` (164,908 B) ✔; `3b4359f` → `6ab704b9…` (148,761 B) ✔ |
+| Original decision commit | `5f6a51a07919af2751f6cf530fbb0d0421b1b6d2` (amended by this section, not rewritten) |
+
+---
+
+*End of decision (amended). P2-A: **APPROVE**. G2 is **not** declared. P2-B remains a separate,
+open batch; AUD-P2A-05 and QA-P2A-10 are accepted informational residuals carried to it.*

@@ -361,3 +361,6 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
 - QA change committed in this pass: QA report §13 + the pointer note at the top of the report,
   plus this cycle-log line. No application change, no test change, no auditor-decision or
   implementation-record edit; nothing pushed, merged, reset, cleaned, stashed or switched.
+
+## P2-A auditor amendment - AUD remediation re-verified (independent) - 2026-12-02
+- Decision amended from APPROVE WITH FINDINGS to APPROVE (docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md 12): AUD-P2A-01/-02/-03/-04 closures independently re-derived (preview chrome-reset table restored on both browsers; new S2-02 assertions fail 4/4 at the head-style signature on byte-exact 8dce39e and pass 4/4 on 70c1af89, still pre-green on 3b4359f; trust-model blob matches HEAD; global 120s boot budget verified with a clean 316/316 full matrix at default parallelism; stale-sink probe 1-then-2 lines on 8dce39e vs 1-then-1 on the fixed app). Runs: security 54/54, strengthening 28/28, stability 270/270 + 140/140, rollback 2/2, list 316/5, inline OK (127,108 chars). QA-P2A-10 accepted as an informational consequence; AUD-P2A-05 carried to P2-B. P2-A approved; G2 NOT declared; P2-B open; nothing pushed/merged/reset/cleaned/stashed/switched; no QA or coder artifact touched.
