@@ -10,6 +10,8 @@ Prepared December 1, 2026; revised December 1, 2026 (iterations 2, 3 and 4); **f
 | --- | --- |
 | `472b58c` | App + tests + CI: F1 per-notebook unsaved-to-file tracking (persisted additively), F2 preserved-recovery palette actions, F3 recovery-mode import toast, F4 sync-throw honest failure, F5 close-during-pending-write guard, F6 rollback spec in CI; 10 new tests N1-31a/b, N1-32..N1-38, N1-39 |
 | (this commit) | Record update: new §15 (register, identity, evidence), §11 supersession note, §10 user-visible changes, §9 unrun items; cycle-log entry |
+| `8e51a3e` | Remediation (QA/QC I5-1): `Clear preserved storage backup` is now a durable overwrite path (app), N1-37 rewritten for overwrite + reload durability (tests); see §15.7 |
+| (record-only) | Handoff §2 dated correction note; §10 wording, §15 annotations, new §15.7 correction/evidence/identity; cycle-log line |
 
 ### Iteration 2 commits
 
@@ -312,7 +314,7 @@ Iteration 4 additions:
 Follow-up batch additions (§15):
 
 - **Closing a notebook now prompts whenever that notebook has session changes never saved to a `.nb` file — active or inactive — even after the browser autosave already wrote the text to `np_notebook_state`.** The prompt wording changed accordingly: it says the changes are **not saved to a file** and that closing **removes the notebook from the workspace and from browser storage** (it still contains `unsaved changes`, so N1-15 passes unchanged). Only a delivered notebook save (toolbar Save/Save As to disk or the `.nb` download) clears the flag; Markdown/HTML/`.ipynb` exports do not (they are not a restorable notebook). The flag survives reload (persisted additively in the workspace payload as `unsavedNotebookIds`; `schemaVersion` stays 1). Closing an unedited notebook is still silent.
-- Two new command-palette actions for a preserved (`reason: 'repaired'`) recovery envelope: `Download preserved storage backup` (exact raw bytes) and `Clear preserved storage backup` (explicit `window.confirm`; removes only `np_notebook_state_recovery`, never `np_notebook_state`). The recovery commands are removed from the palette after a successful clear/discard instead of advertising dead actions. An unparseable/garbage recovery-key value is treated as absent (devtools only).
+- Two new command-palette actions for a preserved (`reason: 'repaired'`) recovery envelope: `Download preserved storage backup` (exact raw bytes) and `Clear preserved storage backup` (explicit `window.confirm`; **overwrite path, corrected per QA/QC I5-1 / §15.7:** the current repaired workspace is saved **over** the stored browser payload and the preserved original raw is discarded — download first if needed; on a browser-save failure the envelope is kept and the failure is reported honestly). The recovery commands are removed from the palette after a successful clear/discard instead of advertising dead actions. An unparseable/garbage recovery-key value is treated as absent (devtools only).
 - Importing a notebook in recovery mode now toasts `Opened "<file>" — storage not written (recovery mode)` instead of the misleading `browser save failed` (a plain failure keeps the original wording).
 - If reading the live editor contents fails during a browser save, the app now says `Editor contents could not be read — nothing was saved` (error log + toast) instead of attempting a partial write; direct user actions (switch/close/export/native save) still abort visibly.
 
@@ -366,7 +368,7 @@ Batch on `wp/phase1` starting from `54f6c1f` (clean tree, G1 approved on `c5554e
 | Item | Source | Change (functions added/changed) | Regression IDs |
 | --- | --- | --- | --- |
 | **F1** per-notebook unsaved-to-file tracking (behavior change, **user-approved**) | auditor AUD1 §6.3; record §11 | `unsavedNotebookIds` (Set) added beside the other state vars. `recordChange()` adds `activeNotebookId`. `saveState()` persists an additive top-level `unsavedNotebookIds` array (ids of notebooks still in the workspace that are in the set; `schemaVersion` stays 1, no version bump). `restoreUnsavedNotebookIds()` (new) restores the set in `loadState()` for BOTH the clean load and the repair path — only string ids that exist in the loaded notebooks; non-array/garbage ignored. `loadFreshWorkspace()` clears the set (first run and recovery mode). `closeNotebook()` prompts when `unsavedNotebookIds.has(id)` — active OR inactive, regardless of the global `stateDirty` (the `isActive && stateDirty` condition was removed); the new message contains `unsaved changes`, says the changes are **not saved to a file** and that closing **removes the notebook from the workspace and from browser storage**; on removal the id is deleted from the set BEFORE `saveState()`. Flags clear only on delivered notebook saves: `downloadNotebookBackup()` (active id after the download is initiated), `saveNotebookNativeOrFallback()` (captured id on a successful native write and on the download-fallback paths, only when `editSerial === serialAtSnapshot`; the no-native synchronous download path always clears), `reportNativeSaveOutcome(serialAtSnapshot, handleName, notebookId)` (signature extended; clears only when `editSerial === serialAtSnapshot`). `exportHtml` / `exportIpynb` / `exportMarkdown` deliberately do NOT clear (not restorable notebook files). `stateDirty`, status texts and the autosave/flush behavior are unchanged. | N1-31a, N1-31b, N1-32, N1-33, N1-34, N1-35 (F4 interplay), N1-38 (F5 interplay) |
-| **F2** UI route for a `reason: 'repaired'` envelope | auditor AUD1 §6.1 | `readPreservedRecoveryEnvelope()` (validates `type`, string `raw`/`capturedAt`/`reason`; garbage counts as absent), `downloadPreservedRecoveryBackup()` (exact `raw` bytes as `notebook-studio-storage-recovery-<stamp>.json`), `clearPreservedRecoveryBackup()` (explicit `window.confirm`; removes ONLY `RECOVERY_KEY`, never `np_notebook_state`; honest toast). `registerRecoveryCommands()` keeps the two recovery-mode commands when `recoveryInfo` is set and otherwise registers `Download preserved storage backup` / `Clear preserved storage backup` when a valid preserved envelope exists; all are marked via `recoveryCommandRefs` and removed by `removeRecoveryCommands()` after a successful clear or after `discardRecoveryAndStartFresh()`. | N1-36, N1-37 |
+| **F2** UI route for a `reason: 'repaired'` envelope | auditor AUD1 §6.1 | `readPreservedRecoveryEnvelope()` (validates `type`, string `raw`/`capturedAt`/`reason`; garbage counts as absent), `downloadPreservedRecoveryBackup()` (exact `raw` bytes as `notebook-studio-storage-recovery-<stamp>.json`), `clearPreservedRecoveryBackup()` (explicit `window.confirm`; **corrected in §15.7 — the clear is an overwrite path**: the repaired workspace is saved over `np_notebook_state` first, and the envelope is removed only after a successful save). `registerRecoveryCommands()` keeps the two recovery-mode commands when `recoveryInfo` is set and otherwise registers `Download preserved storage backup` / `Clear preserved storage backup` when a valid preserved envelope exists; all are marked via `recoveryCommandRefs` and removed by `removeRecoveryCommands()` after a successful clear or after `discardRecoveryAndStartFresh()`. | N1-36, N1-37 |
 | **F3** honest import toast in recovery mode | auditor AUD1 §6.2 | `applyImportedNotebooks()`: persisted → `Opened notebook: <fileName>` (unchanged); `recoveryInfo` set → `Opened "<fileName>" — storage not written (recovery mode)`; otherwise → `Opened "<fileName>" in memory — browser save failed` (unchanged). | N1-39 |
 | **F4** honest failure when the editor→model sync throws | auditor AUD1 §6.6 | `saveState()` wraps `syncActiveEditorsToModel()` in its own `try/catch`: keeps `stateDirty = true`, dirty status, app-error log + toast `Editor contents could not be read — nothing was saved` (no browser-save-failure claim, no success claim), returns `false` without touching `np_notebook_state`. The direct call sites (`switchNotebook`, `closeNotebook`, `loadStarterNotebook`, exports, native save) still propagate deliberately — a comment at both places states why (aborting the user action visibly beats a silent stale write). | N1-35 |
 | **F5** close during a pending native write | auditor AUD1 §6.7 | The force-save-as success path binds the handle and applies the chosen name ONLY if `notebooks.find(notebookId)` still exists; otherwise `fileHandles.delete(notebookId)`. Write snapshot, truthful toast and browser persist unchanged. | N1-38 |
@@ -399,7 +401,7 @@ replaced by the per-notebook unsaved-to-file flag. Consequences visible to users
 | N1-34 | persistence | Edit, autosave (payload gains `unsavedNotebookIds`), reload: closing still prompts; the seeded legacy payload without the field loads clean. |
 | N1-35 | persistence | Editor-read failure: real edit, the reachable editor instance's `getValue` patched to throw, autosave fires → status `Unsaved changes`, `np_notebook_state` byte-identical to the seeded payload, toast says nothing was saved, error count > 0, no pageerror; `getValue` restored afterwards and the next autosave recovers. |
 | N1-36 | persistence | Repaired envelope seeded (one invalid notebook dropped): recovery key exists with `reason: 'repaired'`, `np_notebook_state` unchanged, `Download preserved storage backup` delivers exactly the seeded raw bytes. |
-| N1-37 | persistence | Same seed: `Clear preserved storage backup` with explicit confirm → recovery key removed, `np_notebook_state` byte-identical, palette no longer offers the command. |
+| N1-37 | persistence | Same seed: `Clear preserved storage backup` with explicit confirm → **overwrite path (corrected in §15.7):** the repaired workspace is saved over `np_notebook_state` (1 notebook, `good.nb`, `bad1` gone, `unsavedNotebookIds: []`), the recovery key is removed, the palette no longer offers the command, and across a reload the envelope is NOT re-created (no repair log entry, content intact, commands stay absent). |
 | N1-38 | persistence | Save As pending (labeled hold double) → close the active notebook → release: no resurrection, no `chosen.nb` tab, storage holds only the remaining notebook with an empty flag set, the toast still reports the disk save truthfully, no pageerror. |
 | N1-39 | import | Recovery mode (corrupt `np_notebook_state`) + valid `.nb` through the labeled open double: toast contains `recovery mode`/`storage not written` and does not contain `browser save failed`; recovery key and corrupt raw intact; imported notebook active. |
 
@@ -430,6 +432,8 @@ stability run re-executed the seven new/changed close-and-save rows 5× each wit
 
 ### 15.5 Final application identity (measured from the working file at `472b58c`)
 
+> **Superseded by §15.7** after the QA/QC I5-1 overwrite correction (commit `8e51a3e`); kept for traceability.
+
 - Git blob: `950098db288ace5ee28699a3d1a457bc60c889c6`
 - Raw CRLF SHA-256: `58fc63990cb802f862daf1ed1e2915e3127879de2e75ed21b67266f670212cb0` (151,657 bytes; 3,960 CRLF lines)
 - LF-normalized SHA-256: `0f39262653ca41d86221cd77fa5d3d77a84a36ffc5cb09044b4dc0306cfe6704` (147,698 bytes; byte-identical to `git cat-file blob HEAD:scripts/notebook-studio.html`)
@@ -441,5 +445,67 @@ stability run re-executed the seven new/changed close-and-save rows 5× each wit
 - Payload schema: additive optional top-level `unsavedNotebookIds` only; `schemaVersion` stays 1; legacy payloads without the field load clean (N1-34, N1-14).
 - Rollback compatibility unchanged: the baseline `8321e8c` ignores the new additive field (`tests/phase1-rollback.spec.js` 2/2 green).
 - Transfer contract, output persistence, Phase 2 security/execution-engine work: untouched.
-- The pinned plan, `tests/fixtures/rollback-baseline.html`, prior audit/QC docs and the handoff document are unmodified. Real OS pickers remain automation-unverifiable (labeled doubles only); Pyodide/SQL/CDN behavior unchanged and unexercised (§9).
+- The pinned plan, `tests/fixtures/rollback-baseline.html`, prior audit/QC docs and the handoff document are unmodified *(at the original batch commits; the §15.7 correction later added a dated note to handoff §2 without rewriting it)*. Real OS pickers remain automation-unverifiable (labeled doubles only); Pyodide/SQL/CDN behavior unchanged and unexercised (§9).
 - No QA/QC or auditor verdict is claimed here; independent QA/QC and auditor review follow this batch.
+
+### 15.7 Correction (remediation pass, December 2, 2026 — QA/QC I5-1, durable clear of the repaired envelope)
+
+Defect (found by orchestrator verification, QA/QC I5-1): the F2 `Clear preserved storage backup` action
+was not durable. It removed `np_notebook_state_recovery` but left the still-repairable `np_notebook_state`
+untouched, so the next reload repaired the same payload again and `preserveRecoveryPayload()` re-created
+the envelope with `reason: 'repaired'` (reproduced directly: before = envelope, after clear = null,
+after reload = re-created `reason: 'repaired'`).
+
+Fix (commit `8e51a3e`, `clearPreservedRecoveryBackup()` only):
+
+- Envelope validation and the explicit `window.confirm` are kept; the confirm text now says the current
+  repaired workspace will be saved **over** the stored browser payload and that the preserved original
+  raw will be discarded (download first if needed).
+- Order: `saveState()` runs FIRST; if it returns `false` the envelope is kept and the honest toast
+  `Could not overwrite browser storage — preserved backup kept` is shown.
+- Only after a successful save is `RECOVERY_KEY` removed; if that removal throws, the honest
+  partial-success toast is shown (workspace saved, backup could not be removed) and the palette commands
+  are kept (the envelope still exists).
+- On full success the marked commands are removed and the toast reports the repaired workspace saved and
+  the backup cleared. A defensive `recoveryInfo` guard was added (the path only exists while full
+  recovery mode is inactive). This makes the repaired path consistent with the full-recovery action
+  `discardRecoveryAndStartFresh()`, which already overwrote `np_notebook_state` after confirmation.
+
+Test change: N1-37 (real UI) rewritten — after the clear it asserts the confirm wording (`saved OVER the
+stored browser payload`, `original raw will be discarded`), the overwrite of `np_notebook_state` (1
+notebook `good.nb`, `bad1` gone, content intact, `unsavedNotebookIds: []`), the removed palette command,
+and durability: after `page.reload()` the recovery key is still null, the preserved-backup palette
+commands are absent, `good.nb` content is intact, the repair log did not re-create the envelope
+(error count 0), and no page errors occurred. No other test changed; nothing was weakened or skipped.
+
+Corrected documents: `docs/remediation/Notebook_Studio_Phase1_Followup_Handoff.md` §2 carries a dated
+correction note (original clause not rewritten); §10 wording above was corrected in place.
+
+Verification (exact, measured on commit `8e51a3e` plus the record-only docs commit):
+
+```
+npx --no-install playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js --project=chromium --project=firefox
+  → 228 passed (1.6m)  [unchanged totals: persistence 176, import 52]
+npx --no-install playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox
+  → 2 passed (5.1s)
+npx --no-install playwright test --list
+  → Total: 230 tests in 3 files
+npx --no-install playwright test tests/phase1-persistence.spec.js --grep "N1-36|N1-37" --repeat-each=5
+  → 40 passed (45.3s)  [2 tests × 2 origins × 2 browsers × 5 repeats]
+node tests/check-inline-syntax.mjs
+  → inline script 1: OK (110461 chars)
+git hash-object scripts/notebook-studio.html
+  → 6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8
+```
+
+Final application identity after the correction (measured from the working file at `8e51a3e`):
+
+- Git blob: `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8`
+- Raw CRLF SHA-256: `55a212aa6eb525d0527a9d745e09b39e3e71b1525bbf4000dcbf878eba28fa55` (152,737 bytes; 3,977 CRLF lines)
+- LF-normalized SHA-256: `32394a7e14c9b4ef7784735cb08986dd4fc14de2a76b9194d4198ea6a9045573` (148,761 bytes; byte-identical to `git cat-file blob HEAD:scripts/notebook-studio.html`)
+- Inline script 1: 110,461 chars
+
+Boundaries unchanged: no storage-key, transfer-contract, output-persistence, dependency or
+Phase 2/execution-engine change; the pinned plan, the rollback fixture, the prior audit/QA docs and the
+original handoff clauses are unmodified. No acceptance is declared; QA/QC re-verification and auditor
+review follow.

@@ -90,4 +90,11 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
 - Unrun items unchanged (record §9): CI has still never been executed; WebKit remains a
   supplementary run outside the committed matrix; real OS picker behavior remains
   automation-unverifiable; Pyodide/SQL/CDN unchanged.
+- Remediation pass (same day, QA/QC I5-1, commit `8e51a3e` + docs): `Clear preserved storage
+  backup` made a durable overwrite path — the repaired workspace is saved over `np_notebook_state`
+  first, the envelope is removed only after a successful save, and a save failure keeps the backup
+  with an honest toast; N1-37 rewritten (real UI) for overwrite + reload durability. Handoff §2
+  carries a dated correction note; record §10/§15 updated; new identity blob
+  `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8`, evidence 228/228, 2/2 rollback, 230 listed,
+  40/40 stability, inline syntax OK (110,461 chars).
 - Acceptance not declared by the coder; independent QA/QC and auditor review follow.

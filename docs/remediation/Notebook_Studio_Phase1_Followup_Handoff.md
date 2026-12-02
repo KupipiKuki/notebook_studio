@@ -90,6 +90,16 @@ Required:
     `discardRecoveryAndStartFresh()`, so the palette does not advertise dead actions.
 - An unparseable/garbage `RECOVERY_KEY` value is treated as absent (documented; devtools only).
 
+> **Correction (December 2, 2026 — remediation pass on `wp/phase1`, QA/QC I5-1):** the
+> `Clear preserved storage backup` action is an **overwrite path**, not a key-only clear. After the
+> explicit confirm it first saves the current repaired workspace **over** the stored browser payload
+> (`np_notebook_state`); only a successful save removes the envelope — a browser-save failure keeps
+> the envelope and reports honestly ("preserved backup kept"), and a failed envelope removal after a
+> successful save is an honest partial success that keeps the palette commands. Without the overwrite,
+> a reload repaired the same payload again and `preserveRecoveryPayload()` re-created the envelope
+> with `reason: 'repaired'`, so the clear was not durable. Download first if the original raw is
+> still needed. Covered by the updated real-UI row N1-37 (overwrite + reload durability).
+
 ## 3. Required change F3 — honest import toast in recovery mode (auditor §6.2)
 
 In `applyImportedNotebooks`, `saveState()` returns `false` in recovery mode by design. The toast currently
