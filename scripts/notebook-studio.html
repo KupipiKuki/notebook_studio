@@ -1358,7 +1358,7 @@
      ========================================================================== -->
 <footer class="statusbar">
   <div class="statusbar-left">
-    <div class="status-item">
+    <div class="status-item" id="saveStatusItem">
       <span class="status-dot" id="saveStatusDot"></span>
       <span id="saveStatusText">Saved to browser</span>
     </div>
@@ -1647,6 +1647,35 @@
   let cellInstances = new Map();
   let cellExecCounter = 0;
 
+  // --------------------------------------------------------------------------
+  // Persistence constants & state (Phase 1 data-integrity work)
+  // --------------------------------------------------------------------------
+  const STATE_KEY = 'np_notebook_state';
+  const RECOVERY_KEY = 'np_notebook_state_recovery';
+  const SCHEMA_VERSION = 1;
+  const MAX_SUPPORTED_SCHEMA_VERSION = 1;
+  // Import limits (documented in docs/remediation/Notebook_Studio_Phase1_Implementation_Record.md)
+  const MAX_IMPORT_CHARS = 5 * 1024 * 1024; // 5,242,880 characters
+  const MAX_IMPORT_CELLS = 5000;
+  const AUTOSAVE_DELAY_MS = 650;
+  // Canonical cell languages; aliases below normalize onto this set.
+  const CANONICAL_LANGUAGES = ['python', 'javascript', 'html', 'css', 'json', 'yaml', 'markdown', 'sql'];
+  const LANGUAGE_ALIASES = {
+    py: 'python',
+    python3: 'python',
+    js: 'javascript',
+    node: 'javascript',
+    nodejs: 'javascript',
+    yml: 'yaml',
+    md: 'markdown'
+  };
+
+  let recoveryInfo = null;   // set while corrupt/unsupported storage is quarantined
+  let stateDirty = false;    // unsaved edits exist since the last successful browser save
+  let editSerial = 0;        // bumped on every model mutation; used for honest disk-save claims
+  let autosaveTimer = null;
+
+
   function createCell(language, content, type) {
     return {
       id: uid(),
@@ -1692,19 +1721,66 @@
   // --------------------------------------------------------------------------
   // Notebook Persistence
   // --------------------------------------------------------------------------
-  function saveState() {
-    try {
-      const nb = getActiveNotebook();
-      if (nb) {
-        nb.cells.forEach(function(cell) {
-          const inst = cellInstances.get(cell.id);
-          if (inst && inst.editor) {
-            cell.content = inst.editor.getValue();
-          }
-        });
-      }
 
+  /**
+   * One editor-to-model synchronization path: copy every live CodeMirror value
+   * of the active notebook into cell.content. The model is the single source
+   * for serialization; no consumer may read cell.content while a live editor
+   * for that cell has a newer value.
+   */
+  function syncActiveEditorsToModel() {
+    const nb = getActiveNotebook();
+    if (!nb) return;
+    nb.cells.forEach(function(cell) {
+      const inst = cellInstances.get(cell.id);
+      if (inst && inst.editor) {
+        cell.content = inst.editor.getValue();
+      }
+    });
+  }
+
+  /**
+   * Record a user-visible change (live edit or structural change): mark dirty,
+   * update the status honestly and schedule the debounced autosave.
+   */
+  function recordChange() {
+    editSerial++;
+    stateDirty = true;
+    setSaveStatus(true);
+    scheduleAutosave();
+  }
+
+  function scheduleAutosave() {
+    if (recoveryInfo) return; // never write np_notebook_state in recovery mode
+    if (autosaveTimer) clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(function() {
+      autosaveTimer = null;
+      saveState();
+    }, AUTOSAVE_DELAY_MS);
+  }
+
+  /** Synchronous flush used by pagehide/beforeunload. */
+  function flushAutosave() {
+    if (autosaveTimer) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
+    if (stateDirty && !recoveryInfo) {
+      saveState();
+    }
+  }
+
+  /**
+   * Persist the whole workspace. Returns true on success, false on failure or
+   * while recovery mode is active. On failure the dirty state is kept, the
+   * previous stored payload stays intact and an actionable error is surfaced.
+   */
+  function saveState() {
+    if (recoveryInfo) return false; // recovery mode: never write np_notebook_state
+    try {
+      syncActiveEditorsToModel();
       const payload = {
+        schemaVersion: SCHEMA_VERSION,
         activeId: activeNotebookId,
         notebooks: notebooks.map(function(n) {
           return {
@@ -1722,36 +1798,244 @@
           };
         })
       };
-      localStorage.setItem('np_notebook_state', JSON.stringify(payload));
+      localStorage.setItem(STATE_KEY, JSON.stringify(payload));
+      stateDirty = false;
       setSaveStatus(false);
+      return true;
     } catch (e) {
-      logError('Storage', 'Failed to save notebook state: ' + e.message, '');
-      showToast('Storage warning: ' + e.message);
+      stateDirty = true;
+      setSaveStatus(true);
+      logError('Storage', 'Browser save failed: ' + e.message + ' — use Save/Export to keep your work', '');
+      showToast('Browser save failed (' + e.message + ') — your edits are kept; use Save/Export to keep them');
+      return false;
     }
   }
 
-  function loadState() {
+  /**
+   * Preserve the exact raw stored string under the documented recovery key.
+   * Returns true when the write succeeded; false means the raw payload only
+   * survives in memory for this session (quota/denied storage).
+   */
+  function preserveRecoveryPayload(raw, reason, message) {
     try {
-      const saved = localStorage.getItem('np_notebook_state');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.notebooks && parsed.notebooks.length > 0) {
-          notebooks = parsed.notebooks;
-          activeNotebookId = parsed.activeId || notebooks[0].id;
-          return;
-        }
-      }
+      let previous = null;
+      try { previous = JSON.parse(localStorage.getItem(RECOVERY_KEY) || 'null'); } catch (e) { previous = null; }
+      // Keep the original capture time when re-entering recovery for the same raw payload.
+      const capturedAt = (previous && previous.raw === raw && previous.capturedAt) ? previous.capturedAt : new Date().toISOString();
+      const envelope = {
+        type: 'notebook-studio-storage-recovery',
+        schemaVersion: 1,
+        capturedAt: capturedAt,
+        reason: reason,
+        raw: raw
+      };
+      localStorage.setItem(RECOVERY_KEY, JSON.stringify(envelope));
+      return true;
     } catch (e) {
-      console.warn('Failed to parse saved notebook state:', e);
+      logError('Storage', 'Recovery payload could not be written to storage: ' + e.message, '');
+      return false;
     }
+  }
+
+  /** Enter recovery mode: quarantine the raw payload, load a fresh workspace. */
+  function enterRecoveryMode(raw, reason, message) {
+    recoveryInfo = { raw: raw, reason: reason, capturedAt: new Date().toISOString(), memoryOnly: false };
+    const preserved = preserveRecoveryPayload(raw, reason, message);
+    recoveryInfo.memoryOnly = !preserved;
+    console.warn('[Notebook Studio] Recovery mode (' + reason + '): ' + message);
+    logError('Storage', message + ' — recovery mode active, storage not written.', '');
+    if (preserved) {
+      showToast('Recovery mode: stored data could not be loaded (' + reason + '). Raw data preserved — press F1 for recovery actions.');
+    } else {
+      showToast('Recovery mode: stored data unreadable AND backup could not be written — download the backup from the command palette (F1).');
+    }
+    setSaveStatus(false);
+  }
+
+  /** Two validated cell shapes come back; invalid cells report an error. */
+  function normalizeCellRaw(raw, index) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { error: 'cell ' + index + ' is not an object' };
+    }
+    let content = raw.content;
+    if (typeof content !== 'string') {
+      // Jupyter-style fallback: `source` string or string[] maps to content.
+      if (typeof raw.source === 'string') {
+        content = raw.source;
+      } else if (Array.isArray(raw.source) && raw.source.every(function(s) { return typeof s === 'string'; })) {
+        content = raw.source.join('');
+      }
+    }
+    if (typeof content !== 'string') {
+      return { error: 'cell ' + index + ' has no string content' };
+    }
+    let langRaw = typeof raw.language === 'string' ? raw.language.trim().toLowerCase() : '';
+    if (!langRaw && (raw.type === 'markdown' || raw.cell_type === 'markdown')) {
+      langRaw = 'markdown';
+    }
+    let language = null;
+    if (CANONICAL_LANGUAGES.indexOf(langRaw) !== -1) {
+      language = langRaw;
+    } else if (LANGUAGE_ALIASES[langRaw]) {
+      language = LANGUAGE_ALIASES[langRaw];
+    }
+    if (!language) language = 'python'; // documented default for missing/unknown language
+    const type = language === 'markdown' ? 'markdown' : 'code';
+    let executionCount = null;
+    if (typeof raw.executionCount === 'number' && isFinite(raw.executionCount) && raw.executionCount >= 0) {
+      executionCount = raw.executionCount;
+    }
+    // Transient fields (output, lastExecutionTime, isEditingMd) are dropped by
+    // building a fresh cell record here.
+    return { cell: { id: null, type: type, language: language, content: content, executionCount: executionCount } };
+  }
+
+  /**
+   * Normalize a notebook record for load/import. In repair mode invalid cells
+   * are dropped and reported; in strict mode the first invalid cell fails the
+   * whole notebook (atomic import).
+   */
+  function normalizeNotebookRaw(raw, fallbackName, strict) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { error: 'notebook is not an object' };
+    }
+    if (!Array.isArray(raw.cells)) {
+      return { error: 'notebook has no cells array' };
+    }
+    const cells = [];
+    const repairs = [];
+    const seenIds = {};
+    for (let i = 0; i < raw.cells.length; i++) {
+      const res = normalizeCellRaw(raw.cells[i], i);
+      if (res.error) {
+        if (strict) return { error: res.error };
+        repairs.push('cell ' + i + ' dropped (' + res.error + ')');
+        continue;
+      }
+      const cell = res.cell;
+      let id = (raw.cells[i] && typeof raw.cells[i].id === 'string' && raw.cells[i].id) ? raw.cells[i].id : uid();
+      while (seenIds[id]) id = uid();
+      seenIds[id] = true;
+      cell.id = id;
+      cells.push(cell);
+    }
+    if (raw.cells.length > 0 && cells.length === 0) {
+      return { error: 'notebook has no usable cells' };
+    }
+    const name = (typeof raw.name === 'string' && raw.name.trim()) ? raw.name : (fallbackName || 'untitled.nb');
+    const nb = {
+      id: (typeof raw.id === 'string' && raw.id) ? raw.id : uid(),
+      name: name,
+      cells: cells
+    };
+    return { notebook: nb, repairs: repairs };
+  }
+
+  function maxExecutionCount(list) {
+    let max = 0;
+    (list || []).forEach(function(n) {
+      n.cells.forEach(function(c) {
+        if (typeof c.executionCount === 'number' && c.executionCount > max) max = c.executionCount;
+      });
+    });
+    return max;
+  }
+
+  /**
+   * Validate/normalize a persisted workspace payload.
+   * Returns { status:'ok', notebooks, activeId, repairs } or { status:'unusable', reason }.
+   */
+  function normalizeWorkspacePayload(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { status: 'unusable', reason: 'no_usable_notebooks' };
+    }
+    if (!Array.isArray(parsed.notebooks)) {
+      return { status: 'unusable', reason: 'no_notebooks' };
+    }
+    const repairs = [];
+    const valid = [];
+    parsed.notebooks.forEach(function(rawNb, i) {
+      const res = normalizeNotebookRaw(rawNb, null, false);
+      if (res.error) {
+        repairs.push('notebook ' + i + ' dropped (' + res.error + ')');
+        return;
+      }
+      if (res.repairs.length) repairs.push('notebook ' + i + ': ' + res.repairs.join('; '));
+      valid.push(res.notebook);
+    });
+    if (valid.length === 0) {
+      return { status: 'unusable', reason: 'no_usable_notebooks' };
+    }
+    let activeId = valid[0].id;
+    if (parsed.activeId && valid.some(function(n) { return n.id === parsed.activeId; })) {
+      activeId = parsed.activeId;
+    }
+    return { status: 'ok', notebooks: valid, activeId: activeId, repairs: repairs };
+  }
+
+  /** Load a fresh starter workspace (used on first run and for recovery mode). */
+  function loadFreshWorkspace() {
     const def = createNotebook('welcome.nb');
     notebooks = [def];
     activeNotebookId = def.id;
   }
 
+  function loadState() {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(STATE_KEY);
+    } catch (e) {
+      logError('Storage', 'Cannot read browser storage: ' + e.message, '');
+    }
+    if (!raw) {
+      loadFreshWorkspace();
+      return;
+    }
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      enterRecoveryMode(raw, 'parse_error', 'Stored workspace is not valid JSON: ' + e.message);
+      loadFreshWorkspace();
+      return;
+    }
+    if (parsed && typeof parsed === 'object' && parsed.schemaVersion !== undefined) {
+      const v = parsed.schemaVersion;
+      if (typeof v !== 'number' || !isFinite(v) || v > MAX_SUPPORTED_SCHEMA_VERSION) {
+        enterRecoveryMode(raw, 'unsupported_schema', 'Stored workspace declares unsupported schema version: ' + v);
+        loadFreshWorkspace();
+        return;
+      }
+    }
+    const result = normalizeWorkspacePayload(parsed);
+    if (result.status === 'unusable') {
+      enterRecoveryMode(raw, result.reason, 'Stored workspace has no usable notebooks');
+      loadFreshWorkspace();
+      return;
+    }
+    notebooks = result.notebooks;
+    activeNotebookId = result.activeId;
+    cellExecCounter = Math.max(cellExecCounter, maxExecutionCount(notebooks));
+    if (result.repairs.length) {
+      // Partially valid payload: keep the raw bytes recoverable, log the repair,
+      // and continue normally (this is NOT full recovery mode).
+      preserveRecoveryPayload(raw, 'repaired', 'Workspace was partially repaired on load');
+      console.warn('[Notebook Studio] Workspace repaired on load:', result.repairs);
+      logError('Storage', 'Workspace repaired on load: ' + result.repairs.join('; '), '');
+    }
+  }
+
   function setSaveStatus(isDirty) {
     const dot = document.getElementById('saveStatusDot');
     const text = document.getElementById('saveStatusText');
+    const statusItem = document.getElementById('saveStatusItem');
+    if (recoveryInfo) {
+      dot.className = 'status-dot dirty';
+      text.textContent = 'Recovery mode — storage not written';
+      if (statusItem) statusItem.title = 'Recovery actions available — click or press F1';
+      return;
+    }
+    if (statusItem) statusItem.title = '';
     if (isDirty) {
       dot.className = 'status-dot dirty';
       text.textContent = 'Unsaved changes';
@@ -1759,6 +2043,34 @@
       dot.className = 'status-dot';
       text.textContent = 'Saved to browser';
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // Recovery mode actions (corrupt/unsupported storage)
+  // --------------------------------------------------------------------------
+
+  /** Download the exact preserved raw stored bytes; no state change. */
+  function downloadRecoveryBackup() {
+    if (!recoveryInfo) return;
+    const stamp = recoveryInfo.capturedAt.replace(/[:.]/g, '-');
+    downloadFile(recoveryInfo.raw, 'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
+    showToast('Recovery backup downloaded (exact stored bytes)');
+  }
+
+  /** Explicitly confirmed discard of the recovered payload; resume normal persistence. */
+  function discardRecoveryAndStartFresh() {
+    if (!recoveryInfo) return;
+    if (!window.confirm('Discard the recovered storage backup and start saving normally?\n\nThe raw recovered payload will be removed from storage and the current workspace will be persisted.')) {
+      return;
+    }
+    try {
+      localStorage.removeItem(RECOVERY_KEY);
+    } catch (e) {
+      logError('Storage', 'Could not remove recovery payload: ' + e.message, '');
+    }
+    recoveryInfo = null;
+    const persisted = saveState();
+    showToast(persisted ? 'Recovered storage discarded — normal saving resumed' : 'Recovered storage discarded, but browser save failed');
   }
 
   // --------------------------------------------------------------------------
@@ -1812,6 +2124,8 @@
 
   function switchNotebook(id) {
     if (activeNotebookId === id) return;
+    // Persist the outgoing notebook's live editor text into the model (and
+    // storage) BEFORE the DOM is replaced, so no edit can be lost on switch.
     saveState();
     activeNotebookId = id;
     renderTabs();
@@ -1823,8 +2137,22 @@
       showToast('Cannot close the last notebook');
       return;
     }
+    const target = notebooks.find(function(n) { return n.id === id; });
+    if (!target) return;
+    const isActive = id === activeNotebookId;
+    // Snapshot the active notebook's live editors first; the model must not
+    // lose newer text before the confirm decision.
+    if (isActive) syncActiveEditorsToModel();
+    if (isActive && stateDirty) {
+      const confirmed = window.confirm('“' + target.name + '” has unsaved changes.\n\nClose it without saving? The latest edits stay in browser storage only if a save already succeeded.');
+      if (!confirmed) {
+        // Cancel: notebook, edits, active selection and stored state unchanged.
+        return;
+      }
+    }
     notebooks = notebooks.filter(function(n) { return n.id !== id; });
-    if (activeNotebookId === id) {
+    fileHandles.delete(id);
+    if (isActive) {
       activeNotebookId = notebooks[0].id;
     }
     saveState();
@@ -1933,7 +2261,7 @@
       });
 
       cm.on('change', function() {
-        setSaveStatus(true);
+        recordChange();
       });
 
       cellInstances.set(cell.id, {
@@ -1958,7 +2286,7 @@
           const editorWrap = cellCard.querySelector('.cell-editor-wrap');
           if (editorWrap) editorWrap.style.display = 'block';
         }
-        saveState();
+        recordChange();
       };
 
       header.querySelectorAll('.cell-action-btn').forEach(function(btn) {
@@ -1976,7 +2304,7 @@
             cell.executionCount = null;
             header.querySelector('.cell-prompt').textContent = '[ ]';
             header.querySelector('.cell-time-badge').textContent = '';
-            saveState();
+            recordChange();
           } else if (action === 'delete') {
             deleteCell(cell.id);
           }
@@ -2033,7 +2361,7 @@
     } else {
       nb.cells.push(newCell);
     }
-    saveState();
+    recordChange();
     renderCells();
     const inst = cellInstances.get(newCell.id);
     if (inst && inst.editor) {
@@ -2056,7 +2384,7 @@
 
     const item = nb.cells.splice(idx, 1)[0];
     nb.cells.splice(targetIdx, 0, item);
-    saveState();
+    recordChange();
     renderCells();
   }
 
@@ -2068,7 +2396,7 @@
       return;
     }
     nb.cells = nb.cells.filter(function(c) { return c.id !== cellId; });
-    saveState();
+    recordChange();
     renderCells();
   }
 
@@ -2079,7 +2407,7 @@
       if (!nb) return;
       const newCell = createCell(lang, '', (lang === 'markdown') ? 'markdown' : 'code');
       nb.cells.push(newCell);
-      saveState();
+      recordChange();
       renderCells();
       const inst = cellInstances.get(newCell.id);
       if (inst && inst.editor) inst.editor.focus();
@@ -2469,17 +2797,9 @@
   // --------------------------------------------------------------------------
   // Save, Open & Export
   // --------------------------------------------------------------------------
-  document.getElementById('btnSaveNotebook').onclick = function() {
-    saveState();
-    const nb = getActiveNotebook();
-    const jsonStr = JSON.stringify(nb, null, 2);
-    downloadFile(jsonStr, nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb', 'application/json');
-    showToast('Notebook saved and downloaded');
-  };
-
-  document.getElementById('btnOpenNotebook').onclick = function() {
-    document.getElementById('fileInput').click();
-  };
+  // NOTE: #btnSaveNotebook and #btnOpenNotebook are bound ONCE further down
+  // (near the native disk I/O section). The earlier duplicate onclick
+  // assignments from the baseline were dead code and have been removed.
 
   document.getElementById('fileInput').onchange = function(e) {
     const file = e.target.files[0];
@@ -2487,40 +2807,17 @@
 
     const reader = new FileReader();
     reader.onload = function(re) {
-      try {
-        const text = re.target.result;
-        let nb;
-
-        if (file.name.endsWith('.ipynb')) {
-          const ipynb = JSON.parse(text);
-          const cells = [];
-          (ipynb.cells || []).forEach(function(c) {
-            const content = Array.isArray(c.source) ? c.source.join('') : c.source;
-            const lang = c.cell_type === 'markdown' ? 'markdown' : 'python';
-            cells.push(createCell(lang, content, c.cell_type));
-          });
-          nb = createNotebook(file.name.replace('.ipynb', '.nb'), cells);
-        } else if (file.name.endsWith('.json') || file.name.endsWith('.nb')) {
-          const parsed = JSON.parse(text);
-          if (parsed.cells) {
-            nb = createNotebook(file.name, parsed.cells);
-          } else {
-            nb = createNotebook(file.name, [createCell('json', text)]);
-          }
-        } else {
-          nb = createNotebook(file.name, [createCell('markdown', text, 'markdown')]);
-        }
-
-        notebooks.push(nb);
-        activeNotebookId = nb.id;
-        saveState();
-        renderTabs();
-        renderCells();
-        showToast('Opened notebook: ' + file.name);
-      } catch (err) {
-        logError('Open', 'Failed to open file: ' + err.message);
-        showToast('Error opening file: ' + err.message);
+      const result = parseNotebookDocument(file.name, re.target.result);
+      if (!result.ok) {
+        logError('Open', 'Failed to open "' + file.name + '": ' + result.error, '');
+        showToast('Error opening file: ' + result.error);
+        return;
       }
+      applyImportedNotebooks(result, file.name);
+    };
+    reader.onerror = function() {
+      logError('Open', 'Failed to read "' + file.name + '"', '');
+      showToast('Error reading file: ' + file.name);
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -2535,6 +2832,8 @@
   window.addEventListener('click', function() { exportDropdown.classList.remove('show'); });
 
   document.getElementById('exportHtml').onclick = function() {
+    // Snapshot: synchronize the live editor into the model before exporting.
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     let bodyHtml = '<h1>' + escapeHtml(nb.name) + '</h1><hr/>';
 
@@ -2554,6 +2853,8 @@
   };
 
   document.getElementById('exportIpynb').onclick = function() {
+    // Snapshot: synchronize the live editor into the model before exporting.
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     const ipynb = {
       cells: nb.cells.map(function(c) {
@@ -2576,12 +2877,16 @@
   };
 
   document.getElementById('exportJson').onclick = function() {
+    // Snapshot: synchronize the live editor into the model before exporting.
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     downloadFile(JSON.stringify(nb, null, 2), nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
     showToast('Exported JSON');
   };
 
   document.getElementById('exportMarkdown').onclick = function() {
+    // Snapshot: synchronize the live editor into the model before exporting.
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     let md = '# ' + nb.name + '\n\n';
     nb.cells.forEach(function(c) {
@@ -2883,94 +3188,266 @@
       try {
         const file = await handle.getFile();
         const text = await file.text();
-        importNotebookText(file.name, text);
-        fileHandles.set(activeNotebookId, handle);
+        const result = parseNotebookDocument(file.name, text);
+        if (!result.ok) {
+          logError('Open', 'Failed to open "' + file.name + '": ' + result.error, '');
+          showToast('Error opening file: ' + result.error);
+          continue;
+        }
+        const importedId = applyImportedNotebooks(result, file.name);
+        // Bind the handle to the imported notebook id, never to activeNotebookId.
+        fileHandles.set(importedId, handle);
         showToast('Opened notebook: ' + file.name);
       } catch (err) {
-        logError('Open', 'Failed to open file: ' + err.message);
+        logError('Open', 'Failed to open file: ' + err.message, '');
         showToast('Error opening file: ' + err.message);
       }
     }
   }
 
-  function importNotebookText(fileName, text) {
-    let nb;
-    if (fileName.endsWith('.ipynb')) {
-      const ipynb = JSON.parse(text);
-      const cells = [];
-      (ipynb.cells || []).forEach(function(c) {
-        const content = Array.isArray(c.source) ? c.source.join('') : c.source;
-        const lang = c.cell_type === 'markdown' ? 'markdown' : 'python';
-        cells.push(createCell(lang, content, c.cell_type));
-      });
-      nb = createNotebook(fileName.replace('.ipynb', '.nb'), cells);
-    } else if (fileName.endsWith('.json') || fileName.endsWith('.nb')) {
-      const parsed = JSON.parse(text);
-      if (parsed.cells) {
-        nb = createNotebook(fileName, parsed.cells);
-      } else {
-        nb = createNotebook(fileName, [createCell('json', text)]);
-      }
+  /**
+   * Apply a successfully parsed document atomically: the whole result was
+   * built and validated by parseNotebookDocument before any state mutation.
+   * Returns the id of the notebook that became active.
+   */
+  function applyImportedNotebooks(result, fileName) {
+    // Keep any unsaved live text of the current active notebook in the model.
+    syncActiveEditorsToModel();
+    result.notebooks.forEach(function(nb) { notebooks.push(nb); });
+    let importedActiveId = null;
+    if (result.activeId && result.notebooks.some(function(n) { return n.id === result.activeId; })) {
+      importedActiveId = result.activeId;
     } else {
-      nb = createNotebook(fileName, [createCell('markdown', text, 'markdown')]);
+      importedActiveId = result.notebooks[result.notebooks.length - 1].id;
     }
-    notebooks.push(nb);
-    activeNotebookId = nb.id;
-    saveState();
+    activeNotebookId = importedActiveId;
+    // Repair execution counts so imported prompts cannot mislabel new runs.
+    cellExecCounter = Math.max(cellExecCounter, result.maxExec || 0);
+    if (result.repairs && result.repairs.length) {
+      logError('Import', 'Imported "' + fileName + '" with repairs: ' + result.repairs.join('; '), '');
+      console.warn('[Notebook Studio] import repairs:', result.repairs);
+    }
+    const persisted = saveState();
     renderTabs();
     renderCells();
+    showToast(persisted ? 'Opened notebook: ' + fileName : 'Opened "' + fileName + '" in memory — browser save failed');
+    return importedActiveId;
   }
 
+  /**
+   * Shared import parser used by BOTH the hidden file input and the
+   * native-open path. Validation happens completely before any state
+   * mutation; on failure the caller receives a reason and must not mutate.
+   *
+   * Documented limits and mappings:
+   *  - leading UTF-8 BOM is stripped
+   *  - input over MAX_IMPORT_CHARS (5 MB) or containing NUL bytes → reject
+   *  - cell count over MAX_IMPORT_CELLS (5000) → reject
+   *  - .ipynb: cells array required; source string or string[];
+   *    cell_type markdown → markdown, otherwise code (Python default — N09 fidelity is Phase 4)
+   *  - .nb/.json single notebook: object with a cells array (a missing or
+   *    non-array cells field is an error, not silently converted)
+   *  - state-shaped { activeId, notebooks: [...] }: valid notebooks import as
+   *    tabs (invalid entries dropped and reported; no valid notebook → error)
+   *  - other text: one markdown cell (existing behavior)
+   *  - language aliases: py/python3→python, js/node/nodejs→javascript,
+   *    yml→yaml, md→markdown; unknown/missing language → python
+   *    (markdown type implies markdown language); type: markdown|code
+   *  - ids regenerated when missing/duplicate; content must be a string
+   *  - executionCount kept when a finite non-negative number, else null;
+   *    the running counter is raised above the max imported value
+   *  - transient output/lastExecutionTime/isEditingMd are dropped
+   */
+  function parseNotebookDocument(fileName, text) {
+    if (typeof text !== 'string') return { ok: false, error: 'Input is not readable text' };
+    let cleaned = (text.charCodeAt(0) === 0xFEFF) ? text.slice(1) : text;
+    if (cleaned.length > MAX_IMPORT_CHARS) {
+      return { ok: false, error: 'File exceeds the ' + (MAX_IMPORT_CHARS / (1024 * 1024)) + ' MB import limit (' + cleaned.length + ' characters)' };
+    }
+    if (cleaned.indexOf('\u0000') !== -1) {
+      return { ok: false, error: 'File appears to be binary and cannot be imported' };
+    }
+    const lower = (fileName || '').toLowerCase();
+    const isIpynb = /\.ipynb$/.test(lower);
+    const isNbJson = /\.nb$/.test(lower) || /\.json$/.test(lower);
+
+    if (isIpynb || isNbJson) {
+      let parsed;
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch (err) {
+        return { ok: false, error: 'File is not valid JSON: ' + err.message };
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { ok: false, error: 'JSON root must be an object' };
+      }
+      if (Array.isArray(parsed.cells)) {
+        if (parsed.cells.length > MAX_IMPORT_CELLS) {
+          return { ok: false, error: 'Notebook exceeds the ' + MAX_IMPORT_CELLS + ' cell import limit (' + parsed.cells.length + ' cells)' };
+        }
+        if (isIpynb) return parseIpynbCells(parsed, fileName);
+        const res = normalizeNotebookRaw(parsed, fileName, true);
+        if (res.error) return { ok: false, error: res.error };
+        return { ok: true, notebooks: [res.notebook], repairs: res.repairs, maxExec: maxExecutionCount([res.notebook]) };
+      }
+      if (Array.isArray(parsed.notebooks)) {
+        let totalCells = 0;
+        parsed.notebooks.forEach(function(rawNb) {
+          if (rawNb && typeof rawNb === 'object' && Array.isArray(rawNb.cells)) totalCells += rawNb.cells.length;
+        });
+        if (totalCells > MAX_IMPORT_CELLS) {
+          return { ok: false, error: 'Workspace exceeds the ' + MAX_IMPORT_CELLS + ' cell import limit (' + totalCells + ' cells)' };
+        }
+        const repairs = [];
+        const valid = [];
+        parsed.notebooks.forEach(function(rawNb, i) {
+          const res = normalizeNotebookRaw(rawNb, 'notebook-' + (i + 1) + '.nb', false);
+          if (res.error) {
+            repairs.push('notebook ' + i + ' dropped (' + res.error + ')');
+            return;
+          }
+          if (res.repairs.length) repairs.push('notebook ' + i + ': ' + res.repairs.join('; '));
+          valid.push(res.notebook);
+        });
+        if (!valid.length) {
+          return { ok: false, error: 'Workspace file contains no valid notebooks' };
+        }
+        let activeId = null;
+        if (parsed.activeId && valid.some(function(n) { return n.id === parsed.activeId; })) {
+          activeId = parsed.activeId;
+        }
+        return { ok: true, notebooks: valid, repairs: repairs, maxExec: maxExecutionCount(valid), activeId: activeId };
+      }
+      return { ok: false, error: 'No "cells" array found — not a notebook file' };
+    }
+
+    // Any other text: one markdown cell (existing behavior).
+    const nb = createNotebook(fileName, [createCell('markdown', cleaned, 'markdown')]);
+    return { ok: true, notebooks: [nb], repairs: [], maxExec: 0 };
+  }
+
+  /** Jupyter (.ipynb) cells: strict per-cell validation with atomic failure. */
+  function parseIpynbCells(parsed, fileName) {
+    const cells = [];
+    for (let i = 0; i < parsed.cells.length; i++) {
+      const c = parsed.cells[i];
+      if (!c || typeof c !== 'object' || Array.isArray(c)) {
+        return { ok: false, error: 'cell ' + i + ' is not an object' };
+      }
+      let content;
+      if (typeof c.source === 'string') {
+        content = c.source;
+      } else if (Array.isArray(c.source) && c.source.every(function(s) { return typeof s === 'string'; })) {
+        content = c.source.join('');
+      } else {
+        return { ok: false, error: 'cell ' + i + ' has no readable source' };
+      }
+      const isMd = c.cell_type === 'markdown';
+      const cell = createCell(isMd ? 'markdown' : 'python', content, isMd ? 'markdown' : 'code');
+      if (typeof c.execution_count === 'number' && isFinite(c.execution_count) && c.execution_count >= 0) {
+        cell.executionCount = c.execution_count;
+      }
+      cells.push(cell);
+    }
+    const nb = createNotebook(fileName.replace(/\.ipynb$/i, '') + '.nb', cells);
+    return { ok: true, notebooks: [nb], repairs: [], maxExec: maxExecutionCount([nb]) };
+  }
+
+  /**
+   * Serialize the active notebook once for a .nb download (fallback path).
+   * Live editors are synchronized first so the bytes are the live snapshot.
+   */
   function downloadNotebookBackup() {
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     if (!nb) return;
-    const jsonStr = JSON.stringify(nb, null, 2);
-    downloadFile(jsonStr, nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb', 'application/json');
+    const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
+    downloadFile(JSON.stringify(nb, null, 2), fileName, 'application/json');
     showToast('Notebook saved and downloaded');
   }
 
+  /**
+   * Native disk save. The notebook reference, id, filename and serialized
+   * snapshot are all captured BEFORE any await, and the handle is bound to the
+   * captured id — never to activeNotebookId after the await. The fallback
+   * download uses the captured snapshot and filename even if the user switched
+   * tabs or the notebook was renamed/closed while the write was pending.
+   */
   async function saveNotebookNativeOrFallback(forceSaveAs) {
+    syncActiveEditorsToModel();
     const nb = getActiveNotebook();
     if (!nb) return;
-    saveState();
+    const notebookId = nb.id;
+    const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
     const jsonStr = JSON.stringify(nb, null, 2);
+    const serialAtSnapshot = editSerial;
 
-    if (!forceSaveAs && fileHandles.has(activeNotebookId)) {
-      const handle = fileHandles.get(activeNotebookId);
+    if (!forceSaveAs && fileHandles.has(notebookId)) {
+      const handle = fileHandles.get(notebookId);
       try {
         const writable = await handle.createWritable();
         await writable.write(jsonStr);
         await writable.close();
-        showToast('Saved directly to disk: ' + handle.name);
+        reportNativeSaveOutcome(serialAtSnapshot, handle.name);
       } catch (err) {
         if (err && err.name === 'AbortError') return;
         showToast('Disk write failed, falling back to download');
-        downloadNotebookBackup();
+        downloadFile(jsonStr, fileName, 'application/json');
+        showToast('Notebook saved and downloaded');
       }
       return;
     }
 
     if (forceSaveAs && ('showSaveFilePicker' in window)) {
+      let handle = null;
       try {
-        const suggested = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
-        const handle = await window.showSaveFilePicker({ suggestedName: suggested });
+        handle = await window.showSaveFilePicker({ suggestedName: fileName });
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // silent cancel: no download, no toast, no state change
+        showToast('Save As failed, falling back to download');
+        downloadFile(jsonStr, fileName, 'application/json');
+        showToast('Notebook saved and downloaded');
+        return;
+      }
+      try {
         const writable = await handle.createWritable();
         await writable.write(jsonStr);
         await writable.close();
-        fileHandles.set(activeNotebookId, handle);
-        nb.name = handle.name;
-        renderTabs();
-        saveState();
-        showToast('Saved directly to disk: ' + handle.name);
       } catch (err) {
         if (err && err.name === 'AbortError') return;
-        showToast('Save As failed, falling back to download');
-        downloadNotebookBackup();
+        showToast('Disk write failed, falling back to download');
+        downloadFile(jsonStr, fileName, 'application/json');
+        showToast('Notebook saved and downloaded');
+        return;
       }
+      fileHandles.set(notebookId, handle);
+      const savedNotebook = notebooks.find(function(n) { return n.id === notebookId; });
+      if (savedNotebook) savedNotebook.name = handle.name;
+      renderTabs();
+      saveState();
+      reportNativeSaveOutcome(serialAtSnapshot, handle.name);
       return;
     }
 
-    downloadNotebookBackup();
+    // No native API (or plain save without a bound handle): download fallback
+    // with the same captured snapshot and filename.
+    downloadFile(jsonStr, fileName, 'application/json');
+    showToast('Notebook saved and downloaded');
+  }
+
+  /**
+   * Truthful reporting after a disk write: edits made while the write was
+   * pending must not be claimed as saved. The browser persist happens in both
+   * branches; only the toast wording changes.
+   */
+  function reportNativeSaveOutcome(serialAtSnapshot, handleName) {
+    const newerEditsExist = editSerial !== serialAtSnapshot;
+    saveState();
+    if (newerEditsExist) {
+      showToast('Saved snapshot to disk: ' + handleName + ' — newer edits remain in browser only');
+    } else {
+      showToast('Saved directly to disk: ' + handleName);
+    }
   }
 
   document.getElementById('btnOpenNotebook').onclick = function() {
@@ -3036,7 +3513,7 @@
     const lang = payload.language || 'python';
     const newCell = createCell(lang, payload.content || '', lang === 'markdown' ? 'markdown' : 'code');
     nb.cells.push(newCell);
-    saveState();
+    recordChange();
     renderCells();
     const inst = cellInstances.get(newCell.id);
     if (inst && inst.card && inst.card.scrollIntoView) {
@@ -3064,6 +3541,7 @@
     { title: 'Open Notebook', category: 'File', action: function() { openNotebookNativeOrFallback(); } },
     { title: 'Load Polyglot Demo Notebook', category: 'File', action: function() { loadStarterNotebook(); } },
     { title: 'Save Notebook', category: 'File', shortcut: 'Ctrl+S', action: function() { saveNotebookNativeOrFallback(false); } },
+    { title: 'Save Notebook As…', category: 'File', action: function() { saveNotebookNativeOrFallback(true); } },
     { title: 'Run All Cells', category: 'Run', shortcut: 'Shift+F5', action: function() { document.getElementById('btnRunAll').click(); } },
     { title: 'Clear All Outputs', category: 'Run', action: function() { document.getElementById('btnClearAllOutputs').click(); } },
     { title: 'Toggle Variable Inspector', category: 'View', action: function() { toggleVarInspector(); } },
@@ -3198,13 +3676,43 @@
   const savedTheme = localStorage.getItem('np_theme') || 'dark';
   updateThemeUI(savedTheme);
 
+  // Recovery actions must be registered AFTER loadState (recovery is decided
+  // there) and BEFORE the palette is used.
+  function registerRecoveryCommands() {
+    if (!recoveryInfo) return;
+    COMMANDS.push({
+      title: 'Download storage recovery backup',
+      category: 'File',
+      action: function() { downloadRecoveryBackup(); }
+    });
+    COMMANDS.push({
+      title: 'Discard recovered storage and start fresh',
+      category: 'File',
+      action: function() { discardRecoveryAndStartFresh(); }
+    });
+  }
+
+  // Synchronous flush on page hide (and beforeunload) so a reload or tab
+  // close cannot lose the most recent edits.
+  window.addEventListener('pagehide', flushAutosave);
+  window.addEventListener('beforeunload', flushAutosave);
+
   loadState();
+  registerRecoveryCommands();
   renderTabs();
   renderCells();
   updateLayoutWidthUI();
   renderErrorLogUI();
   setupCommandPalette();
   checkPendingTransfers();
+
+  // In recovery mode the status pill opens the palette with recovery actions.
+  const saveStatusItem = document.getElementById('saveStatusItem');
+  if (saveStatusItem) {
+    saveStatusItem.onclick = function() {
+      if (recoveryInfo) openCommandPalette();
+    };
+  }
 
 })();
 </script>
