@@ -12,6 +12,8 @@ Prepared December 1, 2026; revised December 1, 2026 (iterations 2, 3 and 4); **f
 | (this commit) | Record update: new §15 (register, identity, evidence), §11 supersession note, §10 user-visible changes, §9 unrun items; cycle-log entry |
 | `8e51a3e` | Remediation (QA/QC I5-1): `Clear preserved storage backup` is now a durable overwrite path (app), N1-37 rewritten for overwrite + reload durability (tests); see §15.7 |
 | (record-only) | Handoff §2 dated correction note; §10 wording, §15 annotations, new §15.7 correction/evidence/identity; cycle-log line |
+| `dbbb8c1` | Test-only coverage addition: N1-40 — the §15.7 failure branch (save failure keeps the envelope, honest toast); no app change, identity unchanged; see §15.8 |
+| (record-only) | Record §15.3/§15.8 evidence update; cycle-log line |
 
 ### Iteration 2 commits
 
@@ -403,6 +405,7 @@ replaced by the per-notebook unsaved-to-file flag. Consequences visible to users
 | N1-36 | persistence | Repaired envelope seeded (one invalid notebook dropped): recovery key exists with `reason: 'repaired'`, `np_notebook_state` unchanged, `Download preserved storage backup` delivers exactly the seeded raw bytes. |
 | N1-37 | persistence | Same seed: `Clear preserved storage backup` with explicit confirm → **overwrite path (corrected in §15.7):** the repaired workspace is saved over `np_notebook_state` (1 notebook, `good.nb`, `bad1` gone, `unsavedNotebookIds: []`), the recovery key is removed, the palette no longer offers the command, and across a reload the envelope is NOT re-created (no repair log entry, content intact, commands stay absent). |
 | N1-38 | persistence | Save As pending (labeled hold double) → close the active notebook → release: no resurrection, no `chosen.nb` tab, storage holds only the remaining notebook with an empty flag set, the toast still reports the disk save truthfully, no pageerror. |
+| N1-40 | persistence | *(added in the §15.8 coverage pass)* Same repairable seed as N1-36/37 plus the labeled `np_notebook_state` quota double: boot shows the `reason: 'repaired'` envelope and the seeded raw; `Clear preserved storage backup` with an accepting confirm → exactly one dialog, envelope kept (same `raw`), `np_notebook_state` byte-identical, status `Unsaved changes`, app error count > 0, final toast `Could not overwrite browser storage — preserved backup kept`, the preserved-backup palette commands still offered, no pageerror. Covers the §15.7 failure branch of `clearPreservedRecoveryBackup()`. |
 | N1-39 | import | Recovery mode (corrupt `np_notebook_state`) + valid `.nb` through the labeled open double: toast contains `recovery mode`/`storage not written` and does not contain `browser save failed`; recovery key and corrupt raw intact; imported notebook active. |
 
 Only the pre-existing labeled API-boundary doubles were used (no-picker for N1-32; save-picker + hold for
@@ -509,3 +512,42 @@ Boundaries unchanged: no storage-key, transfer-contract, output-persistence, dep
 Phase 2/execution-engine change; the pinned plan, the rollback fixture, the prior audit/QA docs and the
 original handoff clauses are unmodified. No acceptance is declared; QA/QC re-verification and auditor
 review follow.
+
+### 15.8 Coverage addition (December 2, 2026 — N1-40 for the §15.7 failure branch)
+
+Commit `dbbb8c1`: one real-UI test, **N1-40** `clear preserved backup with a failing browser write —
+envelope kept, honest failure` (`tests/phase1-persistence.spec.js`). It closes the coverage gap found by
+orchestrator verification: the §15.7 failure branch of `clearPreservedRecoveryBackup()` (saveState
+returns false → envelope kept, honest toast) had no committed row. Scenario: the same repairable seed
+as N1-36/37, then (order matters, as in FAIL-4) the labeled `np_notebook_state` quota double; boot
+asserts the `reason: 'repaired'` envelope and the byte-identical seeded raw; the accepting confirm on
+`Clear preserved storage backup` yields exactly one dialog, the envelope kept with the same `raw`,
+`np_notebook_state` byte-identical to the seeded raw, status `Unsaved changes`, app error count > 0,
+the final toast `Could not overwrite browser storage — preserved backup kept`, the preserved-backup
+palette commands still offered (F1, filter `preserved`, ≥ 1 item), and no pageerror. N1-36/N1-37 are
+untouched; no app change was needed (the implemented branch already behaved as specified).
+
+Verification (exact, measured on commit `dbbb8c1`; **application identity unchanged** — no app edit;
+blob still `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8`, CRLF 152,737 / `55a212aa…`, LF 148,761 /
+`32394a7e…`, inline script 1 OK with 110,461 chars):
+
+```
+npx --no-install playwright test tests/phase1-persistence.spec.js tests/phase1-import.spec.js --project=chromium --project=firefox
+  → 232 passed (1.6m)  [persistence 45 tests × 2 origins = 90 per browser (180 total); import 52; per browser 116/116]
+npx --no-install playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox
+  → 2 passed (5.1s)
+npx --no-install playwright test --list
+  → Total: 234 tests in 3 files
+npx --no-install playwright test tests/phase1-persistence.spec.js --grep "N1-37|N1-40" --repeat-each=5
+  → 40 passed (48.5s)  [2 tests × 2 origins × 2 browsers × 5 repeats]
+node tests/check-inline-syntax.mjs
+  → inline script 1: OK (110461 chars)
+git status --short
+  → clean (after the docs commit below)
+git hash-object scripts/notebook-studio.html
+  → 6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8
+```
+
+Environment note: one `node` invocation failed to spawn with `STATUS_DLL_INIT_FAILED`
+(exit `3221225794`) during this pass; an immediate retry succeeded and all recorded outputs were
+produced by successful runs — environmental noise, not a test or app failure.

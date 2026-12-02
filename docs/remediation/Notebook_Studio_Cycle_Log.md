@@ -97,4 +97,9 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   carries a dated correction note; record §10/§15 updated; new identity blob
   `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8`, evidence 228/228, 2/2 rollback, 230 listed,
   40/40 stability, inline syntax OK (110,461 chars).
+- Coverage pass (same day, commit `dbbb8c1` + docs): N1-40 (real UI) covers the §15.7 failure
+  branch — with an `np_notebook_state` write denial the clear keeps the envelope, the payload stays
+  byte-identical and the failure toast is honest; no app change, identity unchanged. Evidence
+  232/232 (persistence+import), 2/2 rollback, 234 listed, 40/40 stability (`N1-37|N1-40`),
+  inline syntax OK (110,461 chars).
 - Acceptance not declared by the coder; independent QA/QC and auditor review follow.
