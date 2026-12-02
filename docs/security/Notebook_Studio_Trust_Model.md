@@ -1,16 +1,38 @@
-# Notebook Studio — trust model (Phase 2, P2-A baseline)
+# Notebook Studio — trust model (Phase 2, P2-A + P2-B baseline)
 
-Status: **P2-A implemented, pending QA/audit** (coder batch of December 2, 2026; branch
+Status: **P2-B implemented, pending QA/audit** (coder batch of December 2, 2026; branch
 `wp/phase1`; implementation record:
-`docs/remediation/Notebook_Studio_Phase2A_Implementation_Record.md`). Remediated after the QA/QC
-review (`PASS WITH FINDINGS`, commit `5024106`) and remediated after the independent auditor
-decision (`APPROVE WITH FINDINGS`, commit `5f6a51a`; AUD-P2A-01/-02/-03/-04 remediated here).
-Current application blob (AUD-P2A-01/-04 remediation): `70c1af89a2164a1ae6ea693cbfdf07a02c301481`.
-The boundaries below are implemented for N02 (CSS host injection), N03 (output snapshot/restore/
-export), N12 (Markdown fail-closed), N14 (error-log injection) and the resize-message bounds, and
-are covered by `tests/phase2-security.spec.js` (S2-01..S2-12) on Chromium + Firefox, `file://` +
-loopback HTTP. No security guarantee is declared until the independent QA/QC re-run and auditor
-decision; for JavaScript execution, the P2-B batch remains open.
+`docs/remediation/Notebook_Studio_Phase2B_Implementation_Record.md`). P2-A (N02, N03, N12, N14,
+resize bounds) was approved by the independent auditor (decision amendment, commit `36865c9` /
+`c971427`); the boundaries below are implemented and covered by `tests/phase2-security.spec.js`
+(S2-01..S2-12), `tests/phase2-qa-strengthening.spec.js` and — for JavaScript execution isolation —
+`tests/phase2b-js-isolation.spec.js` (S3-01..S3-12) on Chromium + Firefox, `file://` + loopback
+HTTP. No security guarantee is declared until the independent QA/QC run and auditor decision for
+P2-B; **G2 is not declared**.
+
+P2-B (N01) JavaScript execution isolation, in one paragraph: JavaScript cells execute ONLY inside a
+long-lived, opaque-origin runner iframe (`sandbox="allow-scripts"` — same-origin is never granted;
+`aria-hidden`; offscreen 1px; created at boot at `document.body` level; `data-nb-js-runner="1"`)
+whose static bootstrap document carries the CSP meta tag
+`default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'` — so network egress (fetch/XHR/
+WebSocket/beacon/image/import()/external scripts/workers) and every host source are blocked by the
+sandbox AND the CSP. The host and the frame communicate over a private `MessageChannel` port: the
+frame posts a one-time `hello` to `window.parent`, the host validates
+`e.source === jsRunnerFrame.contentWindow` before sending `init` with the transferred `port2`, and
+all run/vars/result/runtime-error traffic flows on that private port with per-run ids, field
+validation, caps and truncation notes. Malformed messages are rejected, duplicates/stale ids are
+ignored, boot failure (10 s timeout) and frame navigation/reload fail closed — there is no
+host-realm `new Function`/`eval` path and no fallback. The host has no `window.nbVars`: the
+sandbox owns the `nbVars` object (persists across runs and notebooks in the session, resets on
+reload), and the inspector renders a validated parent-side snapshot (`jsVarSnapshot`) refreshed
+after each run and on demand (1 s fallback). JS cells show a visible `sandboxed` badge and an
+isolated-run tooltip; no confirmation dialog — Run / Run All / Shift+Enter is the explicit
+authorization, and loading/importing/restoring/transferring never executes a cell. Explicit
+compatibility changes (opaque origin; no host DOM/storage/cookies; network blocked; no
+modals/popups/downloads/navigation; the cell `document` is the sandbox document; snapshot-based
+inspector; unchanged console/`Out:`/error behavior) and residuals (no CPU/time limits — Phase 3;
+in-realm interference by user code; browser-level CSP gaps such as WebRTC/DNS; WebKit out of the
+matrix; real Pyodide/matplotlib still blocked) are recorded in the implementation record §2/§9.
 
 Engine-path honesty for the committed matrix: the SQL and Python renderer paths are validated with
 **labeled engine doubles** (`window.initSqlJs` / `window.loadPyodide` fakes) — the real sql.js path
@@ -52,7 +74,7 @@ stylesheet rules in the host document, or inject raw HTML into the host page.
 
 | Cell language | When it runs | Where it runs | Host-page access |
 | --- | --- | --- | --- |
-| JavaScript | explicit Run only | P2-B: isolated sandboxed runtime (opaque origin) with a narrow message API; today: host realm — **P2-B must close this** | P2-B: none beyond the message API; today: full |
+| JavaScript | explicit Run only | P2-B: isolated sandboxed runtime (opaque origin) with a narrow message API | P2-B: none beyond the message API; today: full |
 | HTML | explicit Run only | sandboxed iframe (`allow-scripts`, no `allow-same-origin`) | none (opaque origin) |
 | CSS | explicit Run only | isolated preview iframe with no scripts and a restrictive CSP | none |
 | Markdown | explicit Run only; restore re-sanitizes | host document, through a **fail-closed** sanitizer | sanitized HTML only |
@@ -85,8 +107,10 @@ Rules:
 
 ## 4. Explicit non-guarantees
 
-- P2-A does **not** isolate JavaScript execution; that is P2-B. Until then, running a JavaScript cell is
-  equivalent to running code in the page realm.
+- ~~P2-A does **not** isolate JavaScript execution; that is P2-B.~~ **Closed by P2-B**: JavaScript
+  execution is isolated in an opaque-origin sandboxed runner realm with a private MessagePort and a
+  restrictive CSP; residual limits (no CPU/time limits, in-realm interference, browser-level CSP
+  gaps) are listed above and in the implementation record.
 - A sandboxed HTML iframe can still make network requests and consume CPU/memory; P2-A does not add
   resource limits or a network-denying CSP to HTML previews.
 - The native OS file pickers and the CDN-hosted dependencies are outside automated control.

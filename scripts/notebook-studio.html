@@ -498,6 +498,17 @@
     min-width: 44px;
   }
 
+  /* P2-B (N01): trust cue on JavaScript cells — visible without a modal. */
+  .cell-sandbox-badge {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 6px;
+    white-space: nowrap;
+  }
+
   /* Language Selector */
   .cell-lang-select {
     padding: 3px 8px;
@@ -2761,9 +2772,20 @@
       const promptText = cell.executionCount ? '[' + cell.executionCount + ']' : '[ ]';
       const timeBadgeText = cell.lastExecutionTime !== null ? cell.lastExecutionTime + 'ms' : '';
 
+      // P2-B (N01): JS cells carry a visible sandbox badge and an
+      // isolated-run tooltip. No confirmation dialog — clicking Run (or Run
+      // All / Shift+Enter) is the explicit authorization; nothing auto-runs.
+      // The badge title deliberately contains no apostrophes.
+      const isJsCell = cell.language === 'javascript';
+      const runBtnTitle = isJsCell ? 'Run Cell in isolated sandbox (Shift+Enter)' : 'Run Cell (Shift+Enter)';
+      const sandboxBadge = isJsCell
+        ? '<span class="cell-sandbox-badge" title="Runs in an isolated sandbox: no access to this page DOM, storage, or network">sandboxed</span>'
+        : '';
+
       header.innerHTML = '<div class="cell-header-left">' +
-          '<button class="cell-run-btn" title="Run Cell (Shift+Enter)">▶</button>' +
+          '<button class="cell-run-btn" title="' + runBtnTitle + '">▶</button>' +
           '<span class="cell-prompt">' + promptText + '</span>' +
+          sandboxBadge +
           '<select class="cell-lang-select">' +
             '<option value="python"' + (cell.language === 'python' ? ' selected' : '') + '>🐍 Python</option>' +
             '<option value="javascript"' + (cell.language === 'javascript' ? ' selected' : '') + '>⚡ JavaScript</option>' +
@@ -2857,6 +2879,21 @@
           const editorWrap = cellCard.querySelector('.cell-editor-wrap');
           if (editorWrap) editorWrap.style.display = 'block';
         }
+        // P2-B (N01): keep the sandbox badge and the isolated-run tooltip
+        // honest when the language changes without a rebuild.
+        const isJs = newLang === 'javascript';
+        let badge = header.querySelector('.cell-sandbox-badge');
+        if (isJs && !badge) {
+          badge = document.createElement('span');
+          badge.className = 'cell-sandbox-badge';
+          badge.title = 'Runs in an isolated sandbox: no access to this page DOM, storage, or network';
+          badge.textContent = 'sandboxed';
+          const promptSpan = header.querySelector('.cell-prompt');
+          if (promptSpan) promptSpan.insertAdjacentElement('afterend', badge);
+        } else if (!isJs && badge) {
+          badge.remove();
+        }
+        runBtn.title = isJs ? 'Run Cell in isolated sandbox (Shift+Enter)' : 'Run Cell (Shift+Enter)';
         recordChange();
       };
 
@@ -3167,44 +3204,456 @@
     });
   }
 
-  async function executeJavaScript(code, ctx) {
-    const logs = [];
-    const customConsole = {
-      log: function() {
-        const args = Array.from(arguments);
-        logs.push({ type: 'stdout', msg: args.map(formatJsArg).join(' ') });
-      },
-      warn: function() {
-        const args = Array.from(arguments);
-        logs.push({ type: 'stdout', msg: '⚠️ ' + args.map(formatJsArg).join(' ') });
-      },
-      info: function() {
-        const args = Array.from(arguments);
-        logs.push({ type: 'stdout', msg: 'ℹ️ ' + args.map(formatJsArg).join(' ') });
-      },
-      error: function() {
-        const args = Array.from(arguments);
-        logs.push({ type: 'stderr', msg: '❌ ' + args.map(formatJsArg).join(' ') });
-      },
-      table: function(arg) {
-        logs.push({ type: 'stdout', msg: JSON.stringify(arg, null, 2) });
-      }
-    };
+  // --------------------------------------------------------------------------
+  // P2-B (N01): Sandboxed JavaScript runner realm.
+  //
+  // JavaScript cells execute ONLY inside a long-lived, opaque-origin iframe
+  // (sandbox="allow-scripts", same-origin never granted) with a restrictive
+  // CSP, reached over a private MessageChannel port. There is NO host-realm
+  // `new Function`/eval path and no fallback: boot failure, port failure,
+  // malformed/duplicate/stale messages, frame navigation/reload and detached
+  // frames all fail closed. The host has no nbVars global; JS state lives in
+  // the sandbox and reaches the host only as a validated snapshot.
+  // --------------------------------------------------------------------------
+  const JS_RUNNER_CHANNEL = 'nb-js-runner';
+  const JS_SANDBOX_BOOT_ERROR = 'JavaScript sandbox failed to start (isolated execution unavailable)';
+  const JS_SANDBOX_DEAD_ERROR = 'JavaScript sandbox was terminated; reload the page';
+  const JS_SANDBOX_UNAVAILABLE_ERROR = 'JavaScript sandbox is unavailable';
+  const JS_SANDBOX_INVALID_ERROR = 'JavaScript sandbox returned an invalid result';
+  const JS_TRUNCATION_NOTE = '… output truncated (sandbox limit) …';
 
-    function formatJsArg(arg) {
-      if (typeof arg === 'object' && arg !== null) {
-        try { return JSON.stringify(arg, null, 2); } catch (e) { return String(arg); }
+  let jsRunnerFrame = null;
+  let jsRunnerPort = null;
+  let jsRunnerReadyPromise = null;
+  let jsRunnerResolveReady = null;
+  let jsRunnerBooted = false;
+  let jsRunnerDead = false;
+  let jsRunnerInitialLoadSeen = false;
+  const jsPendingRuns = new Map();
+  const jsPendingVars = new Map();
+  let jsRunSeq = 0;
+  let jsVarsSeq = 0;
+  let jsVarSnapshot = [];
+  let jsVarSnapshotTruncated = false;
+
+  /** Static runner bootstrap document. No user code is ever interpolated. */
+  function buildJsRunnerSrcdoc() {
+    // The CSP allows inline + eval script (bootstrap and `new Function`)
+    // and NO other source: external scripts, import(), fetch/XHR/
+    // WebSocket/beacon, images, fonts, media, frames and workers are all
+    // blocked. Double-quoted here so the policy text stays verbatim.
+    const cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'\">";
+    // The bootstrap source lives in one static string. It captures its realm
+    // references BEFORE any user code can run and never exposes the port or
+    // the harness on window.
+    const bootstrap = [
+    '(function() {',
+    '  "use strict";',
+    '  var _JSON_stringify = JSON.stringify;',
+    '  var _String = String;',
+    '  var _Object_keys = Object.keys;',
+    '  var _Array_isArray = Array.isArray;',
+    '  var _Promise_resolve = Promise.resolve.bind(Promise);',
+    '  var _Array_join = Array.prototype.join;',
+    '  var CHANNEL = "nb-js-runner";',
+    '  var post = null;',
+    '  window.nbVars = {};',
+    '  function safeString(v) { try { return _String(v); } catch (e) { return ""; } }',
+    '  function bounded(s, cap) { return s.length > cap ? s.slice(0, cap) : s; }',
+    '  function errMsg(err) {',
+    '    try { return (err && err.message) ? _String(err.message) : _String(err); }',
+    '    catch (e) { return "Unknown sandbox error"; }',
+    '  }',
+    '  function formatJsArg(arg) {',
+    '    if (typeof arg === "object" && arg !== null) {',
+    '      try { return _JSON_stringify(arg, null, 2); } catch (e) { return safeString(arg); }',
+    '    }',
+    '    return safeString(arg);',
+    '  }',
+    '  function joinArgs(args) {',
+    '    var parts = [];',
+    '    for (var i = 0; i < args.length; i++) parts.push(formatJsArg(args[i]));',
+    '    return _Array_join.call(parts, " ");',
+    '  }',
+    '  function previewOf(v) {',
+    '    var p;',
+    '    try { p = _JSON_stringify(v).slice(0, 80); }',
+    '    catch (e) { p = safeString(v).slice(0, 80); }',
+    '    return p === undefined ? safeString(v).slice(0, 80) : p;',
+    '  }',
+    '  function buildVarsSnapshot() {',
+    '    var out = { vars: [], truncated: false };',
+    '    try {',
+    '      var v = window.nbVars;',
+    '      if (v === null || v === undefined) return out;',
+    '      var keys = _Object_keys(v);',
+    '      var total = 0;',
+    '      for (var i = 0; i < keys.length; i++) {',
+    '        if (out.vars.length >= 500 || total >= 64000) { out.truncated = true; break; }',
+    '        var name = bounded(safeString(keys[i]), 200);',
+    '        var value;',
+    '        try { value = v[keys[i]]; } catch (e) { value = undefined; }',
+    '        var type = safeString(typeof value).slice(0, 200);',
+    '        var preview = bounded(previewOf(value), 200);',
+    '        out.vars.push({ name: name, type: type, preview: preview });',
+    '        total += name.length + type.length + preview.length;',
+    '      }',
+    '    } catch (e) { out.truncated = true; }',
+    '    return out;',
+    '  }',
+    '  function handleVars(msg) {',
+    '    var id = (msg && typeof msg.id === "string") ? msg.id : "";',
+    '    if (!id) return;',
+    '    var snap = buildVarsSnapshot();',
+    '    post({ channel: CHANNEL, type: "vars", id: id, vars: snap.vars, varsTruncated: snap.truncated });',
+    '  }',
+    '  function handleRun(msg) {',
+    '    var id = (msg && typeof msg.id === "string") ? msg.id : "";',
+    '    if (!id) return;',
+    '    var code = (msg && typeof msg.code === "string") ? msg.code : null;',
+    '    var logs = [];',
+    '    var logsTruncated = false;',
+    '    var logChars = 0;',
+    '    function push(tone, text) {',
+    '      if (logs.length >= 2000 || logChars + text.length > 200000) { logsTruncated = true; return; }',
+    '      logs.push({ tone: tone, text: text });',
+    '      logChars += text.length;',
+    '    }',
+    '    var consoleObj = {',
+    '      log:   function() { push("stdout", joinArgs(arguments)); },',
+    '      warn:  function() { push("stdout", "\\u26a0\\ufe0f " + joinArgs(arguments)); },',
+    '      info:  function() { push("stdout", "\\u2139\\ufe0f " + joinArgs(arguments)); },',
+    '      error: function() { push("stderr", "\\u274c " + joinArgs(arguments)); },',
+    '      table: function(arg) { push("stdout", safeString(_JSON_stringify(arg, null, 2))); }',
+    '    };',
+    '    function finish(err, result) {',
+    '      var snap = buildVarsSnapshot();',
+    '      var payload = {',
+    '        channel: CHANNEL, type: "result", id: id,',
+    '        logs: logs, logsTruncated: logsTruncated,',
+    '        hasResult: false, resultText: "", resultTruncated: false,',
+    '        error: null,',
+    '        vars: snap.vars, varsTruncated: snap.truncated',
+    '      };',
+    '      if (err !== null && err !== undefined) {',
+    '        payload.error = { message: bounded(safeString(err), 10000) };',
+    '      } else if (result !== undefined) {',
+    '        payload.hasResult = true;',
+    '        var rt = formatJsArg(result);',
+    '        if (rt.length > 100000) { rt = rt.slice(0, 100000); payload.resultTruncated = true; }',
+    '        payload.resultText = rt;',
+    '      }',
+    '      post(payload);',
+    '    }',
+    '    if (code === null) { finish("Invalid sandbox run message", undefined); return; }',
+    '    var runner;',
+    '    try {',
+    '      runner = new Function("console", "nbVars", "return (async () => {\\n" + code + "\\n})();");',
+    '    } catch (err) { finish(errMsg(err), undefined); return; }',
+    '    var p;',
+    '    try { p = runner(consoleObj, window.nbVars); }',
+    '    catch (err) { finish(errMsg(err), undefined); return; }',
+    '    _Promise_resolve(p).then(function(result) { finish(null, result); },',
+    '                             function(err) { finish(errMsg(err), undefined); });',
+    '  }',
+    '  function postRuntimeError(message) {',
+    '    if (!post) return;',
+    '    try { post({ channel: CHANNEL, type: "runtime-error", message: bounded(safeString(message), 10000) }); } catch (e) {}',
+    '  }',
+    '  window.addEventListener("error", function(e) {',
+    '    var m;',
+    '    try { m = (e && e.message) ? _String(e.message) : "Sandbox error event"; } catch (err) { m = "Sandbox error event"; }',
+    '    postRuntimeError(m);',
+    '  });',
+    '  window.addEventListener("unhandledrejection", function(e) {',
+    '    var r = e && e.reason;',
+    '    var m;',
+    '    try { m = (r && r.message) ? _String(r.message) : _String(r); } catch (err) { m = "Unhandled rejection in sandbox"; }',
+    '    postRuntimeError(m);',
+    '  });',
+    '  function adopt(port) {',
+    '    post = port.postMessage.bind(port);',
+    '    port.onmessage = function(ev) {',
+    '      var data = ev.data;',
+    '      if (!data || typeof data !== "object" || data.channel !== CHANNEL) return;',
+    '      if (data.type === "run") handleRun(data);',
+    '      else if (data.type === "vars") handleVars(data);',
+    '    };',
+    '    post({ channel: CHANNEL, type: "ready" });',
+    '  }',
+    '  function onInit(e) {',
+    '    if (post) { window.removeEventListener("message", onInit); return; }',
+    '    var data = e.data;',
+    '    if (!data || typeof data !== "object" || data.channel !== CHANNEL || data.type !== "init") return;',
+    '    if (e.source !== window.parent) return;',
+    '    if (!e.ports || !e.ports[0]) return;',
+    '    window.removeEventListener("message", onInit);',
+    '    adopt(e.ports[0]);',
+    '  }',
+    '  window.addEventListener("message", onInit);',
+    '  window.parent.postMessage({ channel: CHANNEL, type: "hello" }, "*");',
+    '})();'
+    ].join('\n');
+    return '<!DOCTYPE html><html><head><meta charset="utf-8">' + cspMeta + '</head><body>' +
+      '<script>' + bootstrap + '<\/script>' +
+      '</body></html>';
+  }
+
+  function markJsRunnerDead() {
+    if (jsRunnerDead) return;
+    jsRunnerDead = true;
+    try { if (jsRunnerPort) jsRunnerPort.close(); } catch (e) {}
+    jsRunnerPort = null;
+    const err = new Error(JS_SANDBOX_DEAD_ERROR);
+    jsPendingRuns.forEach(function(rec) { rec.reject(err); });
+    jsPendingRuns.clear();
+    jsPendingVars.forEach(function(done) { done(); });
+    jsPendingVars.clear();
+    logError('System', JS_SANDBOX_DEAD_ERROR, '');
+  }
+
+  /** Idempotent boot: one frame, one port, one promise. Never retried. */
+  function ensureJsRunner() {
+    if (jsRunnerReadyPromise) return jsRunnerReadyPromise;
+    jsRunnerReadyPromise = new Promise(function(resolve, reject) {
+      if (!document.body) {
+        reject(new Error(JS_SANDBOX_BOOT_ERROR));
+        return;
       }
-      return String(arg);
+      const frame = document.createElement('iframe');
+      // P2-B (N01): opaque-origin runner frame. Same-origin is never granted.
+      frame.setAttribute('data-nb-js-runner', '1');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;';
+      jsRunnerFrame = frame;
+
+      // Realm death: a load event AFTER the frame's first load means the
+      // cell navigated or reloaded the runner. The first load event is
+      // always the bootstrap's own srcdoc load (the bootstrap script runs
+      // during that parse, before any cell code exists), so counting loads
+      // is deterministic regardless of when `ready` arrives.
+      frame.addEventListener('load', function() {
+        if (jsRunnerInitialLoadSeen) { markJsRunnerDead(); return; }
+        jsRunnerInitialLoadSeen = true;
+      });
+
+      let settled = false;
+      const bootTimer = setTimeout(function() {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('message', onHello);
+        reject(new Error(JS_SANDBOX_BOOT_ERROR));
+      }, 10000);
+
+      function onHello(e) {
+        const data = e.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.channel !== JS_RUNNER_CHANNEL || data.type !== 'hello') return;
+        // Validate the source before trusting anything else in the event:
+        // a sibling preview iframe or any other window cannot inject a
+        // hello, and user code never sees this window channel again.
+        const fromRunnerFrame = !!jsRunnerFrame && e.source === jsRunnerFrame.contentWindow;
+        if (!fromRunnerFrame) return;
+        window.removeEventListener('message', onHello);
+        try {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = handleJsRunnerPortMessage;
+          jsRunnerPort = channel.port1;
+          e.source.postMessage({ channel: JS_RUNNER_CHANNEL, type: 'init' }, '*', [channel.port2]);
+        } catch (err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(bootTimer);
+          reject(new Error(JS_SANDBOX_BOOT_ERROR));
+        }
+      }
+      window.addEventListener('message', onHello);
+
+      frame.srcdoc = buildJsRunnerSrcdoc();
+      document.body.appendChild(frame);
+
+      jsRunnerResolveReady = function() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(bootTimer);
+        jsRunnerBooted = true;
+        resolve();
+      };
+    });
+    return jsRunnerReadyPromise;
+  }
+
+  function handleJsRunnerPortMessage(ev) {
+    const data = ev.data;
+    if (!data || typeof data !== 'object' || data.channel !== JS_RUNNER_CHANNEL) return;
+    if (data.type === 'ready') {
+      if (jsRunnerResolveReady) {
+        const resolve = jsRunnerResolveReady;
+        jsRunnerResolveReady = null;
+        resolve();
+      }
+      return;
     }
+    if (data.type === 'runtime-error') {
+      if (typeof data.message === 'string' && data.message) {
+        logError('System', data.message.slice(0, 10000), '');
+      }
+      return;
+    }
+    if (data.type === 'vars') {
+      const pending = jsPendingVars.get(data.id);
+      if (!pending) return; // duplicate/stale snapshot answer — ignored
+      jsPendingVars.delete(data.id);
+      if (Array.isArray(data.vars)) {
+        const snap = sanitizeJsVarRows(data.vars);
+        jsVarSnapshot = snap.rows;
+        jsVarSnapshotTruncated = data.varsTruncated === true || snap.truncated;
+      }
+      pending();
+      return;
+    }
+    if (data.type === 'result') {
+      const rec = jsPendingRuns.get(data.id);
+      if (!rec) return; // duplicate/stale id — the first response wins
+      jsPendingRuns.delete(data.id);
+      const validated = validateJsResult(data);
+      if (validated === null) rec.reject(new Error(JS_SANDBOX_INVALID_ERROR));
+      else rec.resolve(validated);
+    }
+  }
 
-    const runner = new Function('console', 'nbVars', 'return (async () => {\n' + code + '\n})();');
-    const result = await runner(customConsole, window.nbVars);
+  /** Map sandbox var entries to inspector rows (fail-closed caps). */
+  function sanitizeJsVarRows(raw) {
+    const rows = [];
+    let truncated = false;
+    let total = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const entry = raw[i];
+      if (!entry || typeof entry !== 'object') continue;
+      if (typeof entry.name !== 'string' || typeof entry.type !== 'string' ||
+          typeof entry.preview !== 'string') continue;
+      if (rows.length >= 500 || total >= 64000) { truncated = true; break; }
+      const row = {
+        name: entry.name.slice(0, 200),
+        lang: 'js',
+        type: entry.type.slice(0, 200),
+        preview: entry.preview.slice(0, 200)
+      };
+      rows.push(row);
+      total += row.name.length + row.type.length + row.preview.length;
+    }
+    return { rows: rows, truncated: truncated };
+  }
 
-    logs.forEach(function(l) { ctx.append(l.msg, l.type); });
+  /** Validate one `result` frame message; null means malformed (fail closed). */
+  function validateJsResult(data) {
+    if (!data || typeof data !== 'object') return null;
+    if (!Array.isArray(data.logs)) return null;
+    if (typeof data.hasResult !== 'boolean') return null;
+    if (typeof data.resultText !== 'string') return null;
+    if (!Array.isArray(data.vars)) return null;
+    let error = null;
+    if (data.error !== null && data.error !== undefined) {
+      if (!data.error || typeof data.error !== 'object' || typeof data.error.message !== 'string') return null;
+      error = { message: data.error.message.slice(0, 10000) };
+    }
+    const logs = [];
+    let logsTruncated = data.logsTruncated === true;
+    let total = 0;
+    for (let i = 0; i < data.logs.length; i++) {
+      const entry = data.logs[i];
+      if (!entry || typeof entry !== 'object') continue;
+      if (entry.tone !== 'stdout' && entry.tone !== 'stderr') continue;
+      let text;
+      if (typeof entry.text === 'string') text = entry.text;
+      else { try { text = String(entry.text); } catch (e) { continue; } }
+      if (logs.length >= 2000 || total + text.length > 200000) { logsTruncated = true; break; }
+      logs.push({ tone: entry.tone, text: text });
+      total += text.length;
+    }
+    let resultText = data.resultText;
+    let resultTruncated = data.resultTruncated === true;
+    if (resultText.length > 100000) { resultText = resultText.slice(0, 100000); resultTruncated = true; }
+    const snap = sanitizeJsVarRows(data.vars);
+    return {
+      logs: logs,
+      logsTruncated: logsTruncated,
+      hasResult: data.hasResult,
+      resultText: resultText,
+      resultTruncated: resultTruncated,
+      error: error,
+      vars: snap.rows,
+      varsTruncated: data.varsTruncated === true || snap.truncated
+    };
+  }
 
-    if (result !== undefined) {
-      ctx.append('Out: ' + formatJsArg(result), 'return');
+  /** The only JavaScript execution path. No host-realm evaluation exists. */
+  async function runInJsSandbox(code) {
+    if (jsRunnerDead) throw new Error(JS_SANDBOX_DEAD_ERROR);
+    await ensureJsRunner();
+    if (jsRunnerDead) throw new Error(JS_SANDBOX_DEAD_ERROR);
+    const frame = jsRunnerFrame;
+    if (!jsRunnerPort || !frame || !frame.isConnected || !frame.contentWindow) {
+      throw new Error(JS_SANDBOX_UNAVAILABLE_ERROR);
+    }
+    const id = 'jsrun-' + (++jsRunSeq) + '-' + Date.now().toString(36);
+    return await new Promise(function(resolve, reject) {
+      jsPendingRuns.set(id, { resolve: resolve, reject: reject });
+      try {
+        jsRunnerPort.postMessage({ channel: JS_RUNNER_CHANNEL, type: 'run', id: id, code: String(code) });
+      } catch (err) {
+        jsPendingRuns.delete(id);
+        reject(new Error(JS_SANDBOX_UNAVAILABLE_ERROR));
+      }
+    });
+  }
+
+  /** On-demand sandbox variable snapshot (1 s fallback to the last one). */
+  function requestJsVarsSnapshot() {
+    return new Promise(function(resolve) {
+      if (!jsRunnerBooted || jsRunnerDead || !jsRunnerPort) { resolve(); return; }
+      const id = 'jsvars-' + (++jsVarsSeq) + '-' + Date.now().toString(36);
+      const timer = setTimeout(function() {
+        if (jsPendingVars.has(id)) {
+          jsPendingVars.delete(id);
+          resolve(); // fall back to the last snapshot
+        }
+      }, 1000);
+      jsPendingVars.set(id, function() {
+        clearTimeout(timer);
+        resolve();
+      });
+      try {
+        jsRunnerPort.postMessage({ channel: JS_RUNNER_CHANNEL, type: 'vars', id: id });
+      } catch (e) {
+        clearTimeout(timer);
+        jsPendingVars.delete(id);
+        resolve();
+      }
+    });
+  }
+
+  async function executeJavaScript(code, ctx) {
+    // P2-B (N01): user/imported/transferred JavaScript runs only in the
+    // opaque-origin sandbox realm over the private port. The host appends
+    // logs and the `Out:` line from validated frame messages; on error the
+    // logs are dropped (unchanged behavior) and the error surfaces through
+    // runCell's existing catch.
+    const res = await runInJsSandbox(code);
+    if (res.vars) {
+      jsVarSnapshot = res.vars;
+      jsVarSnapshotTruncated = res.varsTruncated === true;
+    }
+    if (res.error) {
+      throw new Error(res.error.message);
+    }
+    res.logs.forEach(function(l) { ctx.append(l.text, l.tone); });
+    if (res.logsTruncated) ctx.append(JS_TRUNCATION_NOTE, 'stdout');
+    if (res.hasResult) {
+      ctx.append('Out: ' + res.resultText, 'return');
+      if (res.resultTruncated) ctx.append(JS_TRUNCATION_NOTE, 'stdout');
     }
   }
 
@@ -3565,7 +4014,9 @@
   // --------------------------------------------------------------------------
   // Variable Inspector & Environment Explorer (Stage 3A.1)
   // --------------------------------------------------------------------------
-  window.nbVars = window.nbVars || {};
+  // P2-B (N01): the host has no nbVars global. JavaScript variables live in
+  // the sandbox realm and reach the host only as a validated snapshot
+  // (jsVarSnapshot), refreshed after every run and on demand (1 s fallback).
   const PY_INTROSPECT_SNIPPET = [
     'import json, types',
     '_vars = []',
@@ -3580,12 +4031,18 @@
     'json.dumps(_vars)'
   ].join('\n');
 
+  // P2-B (N01) fix: the drawer's empty-state element is detached by every
+  // render (body.innerHTML = ''), so a per-render getElementById returns null
+  // on any SECOND render and crashed the inspector (unhandled rejection, empty
+  // drawer). Capture the element once — it is static markup — and re-append it.
+  const varInspectorEmptyEl = document.getElementById('varInspectorEmpty');
+
   async function updateVariableInspector() {
     const drawer = document.getElementById('varInspectorDrawer');
     if (!drawer || !drawer.classList.contains('open')) return;
     const body = document.getElementById('varInspectorBody');
-    const emptyEl = document.getElementById('varInspectorEmpty');
     if (!body) return;
+    const emptyEl = varInspectorEmptyEl;
 
     const vars = [];
 
@@ -3599,20 +4056,14 @@
       }
     }
 
-    Object.keys(window.nbVars).forEach(function(name) {
-      let preview;
-      try {
-        preview = JSON.stringify(window.nbVars[name]).slice(0, 80);
-      } catch (e) {
-        preview = String(window.nbVars[name]).slice(0, 80);
-      }
-      vars.push({
-        name: name,
-        lang: 'js',
-        type: typeof window.nbVars[name],
-        preview: preview === undefined ? String(window.nbVars[name]).slice(0, 80) : preview
-      });
-    });
+    // P2-B (N01): JS rows come from the sandbox snapshot — never from a live
+    // host object (there is none). Refresh on demand; if the runner is not
+    // booted or the port does not answer within 1 s, keep the last snapshot.
+    await requestJsVarsSnapshot();
+    jsVarSnapshot.forEach(function(v) { vars.push(v); });
+    if (jsVarSnapshotTruncated) {
+      vars.push({ name: '…', lang: 'js', type: 'truncated', preview: 'variable snapshot truncated' });
+    }
 
     body.innerHTML = '';
     if (vars.length === 0) {
@@ -4389,6 +4840,11 @@
   renderErrorLogUI();
   setupCommandPalette();
   checkPendingTransfers();
+
+  // P2-B (N01): pre-warm the sandboxed JavaScript runner after the app
+  // bindings are installed. A boot failure stays silent here and surfaces as
+  // a clear error on the first JavaScript run (fail closed, no fallback).
+  ensureJsRunner().catch(function() {});
 
   // In recovery mode the status pill opens the palette with recovery actions.
   const saveStatusItem = document.getElementById('saveStatusItem');

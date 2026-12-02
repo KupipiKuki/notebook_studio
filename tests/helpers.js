@@ -40,6 +40,34 @@ export async function startHttpServer() {
   const baselineBytes = readFileSync(BASELINE_PATH); // pristine 8321e8c app (rollback fixture)
   httpServer = createServer((req, res) => {
     const url = req.url || '';
+    // -----------------------------------------------------------------------
+    // P2-B egress-probe routes (test infrastructure ONLY — not an app
+    // dependency). Checked BEFORE the default app response so the S3-04
+    // sandbox egress probes can never fall through to the app HTML. A
+    // per-worker counter records any request that actually reaches the
+    // harness; CORS-open + no-store so a browser-side outcome reflects only
+    // the browser's own policy (CSP), never a harness CORS rejection.
+    // -----------------------------------------------------------------------
+    if (url.startsWith('/__egress')) {
+      egressHitsCount++;
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Cache-Control': 'no-store',
+      });
+      res.end();
+      return;
+    }
+    if (url.startsWith('/egress.js')) {
+      egressHitsCount++;
+      res.writeHead(200, {
+        'content-type': 'application/javascript; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+      });
+      res.end('// P2-B egress-probe route (test harness only).\n');
+      return;
+    }
     if (url.startsWith('/baseline')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(baselineBytes);
@@ -49,6 +77,23 @@ export async function startHttpServer() {
     res.end(appBytes);
   });
   await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+}
+
+// ---------------------------------------------------------------------------
+// P2-B egress counter (test infrastructure). `fullyParallel` runs one helpers
+// module instance per Playwright worker process, so this module-level counter
+// is naturally per-worker. Used only by the S3-04 row.
+// ---------------------------------------------------------------------------
+let egressHitsCount = 0;
+
+/** Number of egress-probe requests that reached this worker's harness. */
+export function egressHits() {
+  return egressHitsCount;
+}
+
+/** Reset the per-worker egress counter (called at the start of S3-04). */
+export function resetEgressHits() {
+  egressHitsCount = 0;
 }
 
 export function getAppUrl(originKind) {
