@@ -342,18 +342,40 @@ for (const origin of ORIGINS) {
     // -------------------------------------------------------------------
     test('N1-15 close dirty active notebook — cancel keeps everything', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
-      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      const seededPayload = JSON.stringify(h.fixtureWorkspace());
+      await h.seedStorage(page, { np_notebook_state: seededPayload });
       await page.goto(appUrl);
       await h.waitForApp(page);
-      await h.editCell(page, 1, 'KEPT-EDIT');
-      const before = await h.readStorage(page, 'np_notebook_state');
+      // Capture the stored payload BEFORE the edit: the invariant baseline for
+      // the unchanged assertions (same notebooks, active selection, cell ids).
+      const before = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      // Deterministic dirty edit + close: set the real CodeMirror value (fires
+      // the real change handler, so stateDirty is set synchronously) and click
+      // the real tab close button in the SAME task, with the dialog handler
+      // armed first. The 650 ms autosave can no longer race the prompt.
       const dialogs = h.armDialog(page, 'dismiss');
-      await h.closeTab(page, 0);
+      await page.evaluate(() => {
+        const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
+        cm.setValue('KEPT-EDIT');
+        document.querySelectorAll('.tab-item')[0].querySelector('.tab-close').click();
+      });
       expect(dialogs.length).toBe(1);
+      expect(dialogs[0]).toContain('unsaved changes');
+      // Cancel: the notebook, its edit, the active selection and the notebook
+      // structure are unchanged. The pending autosave then persists the KEPT
+      // edit (the editors were never rebuilt), so wait for it to settle to
+      // make the storage assertions deterministic.
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
       expect(await h.tabCount(page)).toBe(2);
       expect(await h.activeTabName(page)).toBe('alpha.nb');
       expect(await h.getCellContent(page, 1)).toBe('KEPT-EDIT');
-      expect(await h.readStorage(page, 'np_notebook_state')).toBe(before);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.activeId).toBe(before.activeId);
+      expect(stored.notebooks).toHaveLength(before.notebooks.length);
+      expect(stored.notebooks.map((n) => n.name)).toEqual(before.notebooks.map((n) => n.name));
+      expect(stored.notebooks[0].cells.map((c) => c.id)).toEqual(before.notebooks[0].cells.map((c) => c.id));
+      expect(stored.notebooks[0].cells[1].content).toBe('KEPT-EDIT');
+      expect(stored.notebooks[1].cells[0].content).toBe('# beta py\nprint("hi")');
       mon.expectNone();
     });
 
@@ -362,9 +384,15 @@ for (const origin of ORIGINS) {
       await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
       await page.goto(appUrl);
       await h.waitForApp(page);
-      await h.editCell(page, 1, 'DISCARDED-EDIT');
+      // Deterministic dirty edit + close in one task (see N1-15): the real
+      // change handler marks the state dirty synchronously, then the real tab
+      // close button runs the real close handler with the dialog armed.
       const dialogs = h.armDialog(page, 'accept');
-      await h.closeTab(page, 0);
+      await page.evaluate(() => {
+        const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
+        cm.setValue('DISCARDED-EDIT');
+        document.querySelectorAll('.tab-item')[0].querySelector('.tab-close').click();
+      });
       expect(dialogs.length).toBe(1);
       await page.waitForTimeout(150);
       expect(await h.tabCount(page)).toBe(1);
@@ -373,6 +401,7 @@ for (const origin of ORIGINS) {
       const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
       expect(stored.notebooks).toHaveLength(1);
       expect(stored.notebooks[0].name).toBe('beta.nb');
+      expect(stored.notebooks[0].cells[0].content).toBe('# beta py\nprint("hi")');
       mon.expectNone();
     });
 
@@ -515,6 +544,35 @@ for (const origin of ORIGINS) {
       expect(stored.notebooks[0].cells).toHaveLength(3);
       expect(stored.notebooks[0].cells[1].content).toBe('KEPT-TEXT-BUS');
       expect(stored.notebooks[0].cells[2].content).toBe('// INCOMING-TRANSFER-CELL');
+      mon.expectNone();
+    });
+
+    test('FAIL-1 edit + new notebook tab — edited text survives the rebuild, tab switch and autosave', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, { np_notebook_state: JSON.stringify(h.fixtureWorkspace()) });
+      await page.goto(appUrl);
+      await h.waitForApp(page);
+
+      // Deterministic dirty edit: set the real CodeMirror value (fires the
+      // real change handler, so stateDirty is set synchronously) and click
+      // the real #btnAddTab button in the SAME task — the 650 ms autosave
+      // cannot fire between the edit and the rebuild it must survive.
+      await page.evaluate(() => {
+        const cm = document.querySelectorAll('.notebook-cell')[1].querySelector('.CodeMirror').CodeMirror;
+        cm.setValue('KEPT-TEXT-NEWTAB');
+        document.getElementById('btnAddTab').click();
+      });
+
+      // The new tab was added and became active (renderCells rebuilt the DOM).
+      expect(await h.tabCount(page)).toBe(3);
+      await h.switchToTab(page, 0); // back to alpha
+      expect(await h.getCellContent(page, 1)).toBe('KEPT-TEXT-NEWTAB');
+
+      // Honest state after the autosave debounce.
+      await page.waitForTimeout(h.AUTOSAVE_WAIT_MS);
+      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      expect(stored.notebooks).toHaveLength(3);
+      expect(stored.notebooks[0].cells[1].content).toBe('KEPT-TEXT-NEWTAB');
       mon.expectNone();
     });
 
