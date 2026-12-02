@@ -2161,6 +2161,12 @@
   }
 
   document.getElementById('btnAddTab').onclick = function() {
+    // Sync the OUTGOING notebook's live editors BEFORE the active id is
+    // switched: saveState() below only syncs getActiveNotebook(), so
+    // switching first would discard unsynced text when renderCells()
+    // rebuilds the outgoing editors from stale cell.content (§6.A:
+    // structural rebuilds must sync first).
+    syncActiveEditorsToModel();
     const newNb = createNotebook('notebook-' + (notebooks.length + 1) + '.nb');
     notebooks.push(newNb);
     activeNotebookId = newNb.id;
