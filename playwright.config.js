@@ -11,6 +11,13 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
+  // AUD-P2A-03: global 120 s per-test budget. The app loads CodeMirror,
+  // js-yaml, marked and DOMPurify from CDNs, so the page-load event can
+  // exceed the 30 s default under parallel CDN latency — a boot-budget
+  // flake class, never an assertion failure (auditor runs B/C/E/F).
+  // Test-only; no assertion is affected. The Phase 2 security spec keeps
+  // its own test.setTimeout(120000) (QA-P2A-04), which now matches this.
+  timeout: 120000,
   use: {
     trace: 'on-first-retry',
     acceptDownloads: true,

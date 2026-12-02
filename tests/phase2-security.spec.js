@@ -190,6 +190,26 @@ for (const origin of ORIGINS) {
       const inner = page.locator('.notebook-cell').nth(0).frameLocator('iframe.html-preview-frame');
       await expect(inner.locator('#html-marker')).toHaveText('HTML-MARKER');
       expect(await inner.locator('#html-marker').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(1, 2, 3)');
+
+      // AUD-P2A-01 regression: the companion CSS keeps its own intact
+      // <style> wrapper tags, so the preview head holds the companion
+      // stylesheet AND the chrome stylesheet (not a merged one), and the
+      // html/body chrome reset (white card, no margin, no scrollbars)
+      // still applies. On the pre-fix app these compute to 1 style,
+      // margin 8px, transparent background, overflow visible.
+      const chromeReset = await inner.locator('body').evaluate((el) => {
+        const s = getComputedStyle(el);
+        return {
+          headStyles: el.ownerDocument.querySelectorAll('head style').length,
+          margin: s.margin,
+          background: s.backgroundColor,
+          overflow: s.overflow,
+        };
+      });
+      expect(chromeReset.headStyles).toBe(2);
+      expect(chromeReset.margin).toBe('0px');
+      expect(chromeReset.background).toBe('rgb(255, 255, 255)');
+      expect(chromeReset.overflow).toBe('hidden');
       mon.expectNone();
     });
 

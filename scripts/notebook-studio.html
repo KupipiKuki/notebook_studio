@@ -1945,7 +1945,10 @@
 
   /**
    * N02: the HTML preview iframe (sandboxed; never granted the same-origin
-   * permission). Companion CSS lives only inside the iframe's srcdoc.
+   * permission). Companion CSS lives only inside the iframe's srcdoc — each
+   * companion <style> arrives with its own intact wrapper tags (the user CSS
+   * text was neutralized at the producer, AUD-P2A-01), so the chrome
+   * stylesheet stays separate and the html/body reset always applies.
    */
   function buildHtmlPreviewFrame(code, companionCss) {
     const iframe = document.createElement('iframe');
@@ -1971,7 +1974,7 @@
       '})();' +
       '<\/script>';
 
-    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' + neutralizeStyleEnd(companionCss) +
+    iframe.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' + companionCss +
       '<style>' +
       '  html, body { margin: 0; padding: 0; background: #ffffff; overflow: hidden; }' +
       '  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }' +
@@ -3060,8 +3063,11 @@
   }
 
   async function executePython(code, ctx) {
-    activeOutputSink = ctx;
+    // AUD-P2A-04: the sink is registered only after the loader resolves — if
+    // getPyodide() rejects, no stale sink survives (the finally below always
+    // clears an assignment that actually happened).
     const py = await getPyodide();
+    activeOutputSink = ctx;
     try {
       if (/matplotlib|plt\./.test(code)) {
         await py.loadPackage('matplotlib');
@@ -3209,7 +3215,10 @@
       nb.cells.filter(function(c) { return c.language === 'css'; }).forEach(function(c) {
         const inst = cellInstances.get(c.id);
         const cssVal = inst ? inst.editor.getValue() : c.content;
-        companionCss += '\n<style>\n' + cssVal + '\n</style>\n';
+        // AUD-P2A-01: neutralize only the user's CSS text — the app's own
+        // <style> wrapper tags stay intact, so the preview keeps its chrome
+        // <style> separate from the companion stylesheet(s).
+        companionCss += '\n<style>\n' + neutralizeStyleEnd(cssVal) + '\n</style>\n';
       });
     }
 

@@ -263,3 +263,54 @@ P2-B open (JavaScript execution in the page realm); HTML previews have no networ
 resource limits; real sql.js/Pyodide paths remain blocked (doubles only); WebKit outside the
 committed matrix; `trackErrors` allowlists are substring filters (QA-P2A-07, accepted); CDN
 availability is environmental. Acceptance remains with QA and the independent auditor.
+
+## 9. Remediation pass — auditor findings for the P2-A chain (December 2, 2026)
+
+Independent auditor decision: **APPROVE WITH FINDINGS**
+(`docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md`, commit `5f6a51a`, HEAD reviewed
+`8dce39e`). This coder pass remediates the actionable findings on `wp/phase1`; the pinned plan,
+rollback fixture, QA report(s) and the auditor decision are not modified.
+
+### 9.1 Change register (auditor finding → fix)
+
+| Finding | Severity | Fix |
+| --- | --- | --- |
+| **AUD-P2A-01** (HTML preview merges companion CSS into the chrome stylesheet and loses the `html, body` reset) | Low | `executeHtml` now neutralizes **only the user's CSS text** (`neutralizeStyleEnd(cssVal)`) before wrapping it; `buildHtmlPreviewFrame` no longer re-neutralizes the whole companion string, so the app's `\n<style>\n…\n</style>\n` wrappers stay intact. The preview `<head>` again holds one companion `<style>` per CSS cell **plus** the chrome `<style>`, and the html/body reset (`margin: 0`, white background, `overflow: hidden`) applies. The `</style` breakout protection is preserved — the user CSS is still neutralized, now at the producer; the CSS-cell preview path (`buildCssPreviewFrame`) is byte-unchanged. **Regression coverage:** S2-02 (real HTML+CSS cell pair) now asserts inside the preview `head style` count = 2 and the body computes `margin: 0px` / `background-color: rgb(255, 255, 255)` / `overflow: hidden`. Verified load-bearing: the row fails **4/4** (chromium+firefox × file+http) against the pre-fix app (`8dce39e`, blob `316ea8ae…`, byte-exact via `NB_APP_PATH`, first failure at the head-styles assertion) and passes 4/4 on the remediated app. The assertions also pass on `3b4359f` (the reset was intact pre-P2-A), so S2-02 stays a pre-green regression guard and the negative-control classification is unchanged (38/16, §9.3). |
+| **AUD-P2A-02** (trust-model status line cites the stale pre-remediation blob) | Low | `docs/security/Notebook_Studio_Trust_Model.md` status line now cites the current app blob (§9.2 below), notes the remediation pass (this commit), and discloses the engine-path reality of the committed matrix: SQL and Python renderer paths are validated with **labeled engine doubles**; the **real** sql.js path was separately probed green by the auditor (decision §9) but is not exercised by the committed matrix, and the **real** Pyodide/matplotlib path remains **blocked** (≈12 MB CDN runtime never exercised). |
+| **AUD-P2A-03** (30 s boot budget broke Phase 1 / QA-strengthening runs under CDN latency) | Low | `playwright.config.js` now sets `timeout: 120000` globally (test-only; no assertion change). QA-P2A-04's `test.setTimeout(120000)` in `tests/phase2-security.spec.js` is kept (it now matches the config). Full matrix re-run at **default parallelism**: no 30 s boot-timeout class remains (§9.3). |
+| **AUD-P2A-04** (`activeOutputSink` leak when `getPyodide()` rejects) | Informational | Fixed as suggested (trivial): `executePython` awaits `getPyodide()` first and assigns `activeOutputSink = ctx` only after the loader resolves, inside the existing try/finally — a rejected load can no longer leave a stale sink. No success-path behavior change; no new test (per the remediation brief). |
+| **AUD-P2A-05** (Markdown boundary trusts the host-realm `DOMPurify` global) | Informational | **Not changed** — documented P2-A threat model (JS realm attacker out of scope until P2-B). Recorded for **P2-B as a design constraint**: the isolated runtime realm must own or verify the sanitizer; `renderOutputBlock`/`exportOutputBlockHtml` feed `sanitizeMarkdownHtml` output into `innerHTML`, which a compromised in-page DOMPurify could subvert. |
+
+### 9.2 App identity after the auditor remediation
+
+| Item | Value |
+| --- | --- |
+| Commit | this commit on `wp/phase1` (parent `5f6a51a`, the auditor decision); HEAD before it: `8dce39e5ca55ce0e16d2839e01e868ea1f14c7fc` |
+| Application blob (`git rev-parse HEAD:scripts/notebook-studio.html`) | `70c1af89a2164a1ae6ea693cbfdf07a02c301481` |
+| CRLF checkout | 169,965 bytes / SHA-256 `bf87f88417b1af67ac0b2b36cdb77cf08fe1303cf17f0af98a21a2677aaeaf9c` |
+| LF-normalized | 165,562 bytes / SHA-256 `47c0ab355161b17f362927fb620751fd31658d1e304c8ad772f7b8374c7288d4` |
+| Line counts | 4,404 lines (`Get-Content … .Count`); 4,093 non-blank (`Measure-Object -Line`); 4,403 CRLF pairs |
+| `git diff --check` (scripts/tests/config/CI) | exit 0 (clean; benign autocrlf notices only) |
+| Negative-control blob (`3b4359f`) | unchanged: `6ab704b9ce902d53bd98d4c8d2c69b4fc31d80c8` (148,761 bytes, `git hash-object` verified equal to `git rev-parse 3b4359f:scripts/notebook-studio.html`) |
+
+### 9.3 Re-run evidence (remediated app, `--reporter=list`, default parallelism)
+
+| Check | Result |
+| --- | --- |
+| Security spec (incl. the new AUD-P2A-01 regression assertions in S2-02) | **54 passed / 0 failed** — chromium 27 (13 @file + 13 @http + 1 static), firefox 27 (same) |
+| QA strengthening spec | **28 passed / 0 failed** (7 rows × 2 origins × 2 browsers) |
+| Full regression matrix (default parallelism — the AUD-P2A-03 point) | **316 passed / 0 failed** — chromium 158, firefox 158; **no boot-timeout class remains** |
+| Stability — security `--repeat-each=5` | **270 passed / 0 failed** |
+| Stability — QA strengthening `--repeat-each=5` | **140 passed / 0 failed** |
+| Rollback compatibility | **2 passed / 0 failed** |
+| Test inventory (`--list`) | **316 tests in 5 files** |
+| Inline script syntax | **OK** — inline script 1: OK (127,108 chars); `node --check` exit 0 |
+| Negative control (byte-exact `3b4359f` via `NB_APP_PATH`, `cmd /c` extraction, hash verified) | **38 failed / 16 passed** — classification identical to auditor §3 Control B; every failure a fast property assertion, **zero** boot/selector timeouts |
+
+### 9.4 Residuals carried forward
+
+Unchanged from auditor §8, plus: the committed matrix still exercises the real sql.js/Pyodide
+engines only through labeled doubles (real sql.js separately probed green by the auditor; real
+Pyodide remains blocked); CDN integrity (SRI) remains unattested; AUD-P2A-05 is inherited by
+P2-B as a design constraint. Acceptance is not declared by the coder; QA re-verifies and the
+auditor amends the decision.

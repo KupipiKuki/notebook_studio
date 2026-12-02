@@ -1,13 +1,22 @@
 # Notebook Studio — trust model (Phase 2, P2-A baseline)
 
 Status: **P2-A implemented, pending QA/audit** (coder batch of December 2, 2026; branch
-`wp/phase1`, app blob `587d13076cd20ee21a00f1bdbcdad1511938464c`, implementation record:
-`docs/remediation/Notebook_Studio_Phase2A_Implementation_Record.md`). The boundaries below are
-implemented for N02 (CSS host injection), N03 (output snapshot/restore/export), N12 (Markdown
-fail-closed), N14 (error-log injection) and the resize-message bounds, and are covered by
-`tests/phase2-security.spec.js` (S2-01..S2-12) on Chromium + Firefox, `file://` + loopback HTTP.
-No security guarantee is declared until the independent QA/QC re-run and auditor decision; for
-JavaScript execution, the P2-B batch remains open.
+`wp/phase1`; implementation record:
+`docs/remediation/Notebook_Studio_Phase2A_Implementation_Record.md`). Remediated after the QA/QC
+review (`PASS WITH FINDINGS`, commit `5024106`) and remediated after the independent auditor
+decision (`APPROVE WITH FINDINGS`, commit `5f6a51a`; AUD-P2A-01/-02/-03/-04 remediated here).
+Current application blob (AUD-P2A-01/-04 remediation): `70c1af89a2164a1ae6ea693cbfdf07a02c301481`.
+The boundaries below are implemented for N02 (CSS host injection), N03 (output snapshot/restore/
+export), N12 (Markdown fail-closed), N14 (error-log injection) and the resize-message bounds, and
+are covered by `tests/phase2-security.spec.js` (S2-01..S2-12) on Chromium + Firefox, `file://` +
+loopback HTTP. No security guarantee is declared until the independent QA/QC re-run and auditor
+decision; for JavaScript execution, the P2-B batch remains open.
+
+Engine-path honesty for the committed matrix: the SQL and Python renderer paths are validated with
+**labeled engine doubles** (`window.initSqlJs` / `window.loadPyodide` fakes) — the real sql.js path
+was separately probed green end-to-end by the independent auditor (decision §9), while the real
+Pyodide/matplotlib runtime (~12 MB CDN download) remains **blocked** (never exercised by the
+committed matrix). Neither engine path is covered by a real-runtime automated row.
 
 Transient-field and HTML-restore compatibility notes (P2-A): rendered output lives only in the
 in-memory `cell.outputModel = { blocks: Block[] }` — it is never persisted, imported or exported

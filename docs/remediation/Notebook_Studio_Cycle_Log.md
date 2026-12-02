@@ -259,3 +259,42 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
 - QA change committed in this pass: QA report §12 + the pointer note at the top of the report,
   plus this cycle-log line. No application change, no test change, nothing pushed, merged, reset,
   cleaned, stashed or switched.
+
+## Remediation pass — Phase 2 P2-A auditor findings (AUD-P2A-01/-02/-03/-04) — 2026-12-02
+
+- Independent auditor decision on the P2-A chain: **APPROVE WITH FINDINGS**
+  (`docs/audit/Notebook_Studio_Phase2A_Auditor_Decision.md`, commit `5f6a51a`, HEAD reviewed
+  `8dce39e`). Coder remediation pass on `wp/phase1` (parent `5f6a51a`); nothing pushed, merged,
+  reset, cleaned, stashed or switched. Pinned plan, rollback fixture, QA report(s) and the
+  auditor decision untouched.
+- AUD-P2A-01 (Low): `executeHtml` neutralizes only the user CSS text (the app's `<style>` wrapper
+  tags stay intact); `buildHtmlPreviewFrame` no longer neutralizes the whole companion string —
+  the HTML preview keeps its chrome `<style>` separate from the companion stylesheet and the
+  html/body reset (margin 0 / white background / overflow hidden) applies again. `</style`
+  breakout protection preserved (user CSS still neutralized at the producer); CSS-cell preview
+  path byte-unchanged. S2-02 gained the load-bearing regression assertions (2 head `<style>`
+  elements; body computes 0px / rgb(255,255,255) / hidden) — verified failing 4/4 on pre-fix
+  `8dce39e` (blob `316ea8ae...`, byte-exact `NB_APP_PATH`) and passing on `3b4359f` (S2-02 stays
+  pre-green; negative-control classification unchanged).
+- AUD-P2A-02 (Low): trust-model status line now cites the current blob, the remediation commits,
+  and the engine-path reality (committed matrix = labeled doubles; real sql.js separately probed
+  green by the auditor; real Pyodide/matplotlib remains blocked).
+- AUD-P2A-03 (Low): `playwright.config.js` sets `timeout: 120000` globally (test-only; no
+  assertion change); QA-P2A-04's spec-level timeout kept. Full matrix re-run at default
+  parallelism with no boot-timeout class.
+- AUD-P2A-04 (Informational): `executePython` registers `activeOutputSink` only after
+  `getPyodide()` resolves, inside the existing try/finally — a rejected loader can no longer
+  leave a stale sink. No success-path change, no new test (per the remediation brief).
+- AUD-P2A-05 (Informational): not changed — documented for P2-B as a design constraint (the
+  isolated realm must own or verify the sanitizer).
+- Evidence (record §9.3): security 54/54 (27 per browser), QA strengthening 28/28, full matrix
+  316/316 at default parallelism (no boot timeouts), stability 270/270 (security) + 140/140
+  (strengthening) with `--repeat-each=5`, rollback 2/2, 316 tests listed, inline syntax OK
+  (127,108 chars). Negative control on byte-exact `3b4359f` (cmd /c extraction, `git hash-object`
+  == `6ab704b9...` verified): 38 failed / 16 passed, zero boot timeouts.
+- New app identity: blob `70c1af89a2164a1ae6ea693cbfdf07a02c301481`; CRLF 169,965 bytes /
+  `bf87f88417b1af67ac0b2b36cdb77cf08fe1303cf17f0af98a21a2677aaeaf9c` (4,404 lines); LF 165,562
+  bytes / `47c0ab355161b17f362927fb620751fd31658d1e304c8ad772f7b8374c7288d4`; scoped
+  `git diff --check` clean.
+- Acceptance not declared by the coder; QA re-verification and the auditor's amended decision
+  follow before G2.
