@@ -29,6 +29,7 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
 | Task | Status | Iterations | Evidence |
 | --- | --- | --- | --- |
 | Phase 1 (N04,N05,N08,N11,D001) | **DONE — G1 approved** | 4 coder passes | implementation record; QA/QC reports; auditor decision AUD-1 |
+| Phase 1 follow-up batch (F1–F6) | **DONE — coder pass complete, pending independent QA/QC + auditor** | 1 coder pass | implementation record §15 |
 
 ## DONE — Phase 1 — 2026-12-02
 
@@ -56,3 +57,37 @@ Orchestrator never edits `scripts/` or `tests/`; all code and test changes go th
   close-during-pending-native-write has no committed row.
 - Cap note: four coder passes were used. The fourth was a narrow auditor-remediation pass
   after the G1 REJECT, limited to AUD-1 and the required evidence corrections.
+
+## DONE — Phase 1 follow-up batch (F1–F6) — 2026-12-02
+
+- Scope: closes the auditor's non-blocking follow-ups (§6 of
+  `docs/audit/Notebook_Studio_Phase1_Auditor_Decision_AUD1.md`) per
+  `docs/remediation/Notebook_Studio_Phase1_Followup_Handoff.md`, plus one user-directed
+  behavior change. Not Phase 2. Started from `wp/phase1` `54f6c1f` (clean tree).
+- F1 (**user-approved behavior change**): per-notebook unsaved-to-file tracking — a notebook
+  with session changes never saved to a `.nb` file prompts on close (active or inactive,
+  regardless of the global browser-save flag); the flag survives reload, persisted additively
+  in the workspace payload as `unsavedNotebookIds` (`schemaVersion` stays 1); cleared only by a
+  delivered notebook save. This supersedes the global-`stateDirty` close semantics recorded in
+  implementation record §11 (history kept).
+- F2: command-palette `Download preserved storage backup` / `Clear preserved storage backup`
+  for a `reason: 'repaired'` envelope (confirm-gated; removes only the recovery key), with the
+  marked commands removed after a successful clear/discard. F3: recovery-mode import toast
+  `storage not written (recovery mode)`. F4: editor-read failure during a browser save degrades
+  to an honest `nothing was saved` state. F5: the Save As handle is bound/renamed only while the
+  notebook still exists (close during a pending write). F6: `tests/phase1-rollback.spec.js`
+  added to the CI Playwright command with the Chromium+Firefox matrix decision recorded.
+- Commits: `472b58c` (app + tests + CI), then the record/cycle-log docs commit. Nothing pushed
+  or merged. The pinned plan, the rollback fixture, prior audit/QA docs and the handoff document
+  are unmodified.
+- Evidence (coder-measured, see record §15.4/§15.5): 228/228 persistence+import matrix
+  (Chromium + Firefox × `file://` + loopback HTTP), 2/2 rollback, 230 tests listed,
+  140/140 stability (`--grep "N1-31|N1-32|N1-33|N1-34|N1-35|N1-38" --repeat-each=5`),
+  inline syntax OK (109,389 chars). Final app identity: blob
+  `950098db288ace5ee28699a3d1a457bc60c889c6`; CRLF 151,657 bytes /
+  `58fc63990cb802f862daf1ed1e2915e3127879de2e75ed21b67266f670212cb0` (3,960 CRLF lines); LF
+  147,698 bytes / `0f39262653ca41d86221cd77fa5d3d77a84a36ffc5cb09044b4dc0306cfe6704`.
+- Unrun items unchanged (record §9): CI has still never been executed; WebKit remains a
+  supplementary run outside the committed matrix; real OS picker behavior remains
+  automation-unverifiable; Pyodide/SQL/CDN unchanged.
+- Acceptance not declared by the coder; independent QA/QC and auditor review follow.
