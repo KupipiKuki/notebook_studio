@@ -1024,3 +1024,254 @@ Every value matches the implementation record §4 and the cycle log.
   (`%TEMP%\nb-qa-*.mjs`, `%TEMP%\nb-qa-mut2-*.html`) and are not part of the commit; the repository
   app blob was re-verified as `df4aeb87…` after every mutation, and `git status --porcelain` is
   empty.
+
+---
+
+## 15. Post-remediation doc re-check — QA-P2B-08 and §1.1 (December 2, 2026)
+
+Reviewer: QA/QC (independent). Subject: coder doc-only correction commit `37ea234` on top of QA's own
+re-verification commit `23733c9` (which itself sits on `c6b1936`). Binding spec:
+`docs/remediation/Notebook_Studio_Phase2B_Handoff.md` (§1–§13 + §14). Trust contract:
+`docs/security/Notebook_Studio_Trust_Model.md`. Nothing was pushed, merged, reset, cleaned, stashed
+or switched; the application was **not** edited by QA.
+
+### 15.1 Verdict
+
+| Item | Verdict |
+| --- | --- |
+| **QA-P2B-08** (Low) — the over-broad request-count bound in the self-navigation disclosure | **CLOSED** |
+| **Record §1.1** — the stale `console.table` "must not swallow stringify throws" row | **CORRECTED** |
+| **QA-P2B-09** (new, Low, informational) — the append-only cycle log still carries the superseded `console.table` phrasing in one historical batch entry | **OPEN (non-blocking, informational)** |
+
+Overall for this batch: **PASS**. The correction is documentation-only and complete at every
+location QA listed, the application is **byte-identical**, and **no test assertion changed**. The
+acceptance criterion for §1.1 — *"no remaining record text claims the old code swallowed the
+throw"* — is met. One cosmetic residual remains in the **append-only cycle log** (QA-P2B-09); it is
+a historical batch entry that is immediately followed by its own correction, it is not a security
+claim, and QA did not edit it (the cycle log is the coder's artefact).
+
+**P2-B is still not declared by QA. The independent auditor decides P2-B and G2.**
+
+### 15.2 Exact diff scope
+
+`git diff --stat 23733c9..37ea234` lists exactly five files and nothing else:
+
+| File | Change |
+| --- | --- |
+| `docs/remediation/Notebook_Studio_Phase2B_Handoff.md` | §14 disclosure block, the S3-16 row description, and a new "Addendum amendment" note (line 519) |
+| `docs/security/Notebook_Studio_Trust_Model.md` | the "P2-B (N01)" paragraph and the §4 residual bullet |
+| `docs/remediation/Notebook_Studio_Phase2B_Implementation_Record.md` | §1.1 `console.table` row, §1.2 disclosure + hardening rows, the new **§1.3**, §2 item 3, §5 S3-16 line, §8, §9 |
+| `docs/remediation/Notebook_Studio_Cycle_Log.md` | the QA-remediation entry corrected **in place**, plus a new doc-only-correction entry |
+| `tests/phase2b-js-isolation.spec.js` | the S3-16 title string and its header comment |
+
+**`git diff 23733c9..37ea234 -- scripts/` is EMPTY** — the application is byte-identical.
+
+Unchanged in this batch (verified): `tests/helpers.js`, `notebook_studio_remediation_plan.md`,
+`tests/fixtures/`, and every prior audit report (P2-A QA/QC, P2-A auditor decision, the Phase 1
+follow-up auditor decision) — `git diff --stat` over those paths is empty.
+
+### 15.3 The application is byte-identical (re-verified)
+
+| Item | Value |
+| --- | --- |
+| `git rev-parse HEAD` | `37ea234f2e23b942d2293e3e05a996781c375f6d` |
+| `git rev-parse HEAD:scripts/notebook-studio.html` | **`df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`** — the required value, and equal to the blob at `c6b1936`, `23733c9` and `6df165b`'s successor |
+| `git hash-object scripts/notebook-studio.html` | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` — **equal** (working tree matches the commit) |
+| SHA-256 (CRLF checkout) | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` |
+| Bytes | **192,430** |
+| CRLF pairs / bare LF / bare CR | **4,872** / **0** / **0** |
+| LF-normalized bytes / SHA-256 | **187,558** / `57c28954cf5e9577dffe3e7691b1e8137ed3d630496f2c657366219cff191941` |
+| Lines (`Measure-Object -Line` / non-blank) | **4,547** / **4,546** |
+| `git diff --check` (working tree and scoped `23733c9..37ea234`) | exit 0 (clean) |
+
+Identical to the identity recorded in §14.8 — **nothing about the app moved**.
+
+### 15.4 The spec diff changes no test logic
+
+`git diff 23733c9..37ea234 -- tests/phase2b-js-isolation.spec.js` is **two hunks**: the S3-16
+header comment block (comment lines only) and the S3-16 `test(...)` title string.
+
+QA's mechanical verification (comparing the two revisions directly):
+
+* **the S3-16 test body is byte-identical** — 2,454 bytes vs 2,454 bytes, `BODY byte-identical: true`;
+* **exactly one** test title changed out of 17 (S3-16's); every other test title and body is
+  identical;
+* a scan of the changed lines shows **no** non-comment, non-title line was touched.
+
+The assertions QA was told to re-check are all **unchanged** in the current file:
+
+| item | current text | status |
+| --- | --- | --- |
+| the 200 nav target | `const navUrl = egressBase + '/__egress?nav=1';` → `"location.href = '" + navUrl + "';",` | **unchanged** |
+| the hit assertion | `await expect.poll(() => h.egressHits(), { timeout: 10000 }).toBe(1);` and `expect(h.egressHits()).toBe(1);` | **unchanged** |
+| the empty-Referer assertion | `expect(h.lastEgressReferer()).toBe('');` | **unchanged** |
+| the sticky / second-run assertion | `expect(out2).toContain('JavaScript sandbox was terminated; reload the page');` … `expect(h.egressHits()).toBe(1);` | **unchanged** |
+| the frame-count assertion | `expect(await page.evaluate(() => document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(1);` | **unchanged** |
+| the rest of the row | `toContain('…terminated…')`, `not.toContain('Out:')`, `not.toContain('HOST-REALM')`, prompt `[!]`, `window.__navRun` undefined, `mon.expectNone()` | **unchanged** |
+
+**S3-16 re-run:** `npx playwright test tests/phase2b-js-isolation.spec.js --grep "S3-16" --project=chromium --project=firefox --reporter=list` → **4 passed / 0 failed** (chromium @file 914 ms, chromium @http 1.0 s, firefox @http 2.5 s, firefox @file 2.7 s).
+
+**Test inventory:** `npx playwright test --list` → **382 tests in 6 files** (unchanged).
+
+### 15.5 The corrected disclosure, checked against QA's own §14.5 reproduction
+
+QA's §14.5 measurement (Chromium **and** Firefox, loopback HTTP, current app): a cell navigating to
+the **204** `/__egress` issued the request (**hit 1**), the **document was not replaced**, **no
+`load` event fired**, the **runner stayed alive** (frame present, error-log rows 0), a **second**
+cell navigating again produced **hit 2**, the **Referer was empty on both hits**, and a plain third
+run still produced `Out: PLAIN-RUN` (the realm fully functional).
+
+Every edited location now states **both** cases and retains the invariants. QA checked each one:
+
+| # | Location | states (1) committing case | states (2) non-committing case | invariants retained |
+| --- | --- | --- | --- | --- |
+| 1 | **handoff §14**, QA-P2B-01 disclosure block (lines 487–500) | ✔ "When the navigation replaces the frame document (the normal case for a real target) it issues one outbound request per realm and the load counter then marks the runner dead." | ✔ "A response that does not replace the document (e.g. 204) still issues the request but leaves the realm alive, so the request can be repeated by a later run — one request per navigation attempt, each requiring an explicit user Run." | ✔ cell-owned/`nbVars` data only; ✔ opaque origin cannot read host DOM/storage/cookies/app globals; ✔ `referrerpolicy=no-referrer` suppresses the Referer; ✔ `navigate-to` not implemented → no CSP-only fix; ✔ **no claim of a fix** (the channel stays a disclosed residual) |
+| 2 | **handoff §14**, S3-16 added-rows line (line 511) | ✔ "for the COMMITTING case — a document-replacing navigation: one harness hit per realm, empty Referer, fail-closed death, sticky dead state, no additional hit on a second run, exactly one runner frame" | (not applicable — the row exercises the committing case only) | ✔ "on the `36865c9` control the `parent === window` guard makes it fail fast and non-destructively" retained |
+| 3 | **handoff §14**, new "Addendum amendment" note (line 519) | ✔ records that §14 was amended per **QA-P2B-08** and that "§1–§13 above are unchanged" | ✔ names the committing-vs-non-committing distinction | ✔ states "No security statement was weakened" |
+| 4 | **trust model**, "P2-B (N01)" paragraph (lines 17–26) | ✔ verbatim committing case | ✔ verbatim non-committing case ("one request per navigation attempt, each requiring an explicit user Run") | ✔ all six invariants retained, including the "the harness records the Referer when a policy does not suppress it, and records none from the runner frame on both browsers" verification clause |
+| 5 | **trust model §4** residual bullet (lines 118–127) | ✔ verbatim committing case | ✔ verbatim non-committing case | ✔ all invariants; ✔ the "Every other egress mechanism (fetch/XHR/WebSocket/EventSource/beacon/image/import()/external scripts/workers/iframes) is CSP-blocked" enumeration retained |
+| 6 | **record §1.2** disclosure row (line 45) | ✔ verbatim committing case | ✔ verbatim non-committing case | ✔ all invariants; ✔ "Handoff §14 records the same" |
+| 7 | **record §1.2** hardening row (line 44) | ✔ "EVERY outbound navigation the frame makes (a cell can navigate the frame more than once when a non-document-replacing response leaves the realm alive — QA-P2B-08) can no longer carry the app URL/local path in a `Referer` header" — the previous "the runner frame's **single** disclosed outbound navigation" was **removed** because it was the same over-broad assumption | ✔ (the parenthetical) | ✔ empty-Referer + non-vacuity plumbing evidence retained |
+| 8 | **record §1.3** (new, lines 54–92) | ✔ states the finding, quotes the corrected wording verbatim, and lists the corrected locations | ✔ states "2xx/3xx — the realistic case" vs "204/205/abort" | ✔ "No security statement was weakened … No claim of a fix was added — this remains a disclosed residual"; ✔ app byte-identical (`df4aeb87…`); ✔ "no test assertion changed — S3-16 remains valid because it exercises the COMMITTING (document-replacing 200) navigation"; ✔ "`--list` total is unchanged (382 tests in 6 files)" |
+| 9 | **record §2** item 3 (lines 100–108) | ✔ "When the navigation replaces the frame document (the normal case for a real target) it issues one outbound request per realm and the runner then fails closed" | ✔ "a response that does not replace the document (e.g. 204) still issues the request but leaves the realm alive, so the request can be repeated by a later run — one request per navigation attempt, each requiring an explicit user Run" | ✔ cell-owned data; ✔ `referrerpolicy=no-referrer`; ✔ no CSP-only fix; ✔ "Stricter than before for every enumerated mechanism" retained |
+| 10 | **record §5** S3-16 line (lines 181–186) | ✔ "for the COMMITTING case (a document-replacing navigation to the harness 200 target): one harness hit per realm, empty `Referer`, fail-closed death, sticky dead state, no additional hit on a second run, exactly one runner frame" | ✔ "(A non-committing response — 204/205/abort — issues the request without replacing the document, leaving the realm alive; QA-P2B-08.)" | ✔ "Boundary documentation, not an endorsement." |
+| 11 | **record §8** (lines 316–327) | ✔ "for a document-replacing navigation (the S3-16 200 target), one outbound request per realm and then fail-closed death" | ✔ "a non-document-replacing response (204/205/abort) issues the request but leaves the realm alive (one request per navigation attempt — QA-P2B-08)" | ✔ "every request carries an empty `Referer` (`referrerpolicy=no-referrer`) and no host execution ever happens" |
+| 12 | **record §9** residual (lines 330–342) | ✔ verbatim committing case | ✔ verbatim non-committing case | ✔ all invariants; ✔ "Every enumerated subresource mechanism … is CSP-blocked (S3-04)" |
+| 13 | **cycle log**, QA-remediation entry corrected in place (line 378) | ✔ "when the navigation replaces the frame document (the S3-16 200 target) it issues one outbound request per realm and the load counter then marks the runner dead" | ✔ "a non-document-replacing response (204/205/abort) still issues the request but leaves the realm alive (one request per navigation attempt — corrected in place per QA-P2B-08)" | ✔ "carrying only cell-owned data; `navigate-to` unimplemented, no CSP-only fix; every enumerated subresource mechanism stays CSP-blocked" |
+| 14 | **cycle log**, new doc-only-correction entry (line 381) | ✔ describes the correction and both cases | ✔ "a 204/205/abort response issues the request but does not replace the frame document and fires no load, so the realm stays alive and a later run can navigate again (QA observed 2 hits across two cells on both browsers, Referer empty on each)" | ✔ "No security statement weakened … no claim of a fix added — the channel remains a disclosed residual" |
+| 15 | **spec** S3-16 title + comment | ✔ title now says "committing navigation: one request per realm, no Referer, fail-closed"; the comment names the COMMITTING case and points at QA-P2B-08 | ✔ the comment states "A NON-COMMITTING response (204/205/abort) issues the request WITHOUT replacing the document and leaves the realm alive, so the request can be repeated by a later run — see QA-P2B-08." | ✔ "This row is boundary documentation, not an endorsement of the channel." |
+
+**Cross-check against QA's §14.5 reproduction — no overstatement, no understatement found.**
+The corrected wording asserts exactly what QA measured: the committing case is one request per realm
+followed by the fail-closed death; the non-committing case issues the request, leaves the realm
+alive and can be repeated **by a later explicit run** (each requiring a user Run — QA's reproduction
+did exactly that: two separate cell runs, then a plain third run that still worked). The retained
+invariants — opaque origin, no host DOM/storage/cookies/app globals, no host execution, empty
+Referer on every request, no CSP-only fix — are all re-verified in §14 and are **not** weakened
+here. **Nothing in the corrected text claims the channel is closed or fixed**, and the word "fix"
+appears only in the negative constructions ("no CSP-only fix exists").
+
+**Grep sweep for the superseded phrasings.** QA grepped the editable documents for
+`at most one outbound`, `no flood`, `one request per realm`, `one outbound request per realm`,
+`single disclosed` and `harness hit per`. Every remaining hit **outside `docs/audit/`** is either
+(a) the accurate committing-context sentence — handoff §14 (lines 491, 512), record §1.2 (45, 69),
+§2 (103), §5 (182), §8 (320), §9 (333), trust model (21, 123), cycle log (378), and the S3-16
+title/comment in the spec — or (b) an **explicitly labelled historical quote** of the superseded
+finding — record §1.3 (lines 57–58: *"'issues at most one outbound request per realm before the
+load counter marks the runner dead (no flood, no host execution)' — is exact only for a navigation
+whose response REPLACES the frame document"*) and the cycle log's correction narrative (line 381:
+*"the disclosed self-navigation bound 'at most one outbound request per realm (no flood)' was NOT
+exact for non-document-replacing navigation responses"*). **No inaccurate statement remains live.**
+The hits inside `docs/audit/` are QA's own historical finding text (§4/§5) and the §14
+re-verification, which are the historical record and are intentionally left unchanged.
+
+### 15.6 The §1.1 `console.table` correction
+
+**Record §1.1 (line 36) now reads — verified against QA's own §5.11 evidence:**
+
+| element of the required agreement | present in the corrected §1.1 row | QA evidence |
+| --- | --- | --- |
+| the old `safeString(...)` could **never** swallow an argument-evaluation throw | ✔ "the original `safeString(_JSON_stringify(arg, null, 2))` could **never** swallow a stringify throw — the `TypeError` is raised while EVALUATING the argument `_JSON_stringify(arg, null, 2)`, outside `safeString`'s try/catch — so `console.table(circularObject)` already failed the run on `1eefb88`, identically to legacy" | §5.11: the byte-exact `1eefb88` app and the legacy `36865c9` app both produce `[!]` + "Converting circular structure to JSON …" / "cyclic object value", identical to the current app |
+| the `bf4753c` `_String(_JSON_stringify(...))` form matches handoff §4 verbatim | ✔ "matches handoff §4 verbatim"; "the `bf4753c` change to the handoff-§4-literal `push("stdout", _String(_JSON_stringify(arg, null, 2)))`" | §5.11 |
+| but is behaviourally a no-op | ✔ "is therefore **spec-conformant but behaviourally a no-op**" | §5.11: both variants raise the same TypeError, and both render `"undefined"` for a `toJSON → undefined` object |
+| S3-05 cell 7 is a **regression lock**, not a discriminator | ✔ "S3-05's cell 7 is a REGRESSION LOCK (it catches a future implementation that wraps the stringify call in a swallowing handler), not a discriminator against `1eefb88`" | §5.11 |
+| cell 6 is the sole discriminator | ✔ "the sole discriminating guard for the pre-QA fixes is cell 6 (verified on the byte-exact `1eefb88` app, §7.1)" | §6.2 / §14.7: `1eefb88` → S3-05 fails 4/4 at cell 6 with the prompt stuck `[*]` |
+
+The row is also **self-labelled as a correction** ("Correction of THIS row's own earlier claim
+(per QA-P2B-08 review pass and record §7.1)") and cites §7.1, so the two sections now agree.
+
+**No remaining record text claims the old code swallowed the throw.** QA grepped the record for
+`swallow`: the only two hits are (i) the corrected §1.1 row, which says it could **never** swallow
+the throw, and (ii) §7.1 (line 303), whose own honest correction already reads *"`safeString(_JSON_stringify(arg, null, 2))` (the `1eefb88` code) **could never swallow** a stringify throw — the TypeError is raised while EVALUATING the argument, outside `safeString`'s try/catch"*. Both are correct and mutually consistent.
+
+**Record §1.3 records the QA-P2B-08 resolution accurately.** QA checked each of its claims
+independently:
+
+| §1.3 claim | QA verification |
+| --- | --- |
+| "The application is byte-identical (blob still `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`)" | ✔ re-derived at §15.3 (`git rev-parse HEAD:scripts/notebook-studio.html` and `git hash-object` both equal it; `git diff -- scripts/` is empty) |
+| "no test assertion changed — S3-16 remains valid because it exercises the COMMITTING (document-replacing 200) navigation, where 'one request per realm' holds exactly" | ✔ §15.4 (body byte-identical, 2,454 = 2,454 bytes) and §15.4's S3-16 re-run (4/4) |
+| "for non-committing responses (204/205/abort) the request can be repeated per explicit user Run" | ✔ QA's own §14.5 reproduction (2 hits across two cells, empty Referer on each, realm still functional) |
+| "The S3-16 title/comment now name the COMMITTING case and point at QA-P2B-08" | ✔ verified in the current spec file |
+| "the `--list` total is unchanged (382 tests in 6 files)" | ✔ re-run: 382 tests in 6 files |
+
+### 15.7 QA-P2B-09 — the append-only cycle log still carries the superseded `console.table` phrasing (Low, informational, non-blocking)
+
+**Where:** `docs/remediation/Notebook_Studio_Cycle_Log.md`, line 372 — the *P2-B pre-QA-review fix
+batch* entry — which reads: *"… (2) console.table fidelity — restored the handoff/legacy
+`_String(_JSON_stringify(arg, null, 2))` so a stringify TypeError (circular structure) propagates
+and fails the cell instead of being swallowed by safeString."*
+
+**Why it is not blocking.**
+* The acceptance criterion of this re-check is about the **record**, and the record is fully correct
+  (§15.6).
+* A cycle log is an **append-only** batch history; the entry records what that batch *believed* it
+  was fixing at the time. The correction appears in the **immediately following** entry (line 375:
+  *"because safeString can never swallow an argument-evaluation throw — so the defect-2 premise was
+  incorrect, the bf4753c `_String(...)` change is spec-literal but semantically a no-op, and S3-05
+  cell 7 is a regression lock, not a discriminator"*) and is re-stated in the new doc-only entry
+  (line 381: *"Record §1.1's stale console.table row also corrected (the original safeString(...)
+  could never swallow an argument-evaluation throw; the bf4753c _String(...) change is
+  spec-conformant and behaviourally a no-op; S3-05 cell 7 is a regression lock, not a discriminator
+  — cell 6 is the sole discriminator)"*).
+* No security statement, boundary claim or test result depends on it.
+
+**Suggestion (optional, for the coder / auditor):** a one-clause pointer in the line-372 entry —
+e.g. *"(see the S3-13/14/15 batch entry below: the defect-2 premise was incorrect — `safeString`
+could never swallow an argument-evaluation throw)"* — would remove the last standalone instance of
+the superseded claim without rewriting history. **QA did not make this edit** (the cycle log is the
+coder's artefact and this re-check is documentation-only).
+
+### 15.8 Finding status recap after this batch
+
+| Finding | Status |
+| --- | --- |
+| **QA-P2B-01** (Medium) — self-navigation egress channel | **CLOSED** — disclosed precisely, hardened with `referrerpolicy=no-referrer` (proven effective, non-vacuous), bounded per §15.5; the count bound is now stated exactly for both cases |
+| **QA-P2B-02** (Low) — floating async error-log text | **CLOSED** — `Unhandled Promise: ` restored for rejections; the `filename:lineno` snippet explicitly not carried and not claimed |
+| **QA-P2B-03** (Low) — stale record counts | **CLOSED** — the 46-test-spec figures are labelled; §6 carries the current ones |
+| **QA-P2B-04** (Low) — S3-12 coverage gap | **CLOSED** — strengthened and proven non-vacuous by three mutations on `%TEMP%` copies (§14.4) |
+| **QA-P2B-05** (Informational) — stability flake | **OPEN (informational)** — still environmental; no assertion changed in any batch; QA's attempts 320/330 then 330/330 |
+| **QA-P2B-06** (Informational) — O(messages) host error-log work | **OPEN (informational)** — pre-existing, identical on the pre-P2-B app, Phase-3 availability item |
+| **QA-P2B-07** (Low) — host-side mid-run detach | **CLOSED as a documented residual** — explicitly a Phase-3 lifecycle/timeout item, not claimed fixed |
+| **QA-P2B-08** (Low) — over-broad request-count bound | **CLOSED** (§15.5) |
+| **QA-P2B-09** (Low, informational, new) — superseded `console.table` phrasing in one append-only cycle-log entry | **OPEN (non-blocking)** (§15.7) |
+
+### 15.9 Evidence summary for this re-check
+
+| Check | Command | QA result |
+| --- | --- | --- |
+| Diff scope | `git diff --stat 23733c9..37ea234` | 5 files: handoff, trust model, implementation record, cycle log, `tests/phase2b-js-isolation.spec.js` |
+| Application unchanged | `git diff 23733c9..37ea234 -- scripts/` | **EMPTY** |
+| S3-16 body unchanged | mechanical comparison of the two revisions | **byte-identical, 2,454 = 2,454 bytes**; exactly **1** of 17 test titles changed |
+| S3-16 re-run | `npx playwright test tests/phase2b-js-isolation.spec.js --grep "S3-16" --project=chromium --project=firefox --reporter=list` | **4 passed / 0 failed** (chromium @file 914 ms, chromium @http 1.0 s, firefox @http 2.5 s, firefox @file 2.7 s) |
+| Test inventory | `npx playwright test --list` | **382 tests in 6 files** |
+| Diff check | `git diff --check` (working tree) and `git diff --check 23733c9..37ea234 -- scripts/ tests/ playwright.config.js package.json .github` | exit 0 (clean) |
+| Identity | `git rev-parse HEAD` / app blob / `git hash-object` / SHA-256 / bytes / CRLF+LF / lines | HEAD `37ea234f2e23b942d2293e3e05a996781c375f6d`; app blob `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`; SHA-256 `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225`; 192,430 bytes; 4,872 CRLF pairs / 0 bare LF / 0 bare CR; LF-normalized 187,558 bytes / `57c28954cf5e9577dffe3e7691b1e8137ed3d630496f2c657366219cff191941`; 4,547 lines (4,546 non-blank) |
+| Unchanged in this batch | `tests/helpers.js`, pinned plan, `tests/fixtures/`, all prior audit reports | `git diff --stat` over those paths → **empty** |
+
+### 15.10 What this re-check did **not** cover (explicit)
+
+* The whole matrix was **not** re-run for this batch — the application is byte-identical and the
+  only test change is a title string and a comment, so the §14.7 evidence (P2-B 66/66, P2-A 82/82,
+  full matrix 382/382, stability 320/330 → 330/330, rollback 2/2) still applies unchanged. Only
+  **S3-16 itself** was re-run (4/4), as instructed.
+* The negative controls were **not** re-run for this batch (no assertion changed); §14.7's
+  classifications — 54 failed / 12 passed on the byte-exact `36865c9` (pre-green S3-05/S3-11/S3-17)
+  and 4/4 failure at cell 6 on the byte-exact `1eefb88` — still apply.
+* WebKit / any browser outside Chromium 159 / Firefox 159; the real `sql.js` / Pyodide paths; CDN
+  availability; the native OS pickers — all still **blocked**, exactly as in §14.9.
+* The auditor's decision and **G2** — `docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md` is
+  still outstanding; **QA does not declare P2-B or G2**.
+* QA did **not** modify the application, the tests, `tests/helpers.js`, the handoff, the trust model,
+  the implementation record, the cycle log, the pinned plan, `tests/fixtures/rollback-baseline.html`
+  or any prior audit/QA report. The only change committed by QA is **this append**. Nothing was
+  pushed, merged, reset, cleaned, stashed or switched.
+
+### 15.11 Repository state after this re-check
+
+* Branch: `wp/phase1` (unchanged; nothing pushed, merged, reset, cleaned, stashed or switched).
+* Application blob unchanged: `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`.
+* QA commit on top of `37ea234`: **this report append only**
+  (`docs/audit/Notebook_Studio_Phase2B_QAQC.md`, §15 appended; §§1–14 untouched).
+* Temporary diagnostic scripts lived **outside** the repository (`%TEMP%\nb-qa-*.mjs`) and are not
+  part of the commit; `git status --porcelain` is empty apart from this file.
