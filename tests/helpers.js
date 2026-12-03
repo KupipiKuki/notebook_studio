@@ -669,39 +669,88 @@ export async function installRetentionCounters(page) {
   });
 }
 
-/** Wrap the CodeMirror constructor after boot to count created/disposed editors. */
+/**
+ * Install (before page scripts) a property hook that wraps CodeMirror as soon
+ * as the CDN script assigns it. Every editor, including the boot render, is
+ * tracked, together with the change handlers registered through on/off. The
+ * assertions therefore observe real wrapper connectivity and stale handlers.
+ */
 export async function installCodeMirrorCounters(page) {
-  await page.evaluate(() => {
-    window.__cmCount = { created: 0, disposed: 0 };
-    const api = window.CodeMirror;
-    if (typeof api !== 'function' || !api.prototype) return;
-    const proto = api.prototype;
-    const to = proto.toTextArea;
-    proto.toTextArea = function() {
-      window.__cmCount.disposed++;
-      return to.apply(this, arguments);
-    };
-    function WrappedCodeMirror() {
-      window.__cmCount.created++;
-      return api.apply(this, arguments);
+  await page.addInitScript(() => {
+    window.__cmTrack = [];
+    let raw = null;
+    let wrapped = null;
+    function wrap(api) {
+      if (typeof api !== 'function' || !api.prototype) return api;
+      const proto = api.prototype;
+      if (!proto.__retentionWrapped) {
+        const on = proto.on;
+        const off = proto.off;
+        proto.on = function(type, fn) {
+          if (type === 'change') {
+            if (!this.__changeHandlers) this.__changeHandlers = [];
+            this.__changeHandlers.push(fn);
+          }
+          return on.apply(this, arguments);
+        };
+        proto.off = function(type, fn) {
+          if (type === 'change' && this.__changeHandlers) {
+            const i = this.__changeHandlers.indexOf(fn);
+            if (i !== -1) this.__changeHandlers.splice(i, 1);
+          }
+          return off.apply(this, arguments);
+        };
+        proto.__retentionWrapped = true;
+      }
+      function WrappedCodeMirror() {
+        const inst = api.apply(this, arguments);
+        if (inst) window.__cmTrack.push(inst);
+        return inst;
+      }
+      WrappedCodeMirror.prototype = proto;
+      Object.keys(api).forEach(function(k) {
+        try { WrappedCodeMirror[k] = api[k]; } catch (e) { /* static copy is best-effort */ }
+      });
+      return WrappedCodeMirror;
     }
-    WrappedCodeMirror.prototype = proto;
-    Object.keys(api).forEach(function(k) {
-      try { WrappedCodeMirror[k] = api[k]; } catch (e) { /* static copy is best-effort */ }
+    Object.defineProperty(window, 'CodeMirror', {
+      configurable: true,
+      // The CDN assigns the object first and populates it afterwards, so wrap
+      // lazily on the first read (the app's first use) when it is a function.
+      get: function() {
+        if (!wrapped && raw && typeof raw === 'function') wrapped = wrap(raw);
+        return wrapped || raw;
+      },
+      set: function(v) { raw = v; wrapped = null; },
     });
-    window.CodeMirror = WrappedCodeMirror;
   });
 }
 
 /** Snapshot the retention counters and DOM invariants. */
 export async function retentionSnapshot(page) {
-  return page.evaluate(() => ({
-    listeners: window.__retention || {
-      add: 0, remove: 0, globalAdd: 0, globalRemove: 0, bc: 0,
-    },
-    cm: window.__cmCount || { created: 0, disposed: 0 },
-    editorDom: document.querySelectorAll('.CodeMirror').length,
-    runnerFrames: document.querySelectorAll('iframe[data-nb-js-runner]').length,
-    cellFrames: document.querySelectorAll('#cellsList iframe').length,
-  }));
+  return page.evaluate(() => {
+    const track = window.__cmTrack || [];
+    let connected = 0;
+    let staleHandlers = 0;
+    for (let i = 0; i < track.length; i++) {
+      const inst = track[i];
+      if (!inst) continue;
+      let wrapper = null;
+      try { wrapper = inst.getWrapperElement ? inst.getWrapperElement() : null; } catch (e) {}
+      if (wrapper && wrapper.isConnected) {
+        connected++;
+      } else {
+        staleHandlers += inst.__changeHandlers ? inst.__changeHandlers.length : 0;
+      }
+    }
+    return {
+      listeners: window.__retention || {
+        add: 0, remove: 0, globalAdd: 0, globalRemove: 0, bc: 0,
+      },
+      cm: { tracked: track.length, connected: connected, staleHandlers: staleHandlers },
+      editorDom: document.querySelectorAll('.CodeMirror').length,
+      runnerFrames: document.querySelectorAll('iframe[data-nb-js-runner]').length,
+      cellFrames: document.querySelectorAll('#cellsList iframe').length,
+    };
+  });
 }

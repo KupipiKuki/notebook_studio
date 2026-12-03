@@ -2806,7 +2806,6 @@
     const editor = inst.editor;
     if (editor) {
       try { if (inst.changeHandler) editor.off('change', inst.changeHandler); } catch (e) {}
-      try { if (typeof editor.toTextArea === 'function') editor.toTextArea(); } catch (e) {}
       try {
         const wrapper = editor.getWrapperElement();
         if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);

@@ -94,10 +94,10 @@ for (const origin of ORIGINS) {
     test('S4-20 N18: 50 render cycles retain no CodeMirror instances', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       await h.installRetentionCounters(page);
+      await h.installCodeMirrorCounters(page);
       await openWorkspace(page, appUrl, workspace([
         cell('a', 'javascript', "return 'A';"),
       ]));
-      await h.installCodeMirrorCounters(page);
       const base = await h.retentionSnapshot(page);
 
       for (let i = 0; i < CYCLES; i++) await addAndDeleteCycle(page);
@@ -105,10 +105,11 @@ for (const origin of ORIGINS) {
       const after = await h.retentionSnapshot(page);
       expect(await h.cellCount(page)).toBe(1);
       expect(after.editorDom).toBe(1);
-      // Cycle-created editors are all disposed; the surviving editor was
-      // created and counted by the final rerender, so the delta is zero.
-      expect(after.cm.created - after.cm.disposed).toBe(0);
-      expect(after.cm.created).toBeGreaterThan(0);
+      expect(after.cm.tracked).toBeGreaterThan(0);
+      // Only the live editor's wrapper may remain connected, and no detached
+      // editor may retain the app's change handler.
+      expect(after.cm.connected).toBe(1);
+      expect(after.cm.staleHandlers).toBe(0);
       const netBase = base.listeners.globalAdd - base.listeners.globalRemove;
       const netAfter = after.listeners.globalAdd - after.listeners.globalRemove;
       expect(netAfter - netBase).toBeLessThanOrEqual(2);
@@ -145,10 +146,10 @@ for (const origin of ORIGINS) {
     test('S4-22 N18: 50 cycles keep listener registrations bounded', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       await h.installRetentionCounters(page);
+      await h.installCodeMirrorCounters(page);
       await openWorkspace(page, appUrl, workspace([
         cell('a', 'javascript', "return 'A';"),
       ]));
-      await h.installCodeMirrorCounters(page);
       const base = await h.retentionSnapshot(page);
 
       for (let i = 0; i < CYCLES; i++) await addAndDeleteCycle(page);
@@ -158,6 +159,8 @@ for (const origin of ORIGINS) {
       const netAfter = after.listeners.globalAdd - after.listeners.globalRemove;
       expect(netAfter - netBase).toBeLessThanOrEqual(2);
       expect(after.editorDom).toBe(await h.cellCount(page));
+      expect(after.cm.connected).toBe(await h.cellCount(page));
+      expect(after.cm.staleHandlers).toBe(0);
       mon.expectNone();
     });
 
@@ -192,18 +195,22 @@ for (const origin of ORIGINS) {
     test('S4-24 N18: a deleted cell editor is disposed, not retained', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       await h.installRetentionCounters(page);
+      await h.installCodeMirrorCounters(page);
       await openWorkspace(page, appUrl, workspace([
         cell('a', 'javascript', "return 'A';"),
         cell('b', 'javascript', "return 'B';"),
       ]));
-      await h.installCodeMirrorCounters(page);
 
       await cellCard(page, 1).locator('.cell-action-btn[data-action="delete"]').click();
       expect(await h.cellCount(page)).toBe(1);
 
       const snap = await h.retentionSnapshot(page);
       expect(snap.editorDom).toBe(1);
-      expect(snap.cm.disposed).toBeGreaterThanOrEqual(2); // both old instances
+      expect(snap.cm.tracked).toBeGreaterThanOrEqual(2);
+      // The deleted editors' wrappers are disconnected and their change
+      // handlers are detached; only the live editor remains connected.
+      expect(snap.cm.connected).toBe(1);
+      expect(snap.cm.staleHandlers).toBe(0);
       await h.editCell(page, 0, 'ONE');
       expect(await h.getCellContent(page, 0)).toBe('ONE');
       mon.expectNone();

@@ -503,7 +503,7 @@ BroadcastChannel, and honour Markdown editing visibility across rerenders. Rows 
 
 | Area | Change |
 | --- | --- |
-| `disposeCellInstance` | New single disposal path: `off('change')`, `editor.toTextArea()` (a no-op for div-created editors; kept as the documented teardown call), wrapper removal, `disposeOutput`, and all instance refs nulled. `renderCells` uses it for every instance before clearing the map. |
+| `disposeCellInstance` | New single disposal path: `off('change')`, wrapper removal, `disposeOutput`, and all instance refs nulled. `renderCells` uses it for every instance before clearing the map. (CodeMirror 5 has no usable `toTextArea`/`destroy` for div-created editors; the effective teardown is handler detach + wrapper removal + reference nulling.) |
 | `disposeOutput` | New helper: blanks every preview `iframe.srcdoc` (so pending frame work stops) and clears the output host. Used on run start, per-cell Clear Output, Clear All, and instance disposal. |
 | Markdown visibility | `executeMarkdown` sets `isEditingMd = false` on a successful render; the rendered view's dblclick sets it `true`; `renderCells` hides `.cell-editor-wrap` for a restored Markdown output when `isEditingMd !== true`. Transient only. |
 
@@ -513,9 +513,10 @@ single runner frame/BroadcastChannel, or successful output formatting.
 ### 4.3 Behavior notes
 
 - A rerender no longer retains the previous CodeMirror instances: their change handler is detached,
-  `toTextArea` is called (a no-op for div-created editors), the wrapper is removed and every
-  reference is nulled, so their handlers cannot fire for removed cells and the instances are
-  collectable.
+  the wrapper is removed and every reference is nulled, so their handlers cannot fire for removed
+  cells and the instances are collectable. (Reference nulling is code-reviewed, not directly
+  observable; the tests measure wrapper connectivity, detached-editor handler counts, the global
+  listener balance and the DOM editor/frame counts.)
 - Preview iframes are blanked before removal; a 50-cycle HTML run/clear loop keeps at most one frame
   and none after clear.
 - The runner iframe and Studio Bus BroadcastChannel remain process-lifetime; they are measured at
@@ -530,7 +531,7 @@ single runner frame/BroadcastChannel, or successful output formatting.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P3-D (P3-C approved) | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
-| P3-D candidate | `fb6a3610690c3a1a384378d1e52066f524542676` | `2D1D95DEEF3F81286B0F979178AAA4BEE6F04C49663C3172A60B6D307D437637` | 206,797 | 5,193 | 5,194 |
+| P3-D candidate | `408e111399ee7709903c1a80013f4a22540bfe49` | `9531B48F168D6F9DA3B8D3F9D6716919FAAE5C98701FFABC4709217D9B244F99` | 206,703 | 5,192 | 5,193 |
 
 Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…` to
 `%TEMP%\opencode\notebook-studio-pre-p3d.html` (`git hash-object --no-filters` verified).
@@ -544,11 +545,11 @@ counters, and DOM frame counts. 50 cycles are real UI operations (adder, action 
 
 | Row | Assertion |
 | --- | --- |
-| S4-20 | 50 add/delete cycles: one cell, one `.CodeMirror`, cycle-created minus disposed editors 0, global listener growth ≤ 2. |
+| S4-20 | 50 add/delete cycles: one cell, one `.CodeMirror`, only the live wrapper connected, no change handler on a detached editor, global listener growth ≤ 2. |
 | S4-21 | 50 HTML run/clear cycles: at most one preview frame while rendered, zero after clear, zero at the end. |
-| S4-22 | 50 delete/add cycles: global window/document/body listener net growth ≤ 2; editor DOM count equals cell count. |
+| S4-22 | 50 delete/add cycles: global window/document/body listener net growth ≤ 2; editor DOM count equals cell count; connected wrappers equal cell count; no detached-editor handler. |
 | S4-23 | 50 tab switches plus add/delete cycles: exactly one runner frame and one BroadcastChannel. |
-| S4-24 | Deleting a cell calls `toTextArea` for the old editors (disposed ≥ 2), leaves one live editor, and the remaining cell still accepts edits. |
+| S4-24 | Deleting a cell disconnects the old editors' wrappers and detaches their change handlers; one live editor remains and the remaining cell still accepts edits. |
 | S4-25 | Markdown editor hidden after render and after rerenders; dblclick shows it; another rerender keeps it shown; a re-run hides it. |
 
 ### 4.6 Evidence (P3-D)
@@ -556,7 +557,7 @@ counters, and DOM frame counts. 50 cycles are real UI operations (adder, action 
 | Check | Result |
 | --- | --- |
 | P3-D matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
-| Negative control, byte-exact P3-C app | **12 failed / 12 passed** — S4-20/S4-24/S4-25 fail on every combo; S4-21/S4-22/S4-23 pass as documented pre-green bounds/locks |
+| Negative control, byte-exact P3-C app | **4 failed / 20 passed** — S4-25 fails on every combo; S4-20/21/22/23/24 are pre-green bounds/locks (P3-A already detached handlers/removed wrappers; the iframe/frame/channel invariants already hold) |
 | P3-A regression | **28/28 passed** |
 | P3-B regression | **24/24 passed** |
 | P3-C regression | **28/28 passed** |
@@ -566,13 +567,49 @@ counters, and DOM frame counts. 50 cycles are real UI operations (adder, action 
 | Full committed matrix | **486/486 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **486 tests in 10 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,617 chars; spec parse OK; diff check clean) |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,523 chars; spec parse OK; diff check clean) |
 
 ### 4.7 Residuals and limits (P3-D)
 
 - Retention is measured by live instance/listener/frame counts, not by heap snapshots or GC proof.
+- The explicit wrapper-removal line is defensive: `renderCells` also clears the container, which
+  disconnects every wrapper, so a mutant removing only that line survives; reference nulling is
+  code-reviewed and not directly observable.
 - S4-21/S4-22/S4-23 are bounds/locks (the P3-C app already satisfies them); S4-20/S4-24/S4-25 are
   the disposal/visibility discriminators.
 - No granular/diff render was added (not required for the bound).
 - WebKit, real Pyodide/matplotlib and real sql.js remain outside the matrix.
 - G3 still requires P3-E (SQL/timeouts) and P3-F (static guards/docs).
+
+### 4.8 QA remediation (QA-P3D-01..05)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase3D_QAQC.md`) reviewed `51065de` and returned
+**PASS WITH FINDINGS**; there was no application defect. Remediation is test/documentation only.
+
+- **QA-P3D-01 (Low, test validity):** the `toTextArea` counter was harness-created — CodeMirror 5 has
+  no usable `toTextArea` for div-created editors, so the call was a caught TypeError and a mutant
+  removing it was behaviorally identical yet failed 8 rows. Fix: removed the call from the app and
+  the counter from the harness. The harness now wraps the CodeMirror constructor and `on/off`
+  change handlers, and the rows assert wrapper connectivity plus stale-handler counts. The negative
+  control is corrected to **4 failed / 20 passed** (S4-25 only; the other rows are bounds that P3-A's
+  seed already satisfies). The pre-remediation P3-D build (blob `fb6a3610…`, the version QA reviewed)
+  included that call; the final candidate is `408e1113…`.
+- **QA-P3D-02 (Low, test completeness):** S4-24 now asserts the deleted editors' wrappers are
+  disconnected and their change handlers detached (via the tracker), not a disposal-call count.
+- **QA-P3D-03 (Low, evidence limits):** the 50-cycle retention result is DOM/wrapper/handler/global
+  listener accounting, not heap/GC proof; reference nulling is code-reviewed and not directly
+  observable. Mutants removing `off('change')` or the wrapper removal are caught; removing only the
+  ref nulling survives and is documented as a residual.
+- **QA-P3D-04/05 (Informational):** the helper's 120 ms tab settle is pre-existing; the
+  stale-completion clear path has no frame to tear down; listener instrumentation is global-only.
+  No action beyond documentation.
+
+Post-remediation evidence (final app blob `408e1113…`): matrix **24/24**; control **4 failed / 20
+passed** (S4-25 only); stability **120/120**; full matrix **486/486** at `--workers=4`; rollback
+**2/2**; `--list` **486 in 10 files**; inline syntax **163,523 chars**; spec/helpers parse and
+`git diff --check` clean. Mutants: removing `off('change')` is caught (S4-20/S4-24, 150 stale
+handlers); removing the Markdown hide is caught (S4-25); making `disposeOutput` a no-op is caught
+(S4-21). Removing the explicit wrapper-removal line **survives** because `renderCells` clears the
+container, which disconnects every wrapper — that line is defensive and the container clear is the
+effective removal (documented residual). Removing only the reference nulling is likewise not
+observable.
