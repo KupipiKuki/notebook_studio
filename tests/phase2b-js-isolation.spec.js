@@ -485,6 +485,10 @@ for (const origin of ORIGINS) {
       await h.switchToTab(page, 1);
       await runCellAndWait(page, 0);
       expect(await cellOutput(page, 0)).toContain('Out: 3,function');
+      // renderCells/tab switches must not remove or recreate the runner
+      // (long-lived realm at body level): still exactly one frame.
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(1);
 
       // A reload creates a new realm: the whole nbVars object resets.
       await page.reload({ timeout: 60000 });
@@ -721,6 +725,157 @@ for (const origin of ORIGINS) {
       expect(outB).toContain('Out: B');
       expect(outB).not.toContain('A-DONE');
       expect(outB).not.toContain('Out: A');
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S3-13 (beyond the handoff's required minimum): realm death is
+    // fail-closed — a cell that navigates/reloads the runner frame gets
+    // its run rejected with the terminated error, the dead state is
+    // sticky, and there is no host fallback and no silent recreate.
+    // ---------------------------------------------------------------
+    test('S3-13 N01: realm death (frame reload) is fail-closed, sticky, and never recreates the runner', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(workspace([
+          cell('z1', 'javascript',
+            "try { parent.__deadRun = 1; } catch (e) {}\nlocation.reload();\nawait new Promise(function() {});\nreturn 'SHOULD-NOT-RETURN';"),
+        ])),
+      });
+      await page.goto(appUrl, { timeout: 60000 });
+      await h.waitForApp(page);
+
+      // First run: the cell reloads the runner frame mid-run — the pending
+      // run must be rejected with the terminated error (never resolve).
+      await runCellAndWait(page, 0);
+      const out1 = await cellOutput(page, 0);
+      expect(out1).toContain('JavaScript sandbox was terminated; reload the page');
+      expect(out1).not.toContain('Out:');
+      expect(out1).not.toContain('SHOULD-NOT-RETURN');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(await page.evaluate(() => window.__deadRun)).toBeUndefined();
+
+      // Second run: the dead state is sticky — same terminated error, and
+      // still exactly one runner frame (no second frame, no recreate, no
+      // host execution).
+      await runCellAndWait(page, 0);
+      const out2 = await cellOutput(page, 0);
+      expect(out2).toContain('JavaScript sandbox was terminated; reload the page');
+      expect(out2).not.toContain('Out:');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(1);
+      expect(await page.evaluate(() => window.__deadRun)).toBeUndefined();
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S3-14 (beyond the handoff's required minimum): a detached runner is
+    // fail-closed — runs report "unavailable", nothing is recreated, and
+    // there is no host fallback.
+    // ---------------------------------------------------------------
+    test('S3-14 N01: detaching the runner frame fails closed with no recreation and no fallback', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(workspace([
+          cell('z2', 'javascript', "try { parent.__detached = 1; } catch (e) {}\nreturn 'RAN';"),
+        ])),
+      });
+      await page.goto(appUrl, { timeout: 60000 });
+      await h.waitForApp(page);
+      // The runner is present and unique before the detach.
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(1);
+
+      // Host-side manipulation of the DOM (not an app hook): detach the runner.
+      await page.evaluate(() => document.querySelector('iframe[data-nb-js-runner]').remove());
+
+      // First run after detach: fail closed with the unavailable error.
+      await runCellAndWait(page, 0);
+      const out1 = await cellOutput(page, 0);
+      expect(out1).toContain('JavaScript sandbox is unavailable');
+      expect(out1).not.toContain('Out: RAN');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(await page.evaluate(() => window.__detached)).toBeUndefined();
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(0);
+
+      // Second run: still unavailable, still no recreation, marker unset.
+      await runCellAndWait(page, 0);
+      const out2 = await cellOutput(page, 0);
+      expect(out2).toContain('JavaScript sandbox is unavailable');
+      expect(out2).not.toContain('Out: RAN');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(await page.evaluate(() => window.__detached)).toBeUndefined();
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(0);
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S3-15 (beyond the handoff's required minimum): bounded logs, result
+    // and vars — oversized data is truncated with the documented note and
+    // the synthetic inspector row; the app never freezes.
+    // ---------------------------------------------------------------
+    test('S3-15 N01: oversized logs, result payloads and var snapshots are bounded with exact notes', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      const TRUNC_NOTE = '… output truncated (sandbox limit) …';
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(workspace([
+          cell('b1', 'javascript', "console.log('x'.repeat(200001));\nreturn 1;"),
+          cell('b2', 'javascript', "return 'y'.repeat(100001);"),
+          cell('b3', 'javascript', "for (var i = 0; i < 501; i++) nbVars['k' + i] = i;\nreturn Object.keys(nbVars).length;"),
+        ])),
+      });
+      await page.goto(appUrl, { timeout: 60000 });
+      await h.waitForApp(page);
+
+      // (a) Oversized LOG: the 200,001-char line is dropped (over the
+      // 200,000-char total cap); the run still succeeds with the note.
+      await runCellAndWait(page, 0);
+      const outA = await cellOutput(page, 0);
+      expect(outA).toContain(TRUNC_NOTE);
+      expect(outA).toContain('Out: 1');
+      expect(outA.length).toBeLessThan(2000);
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toMatch(/^\[\d+\]$/);
+
+      // (b) Oversized RESULT: exactly 100,000 of the 100,001 'y's survive,
+      // followed by the truncation note.
+      await runCellAndWait(page, 1);
+      const outB = await cellOutput(page, 1);
+      expect(outB).toContain(TRUNC_NOTE);
+      const at = outB.indexOf('Out: ');
+      expect(at).toBeGreaterThan(-1);
+      const payload = outB.slice(at + 'Out: '.length);
+      expect(payload.endsWith(TRUNC_NOTE)).toBe(true);
+      const ys = payload.slice(0, payload.length - TRUNC_NOTE.length);
+      expect(ys.length).toBe(100000);
+      expect(ys).toBe('y'.repeat(100000));
+      expect(await page.locator('.notebook-cell').nth(1).locator('.cell-prompt').textContent()).toMatch(/^\[\d+\]$/);
+
+      // (c) Oversized VARS: 501 keys in the sandbox — the frame marks the
+      // snapshot truncated; the inspector renders exactly 500 real rows plus
+      // the single synthetic truncated row.
+      await runCellAndWait(page, 2);
+      expect(await cellOutput(page, 2)).toContain('Out: 501');
+      await page.click('#btnToggleVarInspector');
+      const body = page.locator('#varInspectorBody');
+      await expect(body.locator('.var-item')).toHaveCount(501);
+      const rows = await body.locator('.var-item').evaluateAll((els) => els.map((el) => ({
+        name: el.querySelector('.var-item-name').textContent,
+        type: el.querySelector('.var-item-type').textContent,
+        preview: el.querySelector('.var-item-preview').textContent,
+      })));
+      expect(rows[0]).toMatchObject({ name: 'k0', type: 'number', preview: '0' });
+      expect(rows[499]).toMatchObject({ name: 'k499', type: 'number', preview: '499' });
+      expect(rows[500]).toEqual({ name: '…', type: 'truncated', preview: 'variable snapshot truncated' });
+      const realRows = rows.filter((r) => r.name !== '…');
+      expect(realRows.length).toBe(500);
+
+      // The app stayed responsive: a refresh re-renders exactly the same
+      // 501 rows (no freeze, no duplication).
+      await page.click('#btnRefreshVars');
+      await expect(body.locator('.var-item')).toHaveCount(501);
       mon.expectNone();
     });
   });

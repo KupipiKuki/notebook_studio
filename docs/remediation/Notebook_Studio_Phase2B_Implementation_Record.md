@@ -89,14 +89,31 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
   S3-02 (storage isolation incl. IndexedDB/caches probes), S3-03 (DOM isolation with appended
   marker — not `document.body.innerHTML`, so the pre-fix control fails cleanly), S3-04 (CSP egress
   block vs the harness `/__egress` + `/egress.js` routes, zero-hit assertion), S3-05 (console /
-  `Out:` / error compatibility, regression guard), S3-06 (`nbVars` persistence/isolation/reload),
-  S3-07 (inspector snapshot rows incl. a `<img src=x onerror=…>`-named key, on-demand refresh,
-  close/reopen persistence), S3-08 (forged window-channel messages ignored; exactly one runner
-  frame, body-level, `sandbox="allow-scripts"`, `aria-hidden`, offscreen, `tabIndex=-1`), S3-09
+  `Out:` / error compatibility, regression guard; extended after the pre-QA review of `1eefb88`
+  with the `toJSON → undefined` cell and the `console.table(circular)` cell — §1.1), S3-06
+  (`nbVars` persistence/isolation/reload; extended with an assertion that the runner frame count
+  stays exactly 1 across tab switches — coverage beyond the handoff minimum), S3-07 (inspector
+  snapshot rows incl. a `<img src=x onerror=…>`-named key, on-demand refresh, close/reopen
+  persistence), S3-08 (forged window-channel messages ignored; exactly one runner frame,
+  body-level, `sandbox="allow-scripts"`, `aria-hidden`, offscreen, `tabIndex=-1`), S3-09
   (fail-closed boot via a `srcdoc` no-op patch — slow row, consumes the 10 s boot timeout), S3-10
   (import/transfer never auto-run; explicit run stays sandboxed), S3-11 (concurrent attribution,
   regression guard), S3-12 (static source guard, reads the app under test so the negative control
   fails it).
+- **Coverage beyond the handoff's required minimum (this batch, same per-origin loop):**
+  - **S3-13** — realm death is fail-closed: a cell that reloads the runner frame mid-run gets the
+    pending run rejected with `JavaScript sandbox was terminated; reload the page` (no `Out:` line,
+    prompt `[!]`, no host marker), the dead state is sticky on a second run, and exactly one
+    runner frame remains (no second frame, no silent recreate, no host execution).
+  - **S3-14** — a detached runner is fail-closed: after a host-side DOM detach of the runner frame,
+    runs report `JavaScript sandbox is unavailable` (`[!]`, no `Out: RAN`, host marker unset),
+    the frame count stays 0 (no recreation), and a second run behaves identically.
+  - **S3-15** — bounded logs/result/vars: a 200,001-char log line is dropped with the exact
+    `… output truncated (sandbox limit) …` note (`Out: 1` still rendered, output < 2000 chars); a
+    100,001-char result renders exactly 100,000 `y` characters plus the note (counted exactly); 501
+    `nbVars` keys render exactly 500 real inspector rows plus the single synthetic truncated row
+    (`…` / `truncated` / `variable snapshot truncated`), with a refresh re-rendering exactly 501
+    rows (no freeze).
 - `trackErrors(...).expectNone()` at the end of every page test. The ONLY `extraAllow` entries are
   the documented CSP-refusal strings for S3-04's deliberate probes (`'Content Security Policy'`,
   `'Content-Security-Policy'`, `'Refused to connect'`, `'Refused to load'`). No broad allowlist.
@@ -105,18 +122,22 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
 ## 6. Results (exact counts per browser and origin)
 
 All runs from `C:\Git\notebook_studio`, `--reporter=list`, after the pre-QA-review fixes (§1.1) and
-the wait widening.
+the wait widening. Application identity is UNCHANGED by this batch (additive test coverage only;
+the app blob/SHA-256/bytes in §4 are still current).
 
 | Run | Chromium | Firefox | Result |
 | --- | --- | --- | --- |
-| `phase2b-js-isolation.spec.js` (S3 rows) | 23/23 (11 `@file` + 11 `@http` + S3-12) | 23/23 (11 `@file` + 11 `@http` + S3-12) | 46 passed, 0 failed |
-| `phase2-security.spec.js` + `phase2-qa-strengthening.spec.js` (P2-A regression) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 82 passed, 0 failed |
-| Full matrix `npx playwright test` | 181/181 | 181/181 | 362 passed, 0 failed |
-| Stability `phase2b… --repeat-each=5` | 115/115 | 115/115 | 230 passed, 0 failed |
+| `phase2b-js-isolation.spec.js` (S3 rows) | 29/29 (14 `@file` + 14 `@http` + S3-12) | 29/29 (14 `@file` + 14 `@http` + S3-12) | 58 passed, 0 failed |
+| Full matrix `npx playwright test` | 187/187 | 187/187 | 374 passed, 0 failed |
+| Stability `phase2b… --repeat-each=5` | 145/145 | 145/145 | 290 passed, 0 failed |
 | `phase1-rollback.spec.js` | 1/1 | 1/1 | 2 passed, 0 failed |
-| `npx playwright test --list` | — | — | `Total: 362 tests in 6 files` |
+| `npx playwright test --list` | — | — | `Total: 374 tests in 6 files` |
 | `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (148,336 chars)` |
 | `node --check tests/check-inline-syntax.mjs` | — | — | OK (exit 0) |
+
+(The first stability attempt in this batch had 8 Firefox rows timing out on the 60 s `waitForApp`
+boot wait under the saturated repeat-each load — the documented QA-P2A-04 environment flake class,
+wait timeouts only, no assertion failures; the immediate re-run passed 290/290.)
 
 ### 6.1 Stability note (documented, fixed)
 
@@ -147,10 +168,10 @@ git rev-parse 36865c9:scripts/notebook-studio.html → 70c1af89a2164a1ae6ea693cb
 NB_APP_PATH=%TEMP%\nb-p2b-prefix.html  npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
 ```
 
-Result (re-verified after the pre-QA fixes §1.1 — unchanged): **38 failed / 8 passed (46 run)**.
-Classification per browser and origin:
+Result (re-verified with the current 58-test spec after the pre-QA fixes §1.1): **50 failed /
+8 passed (58 run)**. Classification per browser and origin:
 
-| Row | Chromium `@file` | Chromium `@http` | Firefox `@file` | Firefox `@http` | Expected (handoff §9.2) |
+| Row | Chromium `@file` | Chromium `@http` | Firefox `@file` | Firefox `@http` | Expected |
 | --- | --- | --- | --- | --- | --- |
 | S3-01 | FAIL | FAIL | FAIL | FAIL | fail ✓ |
 | S3-02 | FAIL | FAIL | FAIL | FAIL | fail ✓ |
@@ -164,14 +185,45 @@ Classification per browser and origin:
 | S3-10 | FAIL | FAIL | FAIL | FAIL | fail ✓ |
 | S3-11 | pass | pass | pass | pass | pre-green ✓ |
 | S3-12 | FAIL | — | FAIL | — | fail ✓ |
+| S3-13 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
+| S3-14 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
+| S3-15 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
 
-The `NB_APP_PATH` banner was visible in the run output; the app booted on every row — zero boot
-timeouts (S3-09's 10 s boot timeout stays well inside the 120 s global budget: the whole negative
-control completed in ~27 s), all failures were assertion failures (the targeted isolation
-guarantees), and the app was not destroyed by any row (S3-03's marker-append design). The two new
-S3-05 cells (§1.1) pass on the legacy app (verified: legacy renders `Out: undefined` and legacy
-`console.table` throws), so S3-05 stays pre-green. Tests were not altered to make the pre-fix run
-green.
+**Pre-green rows: S3-05 and S3-11 only** (4 + 4 = 8 passes); every other row, including the three
+new beyond-minimum rows, fails on the pre-sandbox app. The `NB_APP_PATH` banner was visible in the
+run output; the app booted on every row — zero suite-level timeouts (S3-09's 10 s boot timeout and
+the S3-13 pre-fix rows stay inside the 120 s global budget: the S3-13 legacy rows consume ~60 s of
+their prompt poll and fail with assertions, the whole negative control completed in ~1.6 m), all
+failures were assertion failures (the targeted isolation guarantees), and the app was not destroyed
+by any row (S3-03's marker-append design). The two new S3-05 cells (§1.1) pass on the legacy app
+(verified: legacy renders `Out: undefined` and legacy `console.table` throws), so S3-05 stays
+pre-green. Tests were not altered to make the pre-fix run green.
+
+## 7.1 Targeted fix guard against byte-exact `1eefb88` (both pre-QA defects)
+
+```text
+cmd /c "git show 1eefb88:scripts/notebook-studio.html > %TEMP%\nb-p2b-1eefb88.html"
+git hash-object %TEMP%\nb-p2b-1eefb88.html → 42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58
+git rev-parse 1eefb88:scripts/notebook-studio.html → 42cfb3c0… (EQUAL — byte-exact)
+NB_APP_PATH=%TEMP%\nb-p2b-1eefb88.html  npx playwright test tests/phase2b-js-isolation.spec.js --grep "S3-05" --project=chromium --project=firefox
+```
+
+Result: **S3-05 fails 4/4 (both browsers × both origins) at the cell-6 `runCellAndWait` — the
+prompt is stuck `[*]` and the 60 s `expect.poll` times out** (defect 1 reproduced: the run never
+posts a result). This is a clean test failure, NOT a suite hang — the poll budget bounds the row.
+
+Cell 7 could not be reached in the same run (the test aborts at cell 6), so its behavior on
+`1eefb88` was recorded with a temporary, uncommitted diagnostic spec (deleted after the run):
+on `1eefb88`, `console.table(circular)` **already fails the run** — prompt `[!]`, output
+`Converting circular structure to JSON …`, no `AFTER-TABLE`. **Honest correction of the defect-2
+premise:** `safeString(_JSON_stringify(arg, null, 2))` (the `1eefb88` code) could never swallow a
+stringify throw — the TypeError is raised while EVALUATING the argument, outside `safeString`'s
+try/catch — and for `undefined` results both variants render `"undefined"`. The two expressions are
+semantically equivalent in every case; the `bf4753c` change to the handoff-literal
+`_String(_JSON_stringify(arg, null, 2))` is correct and kept (it matches §4 verbatim) but is NOT a
+behavioral fix. S3-05's cell 7 therefore acts as a REGRESSION LOCK (it would catch a future
+regression that wraps the call), not as a discriminator against `1eefb88`; the only discriminating
+guard for the pre-QA fixes is cell 6. No test was altered to manufacture a failure.
 
 ## 8. CSP enforcement (S3-04 evidence)
 
