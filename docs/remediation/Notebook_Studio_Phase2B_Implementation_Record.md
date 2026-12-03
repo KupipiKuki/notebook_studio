@@ -28,6 +28,15 @@ function's own `body.innerHTML = ''` — so any SECOND render of the drawer thre
 empty (pre-existing defect, exposed by S3-07's repeated renders; S3-07 requires repeated renders to
 work). Fixed by capturing the static empty-state element once (`varInspectorEmptyEl`).
 
+### 1.1 Pre-QA review fixes (source: pre-QA review of `1eefb88`, December 2, 2026)
+
+| Finding | File / function | Fix |
+| --- | --- | --- |
+| Blocking: hung run when `JSON.stringify` yields `undefined` | `scripts/notebook-studio.html` — bootstrap `finish()` inside `buildJsRunnerSrcdoc` | `formatJsArg` returns `_JSON_stringify(arg, null, 2)` for non-null objects, and `JSON.stringify` RETURNS `undefined` (does not throw) when an object's `toJSON` returns `undefined` (e.g. `return { toJSON: function() { return undefined; } };`). The unfixed code then evaluated `rt.length` on `undefined` → TypeError inside the promise fulfillment → no `result` message → the host run hung forever with the prompt stuck `[*]` (legacy rendered `Out: undefined`). Fix: `if (typeof rt !== "string") rt = safeString(rt);` before the 100,000-char truncation (`safeString(undefined)` is `"undefined"`, matching legacy `'Out: ' + undefined`). Nothing else changed. |
+| Compatibility fidelity: `console.table` must not swallow stringify throws | `scripts/notebook-studio.html` — bootstrap `consoleObj.table` | The handoff §4 snippet is `String(_JSON_stringify(arg, null, 2))`; the first implementation wrapped it in `safeString(...)`, so `console.table(circularObject)` silently logged an empty line and the cell succeeded, while legacy (and the spec) let the TypeError propagate and fail the run. Fixed to `push("stdout", _String(_JSON_stringify(arg, null, 2)))` — `_String(undefined)` renders `"undefined"`, a stringify throw propagates to the cell. No try/catch. |
+| Regression coverage | `tests/phase2b-js-isolation.spec.js` — S3-05 | Two seeded cells appended after cell 5 (no new test row): cell 6 `return { toJSON: function() { return undefined; } };` must render exactly `Out: undefined` with a numeric prompt (`[n]`, not `[!]`, not stuck `[*]` — this cell hangs the unfixed build, no timeout/retry workaround added); cell 7 `var c = {}; c.self = c; console.table(c); return 'AFTER-TABLE';` must fail with `[!]`, an error line, output NOT containing `AFTER-TABLE` (throw propagates), and the cumulative error-log expectation is now exactly `errBefore + 4` (cells 3, 4, 5, 7 — recounted, not loosened). Both cells are legacy-faithful, so S3-05 stays pre-green on the negative control (verified, §7). |
+| Stability: test-only wait widening (flake class, no assertion change) | `tests/helpers.js` — `waitForApp`; `tests/phase2b-js-isolation.spec.js` — `waitPromptLeaveRunning` | The first post-fix `--repeat-each=5` run showed 5 Firefox rows timing out: `waitForApp`'s fixed 30 s selector wait (5 rows) and the S3-05 prompt poll (1 row, prompt still `[ ]` after 30 s under a saturated event loop) — the documented QA-P2A-04 CDN boot-budget flake class (page.goto already allows 60 s; identical phase1-persistence timeouts occur on the unchanged Phase 1 code under maximum parallel load). Remedy per the Phase 2 handoff ("test-only wait increase; do not change the assertion"): `waitForApp` 30 s → 60 s (matches the goto budget) and the prompt poll 30 s → 60 s. Pure wait widening; every assertion intact. After the widening: stability 230/230 and a fresh full matrix 362/362. |
+
 ## 2. Explicit compatibility changes (handoff §7, all documented)
 
 1. JS cells run in an opaque-origin sandbox; they cannot read or write the host DOM,
@@ -67,11 +76,11 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
 
 | Value | Value |
 | --- | --- |
-| Working-tree app blob (`git hash-object scripts/notebook-studio.html`) | `42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58` |
-| SHA-256 (as committed, CRLF) | `665B4E73E8A96540CF694581716423F3D24B5499F5D28020805CCD28840BC029` |
-| Bytes as committed | 191,360 (4,859 CRLF pairs; pure CRLF — every LF is a CRLF pair) |
-| LF-normalized SHA-256 / bytes | `c58a32964cad3d0429f04ad64b66895bcf5849e17370f798cbe232f8427e78fc` / 186,501 |
-| Lines | 4,534 (`Measure-Object -Line`), 4,533 non-blank |
+| Working-tree app blob (`git hash-object scripts/notebook-studio.html`) | `c52df8de7aeee8b115af1a909deb19eee0de6ad2` (pre-QA-fix state: `42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58`) |
+| SHA-256 (as committed, CRLF) | `F96EC27A3EE2007B61B5753563393D3FB2C8A92B14D83130A59848FB81DC75C5` |
+| Bytes as committed | 191,514 (4,860 CRLF pairs; pure CRLF — every LF is a CRLF pair) |
+| LF-normalized SHA-256 / bytes | `0d100b640512bd6e4f3a61351fec20386b50668a39f5b8c6a123e20ef493f90b` / 186,654 |
+| Lines | 4,535 (`Measure-Object -Line`), 4,534 non-blank |
 | `git diff --check` (app/tests/config/CI) | clean (exit 0); pinned plan and rollback fixture unchanged |
 
 ## 5. Test inventory
@@ -95,18 +104,18 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
 
 ## 6. Results (exact counts per browser and origin)
 
-All runs from `C:\Git\notebook_studio`, `--reporter=list`, after the final code state.
+All runs from `C:\Git\notebook_studio`, `--reporter=list`, after the pre-QA-review fixes (§1.1) and
+the wait widening.
 
 | Run | Chromium | Firefox | Result |
 | --- | --- | --- | --- |
 | `phase2b-js-isolation.spec.js` (S3 rows) | 23/23 (11 `@file` + 11 `@http` + S3-12) | 23/23 (11 `@file` + 11 `@http` + S3-12) | 46 passed, 0 failed |
-| `phase2-security.spec.js` (P2-A regression) | 27/27 (13 `@file` + 13 `@http` + S2-12) | 27/27 (13 `@file` + 13 `@http` + S2-12) | 54 passed, 0 failed |
-| `phase2-qa-strengthening.spec.js` | 14/14 (7 `@file` + 7 `@http`) | 14/14 (7 `@file` + 7 `@http`) | 28 passed, 0 failed |
+| `phase2-security.spec.js` + `phase2-qa-strengthening.spec.js` (P2-A regression) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 82 passed, 0 failed |
 | Full matrix `npx playwright test` | 181/181 | 181/181 | 362 passed, 0 failed |
 | Stability `phase2b… --repeat-each=5` | 115/115 | 115/115 | 230 passed, 0 failed |
 | `phase1-rollback.spec.js` | 1/1 | 1/1 | 2 passed, 0 failed |
 | `npx playwright test --list` | — | — | `Total: 362 tests in 6 files` |
-| `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (148,182 chars)` |
+| `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (148,336 chars)` |
 | `node --check tests/check-inline-syntax.mjs` | — | — | OK (exit 0) |
 
 ### 6.1 Stability note (documented, fixed)
@@ -120,6 +129,15 @@ prompt state on a busy browser and pass before the run started. Fixed in the spe
 230/230 and a fresh full matrix passed 362/362. No assertion was weakened; the P2-A specs were not
 modified at all.
 
+Post pre-QA-fix re-run: the first `--repeat-each=5` attempt after the §1.1 code fixes showed 5
+Firefox rows failing on WAIT timeouts only (`waitForApp`'s fixed 30 s boot wait ×5, and one S3-05
+prompt poll still `[ ]` at 30 s under a saturated event loop) — the documented QA-P2A-04 CDN
+boot-budget flake class; the same class hits UNCHANGED phase1-persistence rows (one full-matrix run
+in this batch had 10 such Firefox boot timeouts at the 60 s wait, all green on the immediate
+re-run). Remedy per the handoff ("test-only wait increase; do not change the assertion"):
+`waitForApp` 30 s → 60 s and the prompt poll 30 s → 60 s. With the widening: `--repeat-each=5`
+passed 230/230 and a fresh full matrix passed 362/362. No assertion was weakened.
+
 ## 7. Negative control (byte-exact pre-P2-B app)
 
 ```text
@@ -129,7 +147,8 @@ git rev-parse 36865c9:scripts/notebook-studio.html → 70c1af89a2164a1ae6ea693cb
 NB_APP_PATH=%TEMP%\nb-p2b-prefix.html  npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
 ```
 
-Result: **38 failed / 8 passed (46 run)**. Classification per browser and origin:
+Result (re-verified after the pre-QA fixes §1.1 — unchanged): **38 failed / 8 passed (46 run)**.
+Classification per browser and origin:
 
 | Row | Chromium `@file` | Chromium `@http` | Firefox `@file` | Firefox `@http` | Expected (handoff §9.2) |
 | --- | --- | --- | --- | --- | --- |
@@ -147,9 +166,12 @@ Result: **38 failed / 8 passed (46 run)**. Classification per browser and origin
 | S3-12 | FAIL | — | FAIL | — | fail ✓ |
 
 The `NB_APP_PATH` banner was visible in the run output; the app booted on every row — zero boot
-timeouts, all failures were assertion failures (the targeted isolation guarantees), and the app was
-not destroyed by any row (S3-03's marker-append design). Tests were not altered to make the
-pre-fix run green.
+timeouts (S3-09's 10 s boot timeout stays well inside the 120 s global budget: the whole negative
+control completed in ~27 s), all failures were assertion failures (the targeted isolation
+guarantees), and the app was not destroyed by any row (S3-03's marker-append design). The two new
+S3-05 cells (§1.1) pass on the legacy app (verified: legacy renders `Out: undefined` and legacy
+`console.table` throws), so S3-05 stays pre-green. Tests were not altered to make the pre-fix run
+green.
 
 ## 8. CSP enforcement (S3-04 evidence)
 

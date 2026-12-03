@@ -58,9 +58,12 @@ async function runCellAndWait(page, index) {
  * pre-click '[ ]' state and pass spuriously.
  */
 async function waitPromptLeaveRunning(prompt) {
-  await expect.poll(() => prompt.textContent(), { timeout: 30000 })
+  // 60 s poll: under full-matrix parallel load a busy browser can starve the
+  // event loop past 30 s before the click handler runs. Wait widening only —
+  // the assertion (prompt reaches running-or-done, then leaves [*]) is intact.
+  await expect.poll(() => prompt.textContent(), { timeout: 60000 })
     .toMatch(/^\[\*\]$|^\[\d+\]$|^\[!\]$/);
-  await expect.poll(() => prompt.textContent(), { timeout: 30000 }).not.toBe('[*]');
+  await expect.poll(() => prompt.textContent(), { timeout: 60000 }).not.toBe('[*]');
 }
 
 async function cellOutput(page, index) {
@@ -362,6 +365,14 @@ for (const origin of ORIGINS) {
           cell('c3', 'javascript', "console.log('SHOULD-NOT-APPEAR');\nthrow new Error('boom');"),
           cell('c4', 'javascript', "throw 'plain';"),
           cell('c5', 'javascript', "return ((;"),
+          // Pre-QA regression cells (1eefb88 review):
+          // c6: JSON.stringify returns undefined for a toJSON -> undefined
+          // object — the runner must render "Out: undefined" (legacy
+          // behavior), not hang on an internal TypeError.
+          cell('c6', 'javascript', "return { toJSON: function() { return undefined; } };"),
+          // c7: console.table must NOT swallow stringify throws — a circular
+          // structure propagates the TypeError and fails the run (legacy).
+          cell('c7', 'javascript', "var c = {}; c.self = c;\nconsole.table(c);\nreturn 'AFTER-TABLE';"),
         ])),
       });
       await page.goto(appUrl, { timeout: 60000 });
@@ -411,10 +422,28 @@ for (const origin of ORIGINS) {
       const out5 = await cellOutput(page, 4);
       expect(out5.trim().length).toBeGreaterThan(0);
       expect(await page.locator('.notebook-cell').nth(4).locator('.cell-prompt').textContent()).toBe('[!]');
-      expect(await h.errorCount(page)).toBe(errBefore + 3);
 
-      // No host effects, no pageerror.
+      // Cell 6: toJSON -> undefined (JSON.stringify returns undefined) must
+      // render "Out: undefined" like the legacy app — never a hang, never [!].
+      await runCellAndWait(page, 5);
+      expect(await cellOutput(page, 5)).toBe('Out: undefined');
+      const prompt6 = await page.locator('.notebook-cell').nth(5).locator('.cell-prompt').textContent();
+      expect(prompt6).toMatch(/^\[\d+\]$/);
+      expect(prompt6).not.toBe('[!]');
+      expect(prompt6).not.toBe('[*]');
+
+      // Cell 7: console.table(circular) — the stringify TypeError propagates
+      // to user code: the run fails ([!]) and never reaches the return.
+      await runCellAndWait(page, 6);
+      const out7 = await cellOutput(page, 6);
+      expect(out7.trim().length).toBeGreaterThan(0);
+      expect(out7).not.toContain('AFTER-TABLE');
+      expect(await page.locator('.notebook-cell').nth(6).locator('.cell-prompt').textContent()).toBe('[!]');
+
+      // No host effects, no pageerror. Cumulative error-log entries:
+      // cells 3, 4, 5 and 7 (one each, distinct messages).
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+      expect(await h.errorCount(page)).toBe(errBefore + 4);
       mon.expectNone();
     });
 

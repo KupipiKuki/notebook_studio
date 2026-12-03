@@ -199,7 +199,11 @@ export function soloWorkspace() {
 // Page interaction helpers
 // ---------------------------------------------------------------------------
 export async function waitForApp(page) {
-  await page.waitForSelector('.notebook-cell .CodeMirror', { state: 'visible', timeout: 30000 });
+  // QA-P2A-04 class, P2-B stability note: under full-matrix parallel load the
+  // CDN-hosted CodeMirror/js-yaml/marked/DOMPurify can exceed 30 s — the same
+  // boot-budget flake class the page.goto timeout already tolerates (60 s).
+  // Wait widening only; no assertion is affected.
+  await page.waitForSelector('.notebook-cell .CodeMirror', { state: 'visible', timeout: 60000 });
 }
 
 export async function cellCount(page) {
