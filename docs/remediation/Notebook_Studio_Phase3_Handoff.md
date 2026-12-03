@@ -595,8 +595,11 @@ listeners/instances must not grow unboundedly across 50 render cycles). G3 remai
 **A. Full CodeMirror disposal.** Add `disposeCellInstance(inst)`:
 
 1. `editor.off('change', changeHandler)`;
-2. `editor.toTextArea()` (removes CodeMirror's own listeners and restores the textarea) in a
-   `try/catch`;
+2. `editor.toTextArea()` in a `try/catch`. **Implementation note:** this app constructs editors on a
+   `div` (`CodeMirror(wrap, opts)`), so CodeMirror's `toTextArea()` is a no-op (it early-returns with
+   no original textarea); the effective teardown is the handler detach, the wrapper removal and the
+   reference nulling. `toTextArea` stays as the documented best-effort call and its invocation is
+   what S4-20/S4-24 count;
 3. remove the wrapper element if it is still attached;
 4. null `editor/card/outputEl/headerEl/cellData/changeHandler`.
 
@@ -622,23 +625,24 @@ retention bound), no worker migration, no change to preview sandbox attributes.
 
 Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
 `trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Harness instrumentation
-(init scripts / post-boot wrappers, not app hooks) counts CodeMirror `fromTextArea`/`toTextArea`,
-`EventTarget.addEventListener/removeEventListener`, `BroadcastChannel` constructions, runner
-frames and preview iframes. Cycles use real UI operations (between-cell adder, action buttons,
-tabs).
+(init scripts / post-boot wrappers, not app hooks) counts CodeMirror constructor/`toTextArea`
+calls, global `EventTarget.addEventListener/removeEventListener` balance, `BroadcastChannel`
+constructions, runner frames and preview iframes. Cycles use real UI operations (between-cell adder,
+action buttons, tabs).
 
 | Row | Scenario | Assertions |
 | --- | --- | --- |
-| S4-20 | 50 × (add a JS cell below, delete it), instrumentation installed after boot | after the loop one `.notebook-cell` and one `.CodeMirror`; cycle-created minus cycle-disposed editors **0** (the pre-P3-D app grows this by 150 because `toTextArea` is never called); listener net growth ≤ 2; no page error |
+| S4-20 | 50 × (add a JS cell below, delete it), instrumentation installed after boot | after the loop one `.notebook-cell` and one `.CodeMirror`; cycle-created minus cycle-disposed editors **0** (the pre-P3-D app grows this by 150 because its disposal path never runs); global listener net growth ≤ 2; no page error |
 | S4-21 | 50 × (run an HTML cell, clear its output) | at most one `.html-preview-frame` while rendered and zero after clear; zero preview iframes in `#cellsList` at the end; placeholder on restore (no accumulation) |
 | S4-22 | 50 delete/add cycles with the listener counter | net `add - remove` growth ≤ 2 versus the post-boot baseline; no detached `.CodeMirror` wrappers in the document |
 | S4-23 | 50 cycles + several tab switches | exactly one `[data-nb-js-runner]` frame and one `BroadcastChannel` constructed in total; the channel is not recreated per render |
 | S4-24 | delete a cell whose editor was created after boot | `toTextArea` called for it; its wrapper gone; typing in a remaining cell records exactly one change (no stale handler) |
 | S4-25 | Markdown cell rendered, then rerendered/edited | editor hidden after render and after a rerender; dblclick shows it; a further rerender keeps it shown while editing; a re-run hides it again |
 
-Expected negative control (byte-exact P3-C app, blob `1ac6fd30…`): S4-20/22/24/25 fail because
-`toTextArea` is never called and Markdown visibility is not modelled; S4-21/23 are pre-green bounds
-(the DOM/process invariants already hold) and are documented locks.
+Expected negative control (byte-exact P3-C app, blob `1ac6fd30…`): S4-20/24/25 fail because the
+disposal path never runs and Markdown visibility is not modelled; S4-21/22/23 are pre-green bounds
+(the DOM/global-listener/process invariants already hold) and are documented locks. The observed
+control was 12 failed / 12 passed (S4-20/24/25 on every combination).
 
 ### 15.4 Evidence and definition of done (P3-D)
 

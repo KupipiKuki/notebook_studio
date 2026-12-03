@@ -632,3 +632,76 @@ export async function installPyodideQueueDouble(page, config) {
 export async function pyQueueLog(page) {
   return page.evaluate(() => (window.__pyQueueDouble ? window.__pyQueueDouble.log : []));
 }
+
+// ---------------------------------------------------------------------------
+// P3-D harness instrumentation (test-only; no app hooks). Counts listener
+// registrations, BroadcastChannel constructions and whether the single runner
+// frame exists. Installed before the app boots.
+// ---------------------------------------------------------------------------
+export async function installRetentionCounters(page) {
+  await page.addInitScript(() => {
+    window.__retention = {
+      add: 0, remove: 0, globalAdd: 0, globalRemove: 0, bc: 0,
+    };
+    function isGlobalTarget(t) {
+      return t === window || t === document || t === document.body;
+    }
+    const add = EventTarget.prototype.addEventListener;
+    const remove = EventTarget.prototype.removeEventListener;
+    EventTarget.prototype.addEventListener = function() {
+      window.__retention.add++;
+      if (isGlobalTarget(this)) window.__retention.globalAdd++;
+      return add.apply(this, arguments);
+    };
+    EventTarget.prototype.removeEventListener = function() {
+      window.__retention.remove++;
+      if (isGlobalTarget(this)) window.__retention.globalRemove++;
+      return remove.apply(this, arguments);
+    };
+    if (typeof window.BroadcastChannel === 'function') {
+      const BC = window.BroadcastChannel;
+      window.BroadcastChannel = function() {
+        window.__retention.bc++;
+        return new BC(...arguments);
+      };
+      window.BroadcastChannel.prototype = BC.prototype;
+    }
+  });
+}
+
+/** Wrap the CodeMirror constructor after boot to count created/disposed editors. */
+export async function installCodeMirrorCounters(page) {
+  await page.evaluate(() => {
+    window.__cmCount = { created: 0, disposed: 0 };
+    const api = window.CodeMirror;
+    if (typeof api !== 'function' || !api.prototype) return;
+    const proto = api.prototype;
+    const to = proto.toTextArea;
+    proto.toTextArea = function() {
+      window.__cmCount.disposed++;
+      return to.apply(this, arguments);
+    };
+    function WrappedCodeMirror() {
+      window.__cmCount.created++;
+      return api.apply(this, arguments);
+    }
+    WrappedCodeMirror.prototype = proto;
+    Object.keys(api).forEach(function(k) {
+      try { WrappedCodeMirror[k] = api[k]; } catch (e) { /* static copy is best-effort */ }
+    });
+    window.CodeMirror = WrappedCodeMirror;
+  });
+}
+
+/** Snapshot the retention counters and DOM invariants. */
+export async function retentionSnapshot(page) {
+  return page.evaluate(() => ({
+    listeners: window.__retention || {
+      add: 0, remove: 0, globalAdd: 0, globalRemove: 0, bc: 0,
+    },
+    cm: window.__cmCount || { created: 0, disposed: 0 },
+    editorDom: document.querySelectorAll('.CodeMirror').length,
+    runnerFrames: document.querySelectorAll('iframe[data-nb-js-runner]').length,
+    cellFrames: document.querySelectorAll('#cellsList iframe').length,
+  }));
+}

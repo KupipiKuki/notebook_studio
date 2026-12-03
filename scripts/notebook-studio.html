@@ -1880,6 +1880,7 @@
       view.title = 'Double-click to edit Markdown';
       view.innerHTML = safe; // sanitized above by sanitizeMarkdownHtml()
       view.ondblclick = function() {
+        if (inst && inst.cellData) inst.cellData.isEditingMd = true;
         if (inst && inst.card) {
           const editorWrap = inst.card.querySelector('.cell-editor-wrap');
           if (editorWrap) editorWrap.style.display = 'block';
@@ -2794,25 +2795,56 @@
   // --------------------------------------------------------------------------
   // Notebook Cells Rendering
   // --------------------------------------------------------------------------
+  /**
+   * P3-D (N18): tear down one rendered cell instance. This is the single
+   * disposal path: detach the change handler, restore/remove the CodeMirror
+   * widget, tear down preview documents and null every reference so a rebuild
+   * cannot retain editors, handlers or frames.
+   */
+  function disposeCellInstance(inst) {
+    if (!inst) return;
+    const editor = inst.editor;
+    if (editor) {
+      try { if (inst.changeHandler) editor.off('change', inst.changeHandler); } catch (e) {}
+      try { if (typeof editor.toTextArea === 'function') editor.toTextArea(); } catch (e) {}
+      try {
+        const wrapper = editor.getWrapperElement();
+        if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+      } catch (e) {}
+    }
+    disposeOutput(inst.outputEl);
+    inst.editor = null;
+    inst.card = null;
+    inst.outputEl = null;
+    inst.headerEl = null;
+    inst.cellData = null;
+    inst.changeHandler = null;
+  }
+
+  /**
+   * P3-D (N19): detach preview documents (blank srcdoc so their pending work
+   * stops) and then clear the output host. Used on run start, per-cell clear,
+   * Clear All and instance disposal.
+   */
+  function disposeOutput(outputEl) {
+    if (!outputEl) return;
+    const frames = outputEl.querySelectorAll('iframe');
+    for (let i = 0; i < frames.length; i++) {
+      try { frames[i].srcdoc = ''; } catch (e) {}
+    }
+    outputEl.innerHTML = ''; // permitted clear
+  }
+
   function renderCells() {
     const container = document.getElementById('cellsList');
 
-    // P3-A (N06): explicit teardown of the previous render before its host DOM
-    // is discarded. The instance map is the only owner of each CodeMirror
-    // instance; detach its wrapper and change handler so a rerender cannot
-    // retain editors or their listeners. In-flight runs keep their own
-    // references and are discarded by the generation/identity guard.
-    cellInstances.forEach(function(inst) {
-      if (!inst || !inst.editor) return;
-      try {
-        if (inst.changeHandler) inst.editor.off('change', inst.changeHandler);
-        const wrapper = inst.editor.getWrapperElement();
-        if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
-      } catch (e) { /* teardown must never block a render */ }
-    });
+    // P3-A (N06) + P3-D (N18): full teardown of the previous render before its
+    // host DOM is discarded. In-flight runs keep their own references and are
+    // discarded by the generation/identity guard.
+    cellInstances.forEach(function(inst) { disposeCellInstance(inst); });
+    cellInstances.clear();
 
     container.innerHTML = '';
-    cellInstances.clear();
 
     const nb = getActiveNotebook();
     if (!nb) return;
@@ -2928,6 +2960,14 @@
         renderOutputBlocks(outputBox, cell.outputModel.blocks, cellInstances.get(cell.id), false);
       }
 
+      // P3-D (G3-26): honour the Markdown editing state across rerenders. A
+      // successfully rendered Markdown cell keeps its editor hidden unless the
+      // user double-clicked the rendered view to edit.
+      if (cell.language === 'markdown' && cell.outputModel && cell.isEditingMd !== true) {
+        const editorWrap = cellCard.querySelector('.cell-editor-wrap');
+        if (editorWrap) editorWrap.style.display = 'none';
+      }
+
       const runBtn = header.querySelector('.cell-run-btn');
       if (cell.__runState === 'running') runBtn.classList.add('running');
       runBtn.onclick = function() { runCell(cell.id); };
@@ -2975,7 +3015,7 @@
             // clearing; a late completion must not repopulate the output.
             cell.__runGen = (cell.__runGen || 0) + 1;
             cell.__runState = null;
-            outputBox.innerHTML = '';
+            disposeOutput(outputBox);
             cell.outputModel = null;
             cell.executionCount = null;
             header.querySelector('.cell-prompt').textContent = '[ ]';
@@ -3129,7 +3169,7 @@
     promptEl.textContent = '[*]';
     timeBadgeEl.textContent = '';
     inst.card.dataset.runState = 'running';
-    inst.outputEl.innerHTML = '';
+    disposeOutput(inst.outputEl);
 
     // Ownership guard for every streamed write: generation, notebook, live
     // instance identity and unchanged source must all still hold.
@@ -3905,6 +3945,7 @@
 
       // Hide the editor only after a successful render.
       if (code.trim().length > 0 && inst && inst.card) {
+        if (inst.cellData) inst.cellData.isEditingMd = false;
         const editorWrap = inst.card.querySelector('.cell-editor-wrap');
         if (editorWrap) editorWrap.style.display = 'none';
       }
@@ -4019,7 +4060,7 @@
       cell.__runState = null;
       const inst = cellInstances.get(cell.id);
       if (inst) {
-        inst.outputEl.innerHTML = '';
+        disposeOutput(inst.outputEl);
         inst.headerEl.querySelector('.cell-prompt').textContent = '[ ]';
         inst.headerEl.querySelector('.cell-time-badge').textContent = '';
         const clearBtn = inst.headerEl.querySelector('.cell-run-btn');

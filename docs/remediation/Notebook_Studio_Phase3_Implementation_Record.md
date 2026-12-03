@@ -485,3 +485,94 @@ S4-18 **4/4** (`Expected 3 / Received 4`); idle-guard-removed mutant fails S4-19
 (`defaultPrevented` expected `false` / received `true`); stability **140/140**;
 full matrix **462/462** at `--workers=4`; rollback **2/2**; `--list` **462 in 9 files**; inline
 syntax **162,038 chars**; spec parse and `git diff --check` clean.
+
+## 4. Batch P3-D — teardown and 50-cycle retention (N18/N19)
+
+Status: **P3-D implemented; independent QA/QC and auditor decision pending.** Binding addendum:
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §15 (committed `9d6b6ec`). P3-A/B/C are
+approved by the independent auditor (`5b9e7a5`, `af70cd3`, `188075b`); Gate G3 remains undeclared.
+
+### 4.1 Scope
+
+Plan §6 bullet 5: dispose CodeMirror instances fully, tear down preview documents, measure 50 render
+cycles for retained editors/listeners/iframes, keep exactly one JS runner frame and one
+BroadcastChannel, and honour Markdown editing visibility across rerenders. Rows S4-20…S4-25
+(S4-13…S4-19 are P3-C).
+
+### 4.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `disposeCellInstance` | New single disposal path: `off('change')`, `editor.toTextArea()` (a no-op for div-created editors; kept as the documented teardown call), wrapper removal, `disposeOutput`, and all instance refs nulled. `renderCells` uses it for every instance before clearing the map. |
+| `disposeOutput` | New helper: blanks every preview `iframe.srcdoc` (so pending frame work stops) and clears the output host. Used on run start, per-cell Clear Output, Clear All, and instance disposal. |
+| Markdown visibility | `executeMarkdown` sets `isEditingMd = false` on a successful render; the rendered view's dblclick sets it `true`; `renderCells` hides `.cell-editor-wrap` for a restored Markdown output when `isEditingMd !== true`. Transient only. |
+
+No change to the P3-A guard, P3-B queue, P3-C run-all policy, storage/schema/exports/Studio Bus, the
+single runner frame/BroadcastChannel, or successful output formatting.
+
+### 4.3 Behavior notes
+
+- A rerender no longer retains the previous CodeMirror instances: their change handler is detached,
+  `toTextArea` is called (a no-op for div-created editors), the wrapper is removed and every
+  reference is nulled, so their handlers cannot fire for removed cells and the instances are
+  collectable.
+- Preview iframes are blanked before removal; a 50-cycle HTML run/clear loop keeps at most one frame
+  and none after clear.
+- The runner iframe and Studio Bus BroadcastChannel remain process-lifetime; they are measured at
+  exactly one each across cycles and tab switches, not recreated.
+- A successfully rendered Markdown cell keeps its editor hidden through structural rerenders; a
+  double-click reveals it and further rerenders keep it visible until the next successful run.
+- Disposal happens before the new render; an in-flight run is discarded by the P3-A generation guard,
+  not by teardown.
+
+### 4.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P3-D (P3-C approved) | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
+| P3-D candidate | `fb6a3610690c3a1a384378d1e52066f524542676` | `2D1D95DEEF3F81286B0F979178AAA4BEE6F04C49663C3172A60B6D307D437637` | 206,797 | 5,193 | 5,194 |
+
+Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…` to
+`%TEMP%\opencode\notebook-studio-pre-p3d.html` (`git hash-object --no-filters` verified).
+
+### 4.5 Tests added (`tests/phase3-d-retention.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Harness instrumentation
+only: init-script listener/BroadcastChannel counters, post-boot CodeMirror constructor/`toTextArea`
+counters, and DOM frame counts. 50 cycles are real UI operations (adder, action buttons, tabs).
+
+| Row | Assertion |
+| --- | --- |
+| S4-20 | 50 add/delete cycles: one cell, one `.CodeMirror`, cycle-created minus disposed editors 0, global listener growth ≤ 2. |
+| S4-21 | 50 HTML run/clear cycles: at most one preview frame while rendered, zero after clear, zero at the end. |
+| S4-22 | 50 delete/add cycles: global window/document/body listener net growth ≤ 2; editor DOM count equals cell count. |
+| S4-23 | 50 tab switches plus add/delete cycles: exactly one runner frame and one BroadcastChannel. |
+| S4-24 | Deleting a cell calls `toTextArea` for the old editors (disposed ≥ 2), leaves one live editor, and the remaining cell still accepts edits. |
+| S4-25 | Markdown editor hidden after render and after rerenders; dblclick shows it; another rerender keeps it shown; a re-run hides it. |
+
+### 4.6 Evidence (P3-D)
+
+| Check | Result |
+| --- | --- |
+| P3-D matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
+| Negative control, byte-exact P3-C app | **12 failed / 12 passed** — S4-20/S4-24/S4-25 fail on every combo; S4-21/S4-22/S4-23 pass as documented pre-green bounds/locks |
+| P3-A regression | **28/28 passed** |
+| P3-B regression | **24/24 passed** |
+| P3-C regression | **28/28 passed** |
+| P2-B regression | **66/66 passed** |
+| P2-A regression | **82/82 passed** |
+| Stability (`--repeat-each=5`, P3-D) | **120/120 passed** |
+| Full committed matrix | **486/486 passed** at `--workers=4` |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **486 tests in 10 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,617 chars; spec parse OK; diff check clean) |
+
+### 4.7 Residuals and limits (P3-D)
+
+- Retention is measured by live instance/listener/frame counts, not by heap snapshots or GC proof.
+- S4-21/S4-22/S4-23 are bounds/locks (the P3-C app already satisfies them); S4-20/S4-24/S4-25 are
+  the disposal/visibility discriminators.
+- No granular/diff render was added (not required for the bound).
+- WebKit, real Pyodide/matplotlib and real sql.js remain outside the matrix.
+- G3 still requires P3-E (SQL/timeouts) and P3-F (static guards/docs).
