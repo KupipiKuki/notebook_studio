@@ -562,3 +562,86 @@ After this pass: HEAD `583a63e627e09289eb9597bdf6820aa6c5a89f0d`, `origin/wp/pha
 clean; nothing pushed, merged, reset, cleaned, stashed or switched. The only repository addition in
 this pass is this addendum; app, tests, handoff, record, cycle log, prior reports and rollback
 fixture are unmodified.
+
+---
+
+## 17. Addendum - QA-P3C-03 closure (`6c62816`, December 3, 2026)
+
+**Amended P3-C QA verdict: PASS.** All three findings are now closed. The application remains
+byte-identical and correct; the last change is the test sensitivity needed to lock the idle
+Shift+F5 handler. Gate G3 remains undeclared.
+
+### 17.1 Commit, scope and identity
+
+`6c62816` ("Phase 3 P3-C QA follow-up: idle Shift+F5 preventDefault lock (QA-P3C-03)") changes only
+the P3-C spec, record and cycle log (28 insertions / 8 deletions); the app path has no delta.
+
+`git diff 97d8753..HEAD -- scripts/notebook-studio.html` is empty. The app is byte-identical:
+blob `1ac6fd30a37f003dc9231433c1147ec84534436d`, SHA-256
+`5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8`, 205,218 bytes, 5,152 CRLF
+pairs, 5,153 lines. Control copy unchanged (`cbccf97a...`, 196,406 LF bytes); rollback fixture
+unchanged (`d0dddc01...`); `NB_APP_PATH` unset; tree clean; `git diff --check` exit 0.
+
+S4-19 now replaces the real `page.keyboard.press('Shift+F5')` calls with synthetic
+`KeyboardEvent('keydown', { key: 'F5', shiftKey: true, bubbles: true, cancelable: true })`
+dispatches on `document.body`: the active handler must return `defaultPrevented === true`, and the
+idle handler must return `false`; the existing prompt assertions remain. No `.skip`, `.only`,
+`test.fixme`, retry or `waitForTimeout` was added; the spec still has seven rows and 47 `expect`
+calls.
+
+### 17.2 Evidence (fresh, `--workers=4`)
+
+| Check | Result |
+| --- | --- |
+| S4-19 on fixed app | **4/4 passed** (7.7 s): Chromium/Firefox x `file`/`http` |
+| Guard-removed mutant, S4-19 | **4/4 failed** — idle `Expected: false`, `Received: true` |
+| preventDefault-removed mutant, S4-19 | **4/4 failed** — active `Expected: true`, `Received: false` |
+| Fixed P3-C matrix | **28/28 passed** (32.8 s) |
+| Negative control, byte-exact pre-P3-C app | **28/28 failed**; S4-17 4/4 at the Stop label, S4-19 4/4 at the active `defaultPrevented` assertion, the other 20 at the summary toast |
+| Stability, `--repeat-each=5` | **140/140 passed** (3.2 min) |
+| Rollback | **2/2 passed** (14.1 s) |
+| `--list` | **462 tests in 9 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (162,038 chars) / OK / clean |
+
+The full 462-test matrix was not repeated in this focused pass; the app blob is unchanged and the
+prior independent full run was 462/462. The only test delta is P3-C, covered here by 28/28 and
+140/140. The coder's 462/462 claim remains consistent with that prior run.
+
+### 17.3 QA-P3C-03 - CLOSED
+
+The Stop label/title half was already closed by the static-label mutant (fails S4-17 4/4). The idle
+half is now closed in both directions:
+
+- The candidate passes S4-19 4/4: active synthetic keydown is consumed (`true`), idle synthetic
+  keydown is not consumed (`false`), and the prompts remain `[1]`/`[ ]`.
+- The exact previously surviving mutant, with `&& runAllState` removed from the keydown guard (blob
+  `bccbcc3237cdbc52687fea091cf29591570538b9`), now fails S4-19 **4/4** at the idle assertion with
+  `Expected: false / Received: true`. This is the guard-removal regression the earlier prompt-only
+  assertion missed.
+- A preventDefault-removed mutant (blob `0c9ea82673cf5f03d68fdfb6d60d2db8e058d52c`; active handler
+  still cancels but no longer calls `preventDefault`) fails S4-19 **4/4** at the active assertion
+  with `Expected: true / Received: false`, confirming the active side is meaningful too.
+
+The record and cycle log now describe exactly this contract: synthetic active/idle keydowns,
+`defaultPrevented` true/false, unchanged prompts, and the guard-removed mutant failing 4/4. The
+wording matches the implementation; no app change was made.
+
+### 17.4 Amended verdict and Gate G3
+
+**P3-C QA verdict: PASS.** QA-P3C-01 (single rendered error line) was closed at `583a63e`;
+QA-P3C-02 (attempt-level CDN noise documentation) was closed at `583a63e`; QA-P3C-03 (Stop
+affordance plus idle Shift+F5 no-op) is closed here with falsifiable active and idle assertions. The
+historical findings remain in sections 11 and 16 for traceability, marked closed by this addendum.
+No application defect was found.
+
+Gate G3 is still **not declared**. P3-C supplies the run-all policy evidence only; P3-D (50 render
+cycles/retention), P3-E (SQL scope/timeouts and Python/JS timeouts) and P3-F (static guards/docs)
+remain unimplemented and unverified.
+
+### 17.5 Repository state
+
+HEAD `6c62816924cae9d1e30c9e8027cbdd89784d08fe`; `origin/wp/phase1`
+`9b1e28cd159b90678c85aa166c7423e95d79dabf`; branch `wp/phase1`; app identity above; working tree
+clean; `NB_APP_PATH` unset; `git diff --check` clean. Nothing pushed, merged, reset, cleaned, stashed
+or switched. The only repository addition in this pass is this addendum; app, tests, handoff,
+record, cycle log, prior reports and rollback fixture are unmodified.
