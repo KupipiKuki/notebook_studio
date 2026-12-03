@@ -151,8 +151,7 @@ Rules:
     floating `throw` to `Script error.`. These are entry prerequisites if WebKit is ever added to
     the matrix, not claims of coverage; the `referrerpolicy=no-referrer` no-Referer guarantee above
     is scoped to the committed Chromium + Firefox matrix (verified by S3-16 there).
-  - No WebKit coverage (outside the committed matrix); real Pyodide/matplotlib remain blocked as in
-    P2-A.
+  - Real Pyodide/matplotlib remain blocked as in P2-A.
 - A sandboxed HTML iframe can still make network requests and consume CPU/memory; P2-A does not add
   resource limits or a network-denying CSP to HTML previews.
 - The native OS file pickers and the CDN-hosted dependencies are outside automated control.

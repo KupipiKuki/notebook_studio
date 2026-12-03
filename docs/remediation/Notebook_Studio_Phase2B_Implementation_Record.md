@@ -400,6 +400,8 @@ delivered beacon would have been counted).
   switch).
 - Trust model updated to “P2-B implemented, pending QA/audit” AFTER the code landed (its status line
   now reflects the completed QA/audit state — see AUD-P2B-01 in §1.4).
-- QA/QC report and independent auditor decision: NOT created by the coder (their job).
+- QA/QC report and independent auditor decision: authored by the independent QA/QC reviewer and the
+  independent auditor respectively (`docs/audit/Notebook_Studio_Phase2B_QAQC.md`,
+  `docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`); the coder does not edit them.
 - G2 was NOT declared by the coder; the independent auditor declared Gate G2 for the committed
   Chromium + Firefox matrix with the P2-B decision (`a61ee02`).
