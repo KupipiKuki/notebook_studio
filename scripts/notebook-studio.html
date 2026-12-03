@@ -3357,20 +3357,20 @@
     '    _Promise_resolve(p).then(function(result) { finish(null, result); },',
     '                             function(err) { finish(errMsg(err), undefined); });',
     '  }',
-    '  function postRuntimeError(message) {',
+    '  function postRuntimeError(kind, message) {',
     '    if (!post) return;',
-    '    try { post({ channel: CHANNEL, type: "runtime-error", message: bounded(safeString(message), 10000) }); } catch (e) {}',
+    '    try { post({ channel: CHANNEL, type: "runtime-error", kind: kind, message: bounded(safeString(message), 10000) }); } catch (e) {}',
     '  }',
     '  window.addEventListener("error", function(e) {',
     '    var m;',
     '    try { m = (e && e.message) ? _String(e.message) : "Sandbox error event"; } catch (err) { m = "Sandbox error event"; }',
-    '    postRuntimeError(m);',
+    '    postRuntimeError("error", m);',
     '  });',
     '  window.addEventListener("unhandledrejection", function(e) {',
     '    var r = e && e.reason;',
     '    var m;',
     '    try { m = (r && r.message) ? _String(r.message) : _String(r); } catch (err) { m = "Unhandled rejection in sandbox"; }',
-    '    postRuntimeError(m);',
+    '    postRuntimeError("rejection", m);',
     '  });',
     '  function adopt(port) {',
     '    post = port.postMessage.bind(port);',
@@ -3425,6 +3425,11 @@
       // P2-B (N01): opaque-origin runner frame. Same-origin is never granted.
       frame.setAttribute('data-nb-js-runner', '1');
       frame.setAttribute('sandbox', 'allow-scripts');
+      // QA-P2B-01 hardening: a cell can navigate this frame itself (the one
+      // disclosed egress path — see the trust model); no-referrer keeps that
+      // single outbound navigation from carrying the app URL/local path in a
+      // Referer header. No other frame attribute changes.
+      frame.setAttribute('referrerpolicy', 'no-referrer');
       frame.setAttribute('aria-hidden', 'true');
       frame.tabIndex = -1;
       frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;';
@@ -3498,8 +3503,15 @@
       return;
     }
     if (data.type === 'runtime-error') {
+      // QA-P2B-02: legacy-faithful log text. Rejections restore the
+      // `Unhandled Promise: ` prefix the host's own listener uses; plain
+      // error events log the message as-is. Backward-compatible: an absent
+      // `kind` (older frames) logs the bare message. The legacy
+      // `filename:lineno` snippet is NOT carried — the sandbox document is
+      // about:srcdoc, so host line numbers would be meaningless.
       if (typeof data.message === 'string' && data.message) {
-        logError('System', data.message.slice(0, 10000), '');
+        const msg = data.message.slice(0, 10000);
+        logError('System', data.kind === 'rejection' ? 'Unhandled Promise: ' + msg : msg, '');
       }
       return;
     }

@@ -35,7 +35,21 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
 | Blocking: hung run when `JSON.stringify` yields `undefined` | `scripts/notebook-studio.html` — bootstrap `finish()` inside `buildJsRunnerSrcdoc` | `formatJsArg` returns `_JSON_stringify(arg, null, 2)` for non-null objects, and `JSON.stringify` RETURNS `undefined` (does not throw) when an object's `toJSON` returns `undefined` (e.g. `return { toJSON: function() { return undefined; } };`). The unfixed code then evaluated `rt.length` on `undefined` → TypeError inside the promise fulfillment → no `result` message → the host run hung forever with the prompt stuck `[*]` (legacy rendered `Out: undefined`). Fix: `if (typeof rt !== "string") rt = safeString(rt);` before the 100,000-char truncation (`safeString(undefined)` is `"undefined"`, matching legacy `'Out: ' + undefined`). Nothing else changed. |
 | Compatibility fidelity: `console.table` must not swallow stringify throws | `scripts/notebook-studio.html` — bootstrap `consoleObj.table` | The handoff §4 snippet is `String(_JSON_stringify(arg, null, 2))`; the first implementation wrapped it in `safeString(...)`, so `console.table(circularObject)` silently logged an empty line and the cell succeeded, while legacy (and the spec) let the TypeError propagate and fail the run. Fixed to `push("stdout", _String(_JSON_stringify(arg, null, 2)))` — `_String(undefined)` renders `"undefined"`, a stringify throw propagates to the cell. No try/catch. |
 | Regression coverage | `tests/phase2b-js-isolation.spec.js` — S3-05 | Two seeded cells appended after cell 5 (no new test row): cell 6 `return { toJSON: function() { return undefined; } };` must render exactly `Out: undefined` with a numeric prompt (`[n]`, not `[!]`, not stuck `[*]` — this cell hangs the unfixed build, no timeout/retry workaround added); cell 7 `var c = {}; c.self = c; console.table(c); return 'AFTER-TABLE';` must fail with `[!]`, an error line, output NOT containing `AFTER-TABLE` (throw propagates), and the cumulative error-log expectation is now exactly `errBefore + 4` (cells 3, 4, 5, 7 — recounted, not loosened). Both cells are legacy-faithful, so S3-05 stays pre-green on the negative control (verified, §7). |
-| Stability: test-only wait widening (flake class, no assertion change) | `tests/helpers.js` — `waitForApp`; `tests/phase2b-js-isolation.spec.js` — `waitPromptLeaveRunning` | The first post-fix `--repeat-each=5` run showed 5 Firefox rows timing out: `waitForApp`'s fixed 30 s selector wait (5 rows) and the S3-05 prompt poll (1 row, prompt still `[ ]` after 30 s under a saturated event loop) — the documented QA-P2A-04 CDN boot-budget flake class (page.goto already allows 60 s; identical phase1-persistence timeouts occur on the unchanged Phase 1 code under maximum parallel load). Remedy per the Phase 2 handoff ("test-only wait increase; do not change the assertion"): `waitForApp` 30 s → 60 s (matches the goto budget) and the prompt poll 30 s → 60 s. Pure wait widening; every assertion intact. After the widening: stability 230/230 and a fresh full matrix 362/362. |
+| Stability: test-only wait widening (flake class, no assertion change) | `tests/helpers.js` — `waitForApp`; `tests/phase2b-js-isolation.spec.js` — `waitPromptLeaveRunning` | The first post-fix `--repeat-each=5` run showed 5 Firefox rows timing out: `waitForApp`'s fixed 30 s selector wait (5 rows) and the S3-05 prompt poll (1 row, prompt still `[ ]` after 30 s under a saturated event loop) — the documented QA-P2A-04 CDN boot-budget flake class (page.goto already allows 60 s; identical phase1-persistence timeouts occur on the unchanged Phase 1 code under maximum parallel load). Remedy per the Phase 2 handoff ("test-only wait increase; do not change the assertion"): `waitForApp` 30 s → 60 s (matches the goto budget) and the prompt poll 30 s → 60 s. Pure wait widening; every assertion intact. After the widening: stability 230/230 and a fresh full matrix 362/362 **(figures for the earlier 46-test spec, QA-P2B-03; the current 66-test spec's figures are in §6)**. |
+
+### 1.2 QA remediation batch (source: QA/QC review of `6df165b`, QA-P2B-01…07; December 2, 2026)
+
+| Finding | File / function | Change |
+| --- | --- | --- |
+| QA-P2B-01 (Medium): self-navigation egress channel — hardening | `scripts/notebook-studio.html` — `ensureJsRunner()` | Added `frame.setAttribute('referrerpolicy', 'no-referrer')` before `appendChild` (the only frame-attribute change). The runner frame's single disclosed outbound navigation can no longer carry the app URL/local path in a `Referer` header. Runtime-verified by S3-16 on all four browser×origin combos: the harness records the hit with an EMPTY `Referer`; a plumbing diagnostic (temporary, uncommitted, deleted) confirmed the harness DOES record the Referer (`http://127.0.0.1:…/scripts/notebook-studio.html`) when no policy suppresses it — the assertion is not vacuous. **The meta-tag contingency was NOT needed: the iframe `referrerpolicy` attribute alone suppresses the header on both Chromium and Firefox.** |
+| QA-P2B-01: disclosure | `docs/security/Notebook_Studio_Trust_Model.md`; this record §2/§8/§9 | The blanket "network egress is blocked" wording is replaced by the accurate enumeration (fetch/XHR/WebSocket/EventSource/beacon/image/import()/external scripts/workers/iframes are CSP-blocked) plus the precise self-navigation disclosure: "A JS cell can navigate its own sandbox frame, which issues at most one outbound request per realm before the load counter marks the runner dead (no flood, no host execution). The request can carry only data the cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no CSP-only fix exists." Handoff §14 records the same. |
+| QA-P2B-01: residual-boundary test | `tests/phase2b-js-isolation.spec.js` — S3-16 (new, per-origin loop) | Navigates the sandbox frame to the harness `/__egress?nav=1` and asserts the exact boundary: run rejected with `JavaScript sandbox was terminated; reload the page` (asserted BEFORE any long poll, so the byte-exact legacy control fails fast via its `parent === window → 'HOST-REALM'` guard, non-destructively), no `Out:`, prompt `[!]`, `window.__navRun` undefined, EXACTLY one harness hit (`expect.poll` then `toBe(1)`), the hit's `Referer` empty, the second run gives the same terminated error with NO additional hit, and exactly one runner frame remains. This row documents the disclosed residual boundary; it is not an endorsement of the channel. Harness note: the `/__egress?nav=1` variant returns a navigable 200 HTML document (a 204 never replaces the frame document, so no `load` event — and therefore no realm-death detection — could fire on a 204); S3-04's plain `/__egress` probes keep their 204 semantics, unchanged. |
+| QA-P2B-02 (Low): floating async error text restored | `scripts/notebook-studio.html` — frame `postRuntimeError(kind, message)` + host `handleJsRunnerPortMessage` | The frame now posts `{channel, type:'runtime-error', kind:'error'\|'rejection', message}` (`'error'` from the window error listener, `'rejection'` from `unhandledrejection`). The host logs `logError('System', 'Unhandled Promise: ' + msg, '')` for `kind === 'rejection'` and `logError('System', msg, '')` otherwise (bounded as before; backward-compatible when `kind` is absent). The legacy `Unhandled Promise: ` prefix is restored; the legacy `filename:lineno` snippet is NOT carried (the sandbox document is `about:srcdoc`; host line numbers would be meaningless) — documented here and in handoff §14. |
+| QA-P2B-02: regression row | `tests/phase2b-js-isolation.spec.js` — S3-17 (new, per-origin loop) | Two cells whose floating errors surface asynchronously (`setTimeout(throw new Error('float-sync'), 0)` / `setTimeout(Promise.reject(new Error('float-reject')), 0)`): each run returns its `Out:` immediately, then the error log is polled: contains `float-sync` and NOT `Unhandled Promise: float-sync`; contains `Unhandled Promise: float-reject`. `trackErrors(page, origin, ['float-sync', 'float-reject'])` — a row-scoped allowance for the two deliberate floating-error console lines this row's own cells produce (the legacy app surfaces them identically), never a broad allowlist. Legacy-faithful: pre-green on the `36865c9` control (verified §7). |
+| QA-P2B-03 (Low): stale record counts | this record §1.1/§6.1 | The `230/230` and `362/362` figures in §1.1/§6.1 belonged to the earlier 46-test spec; both places now label them explicitly as such and point to §6 for the current figures. |
+| QA-P2B-04 (Low): S3-12 static-guard strengthening | `tests/phase2b-js-isolation.spec.js` — S3-12 (no new row) | Now asserts: exactly ONE `new Function(` call form in the whole app and its index inside the `buildJsRunnerSrcdoc` slice; no `eval(` call form anywhere; no string-form `setTimeout('…')`/`setInterval('…')` (regex `set(?:Timeout|Interval)\s*\(\s*['"]`); the COMPLETE CSP meta policy string (not just fragments). Existing checks kept. Comments that mention the words without call parens do not trip the call-form assertions. |
+| QA-P2B-07 (Low): host-side mid-run detach — documentation only | this record §9; trust model residuals | Documented: "a host-side detach of the runner during an in-flight run leaves that run pending until reload; it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item for Phase 3." No code change. |
+| QA-P2B-05/06 (informational) | this record §6.1/§9 | No code change. QA-P2B-05: the stability flake is environmental (CDN stall under parallel load; QA measured the identical class on unchanged Phase 1 code); per-attempt results recorded in §6.1. QA-P2B-06: sandbox runtime errors drive O(messages) host-side error-log DOM work with the row count capped at 50 (`MAX_LOG_ENTRIES`) — pre-existing, identical on the pre-P2-B app, a Phase 3 availability item. |
 
 ## 2. Explicit compatibility changes (handoff §7, all documented)
 
@@ -43,17 +57,24 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
    `localStorage`, `sessionStorage`, cookies, IndexedDB, caches, or app globals.
 2. The host `window.nbVars` no longer exists. Inside a cell, `nbVars` and `window.nbVars` are the
    sandbox object; it persists across runs and notebooks in the session and resets on reload.
-3. Network access from JS cells is blocked by CSP: `fetch`, XHR, WebSocket, `EventSource`,
-   `sendBeacon`, `import()`, images/fonts/media, workers and external scripts fail. Stricter than
-   before.
+3. Subresource network access from JS cells is blocked by CSP: `fetch`, XHR, WebSocket,
+   `EventSource`, `sendBeacon`, `import()`, images/fonts/media, workers, external scripts and
+   iframes all fail. **Disclosed exception (QA-P2B-01): a cell can navigate its own sandbox frame,
+   which issues at most one outbound request per realm before the runner fails closed** — the
+   request carries only cell-owned data, `referrerpolicy=no-referrer` suppresses the Referer, and
+   `navigate-to` is unimplemented so no CSP-only fix exists. Stricter than before for every
+   enumerated mechanism.
 4. Modal dialogs (`alert`/`confirm`/`prompt`), popups (`window.open`), downloads and top-level
    navigation are unavailable (sandbox without those permissions).
 5. `document` inside a cell is the sandbox document, not the app document; elements created there
    are not host nodes.
 6. The inspector reflects the sandbox state at the end of the last run and on refresh (1 s
    fallback); asynchronous mutations after a run are visible after the next refresh/run.
-7. Console formatting, `Out:` formatting, error messages and the drop-logs-on-error behavior are
-   unchanged (S3-05 asserts the exact bytes).
+7. Console formatting, `Out:` formatting and the drop-logs-on-error behavior are unchanged (S3-05
+   asserts the exact bytes). Floating async errors keep the legacy error-log TEXT (`Unhandled
+   Promise: ` prefix restored for rejections, QA-P2B-02) but the legacy `filename:lineno` snippet
+   is NOT carried: the sandbox document is `about:srcdoc`, so host-realm line numbers would be
+   meaningless; the message text, the `System` source and the visibility are preserved.
 8. A runaway/infinite-loop cell can still block the main thread (no timeout in this batch);
    Phase 3 item.
 9. The sandbox realm is shared with user code; user code can interfere with its own run protocol
@@ -76,11 +97,11 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
 
 | Value | Value |
 | --- | --- |
-| Working-tree app blob (`git hash-object scripts/notebook-studio.html`) | `c52df8de7aeee8b115af1a909deb19eee0de6ad2` (pre-QA-fix state: `42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58`) |
-| SHA-256 (as committed, CRLF) | `F96EC27A3EE2007B61B5753563393D3FB2C8A92B14D83130A59848FB81DC75C5` |
-| Bytes as committed | 191,514 (4,860 CRLF pairs; pure CRLF — every LF is a CRLF pair) |
-| LF-normalized SHA-256 / bytes | `0d100b640512bd6e4f3a61351fec20386b50668a39f5b8c6a123e20ef493f90b` / 186,654 |
-| Lines | 4,535 (`Measure-Object -Line`), 4,534 non-blank |
+| Working-tree app blob (`git hash-object scripts/notebook-studio.html`) | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` (pre-QA-remediation state: `c52df8de7aeee8b115af1a909deb19eee0de6ad2`; pre-QA-fix state: `42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58`) |
+| SHA-256 (as committed, CRLF) | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` |
+| Bytes as committed | 192,430 (4,872 CRLF pairs; pure CRLF — every LF is a CRLF pair) |
+| LF-normalized SHA-256 / bytes | `57c28954cf5e9577dffe3e7691b1e8137ed3d630496f2c657366219cff191941` / 187,558 |
+| Lines | 4,547 (`Measure-Object -Line`), 4,546 non-blank |
 | `git diff --check` (app/tests/config/CI) | clean (exit 0); pinned plan and rollback fixture unchanged |
 
 ## 5. Test inventory
@@ -99,8 +120,9 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
   (fail-closed boot via a `srcdoc` no-op patch — slow row, consumes the 10 s boot timeout), S3-10
   (import/transfer never auto-run; explicit run stays sandboxed), S3-11 (concurrent attribution,
   regression guard), S3-12 (static source guard, reads the app under test so the negative control
-  fails it).
-- **Coverage beyond the handoff's required minimum (this batch, same per-origin loop):**
+  fails it; strengthened per QA-P2B-04: exactly one `new Function(` call form, inside the builder
+  slice; no `eval(`; no string-form timers; complete CSP meta string).
+- **Coverage beyond the handoff's required minimum (same per-origin loop):**
   - **S3-13** — realm death is fail-closed: a cell that reloads the runner frame mid-run gets the
     pending run rejected with `JavaScript sandbox was terminated; reload the page` (no `Out:` line,
     prompt `[!]`, no host marker), the dead state is sticky on a second run, and exactly one
@@ -114,30 +136,35 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
     `nbVars` keys render exactly 500 real inspector rows plus the single synthetic truncated row
     (`…` / `truncated` / `variable snapshot truncated`), with a refresh re-rendering exactly 501
     rows (no freeze).
+  - **S3-16** (QA-P2B-01) — the disclosed self-navigation residual boundary: one harness hit per
+    realm, empty `Referer`, fail-closed death, sticky dead state, no additional hit on a second
+    run, exactly one runner frame. Boundary documentation, not an endorsement.
+  - **S3-17** (QA-P2B-02) — floating async errors keep the legacy error-log text (`Unhandled
+    Promise: ` prefix for rejections; no prefix for plain errors; snippet not carried).
 - `trackErrors(...).expectNone()` at the end of every page test. The ONLY `extraAllow` entries are
   the documented CSP-refusal strings for S3-04's deliberate probes (`'Content Security Policy'`,
-  `'Content-Security-Policy'`, `'Refused to connect'`, `'Refused to load'`). No broad allowlist.
+  `'Content-Security-Policy'`, `'Refused to connect'`, `'Refused to load'`) and the row-scoped
+  floating-error strings of S3-17 (`'float-sync'`, `'float-reject'`). No broad allowlist.
 - No app test hooks were added; `data-nb-js-runner` is a stable DOM marker only.
 
 ## 6. Results (exact counts per browser and origin)
 
-All runs from `C:\Git\notebook_studio`, `--reporter=list`, after the pre-QA-review fixes (§1.1) and
-the wait widening. Application identity is UNCHANGED by this batch (additive test coverage only;
-the app blob/SHA-256/bytes in §4 are still current).
+All runs from `C:\Git\notebook_studio`, `--reporter=list`, after the QA remediation batch (§1.2).
+Application identity changed in this batch (§4); the app blob/SHA-256/bytes there are current.
 
 | Run | Chromium | Firefox | Result |
 | --- | --- | --- | --- |
-| `phase2b-js-isolation.spec.js` (S3 rows) | 29/29 (14 `@file` + 14 `@http` + S3-12) | 29/29 (14 `@file` + 14 `@http` + S3-12) | 58 passed, 0 failed |
-| Full matrix `npx playwright test` | 187/187 | 187/187 | 374 passed, 0 failed |
-| Stability `phase2b… --repeat-each=5` | 145/145 | 145/145 | 290 passed, 0 failed |
+| `phase2b-js-isolation.spec.js` (S3 rows) | 33/33 (16 `@file` + 16 `@http` + S3-12) | 33/33 (16 `@file` + 16 `@http` + S3-12) | 66 passed, 0 failed |
+| `phase2-security.spec.js` + `phase2-qa-strengthening.spec.js` (P2-A regression) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 82 passed, 0 failed |
+| Full matrix `npx playwright test` | 191/191 | 191/191 | 382 passed, 0 failed |
+| Stability `phase2b… --repeat-each=5` | 165/165 | 165/165 | 330 passed, 0 failed |
 | `phase1-rollback.spec.js` | 1/1 | 1/1 | 2 passed, 0 failed |
-| `npx playwright test --list` | — | — | `Total: 374 tests in 6 files` |
-| `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (148,336 chars)` |
+| `npx playwright test --list` | — | — | `Total: 382 tests in 6 files` |
+| `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (149,248 chars)` |
 | `node --check tests/check-inline-syntax.mjs` | — | — | OK (exit 0) |
 
-(The first stability attempt in this batch had 8 Firefox rows timing out on the 60 s `waitForApp`
-boot wait under the saturated repeat-each load — the documented QA-P2A-04 environment flake class,
-wait timeouts only, no assertion failures; the immediate re-run passed 290/290.)
+(Stability per-attempt detail in §6.1; the first stability attempt of the test-strengthening batch
+had 8 Firefox `waitForApp` timeouts — the environmental QA-P2B-05 class.)
 
 ### 6.1 Stability note (documented, fixed)
 
@@ -147,8 +174,9 @@ cause of the S3-11 flake: `expect.poll(...).not.toBe('[*]')` could observe the p
 prompt state on a busy browser and pass before the run started. Fixed in the spec (not the app):
 `runCellAndWait`/S3-11 now first wait for the prompt to reach running-or-finished
 (`/^\[\*\]$|^\[\d+\]$|^\[!\]$/`) and then to leave `[*]`. After the fix, `--repeat-each=5` passed
-230/230 and a fresh full matrix passed 362/362. No assertion was weakened; the P2-A specs were not
-modified at all.
+230/230 and a fresh full matrix passed 362/362 **(figures for the earlier 46-test spec — S3-01..
+S3-12 only; the current 66-test spec's figures are in §6)**. No assertion was weakened; the P2-A
+specs were not modified at all.
 
 Post pre-QA-fix re-run: the first `--repeat-each=5` attempt after the §1.1 code fixes showed 5
 Firefox rows failing on WAIT timeouts only (`waitForApp`'s fixed 30 s boot wait ×5, and one S3-05
@@ -157,7 +185,16 @@ boot-budget flake class; the same class hits UNCHANGED phase1-persistence rows (
 in this batch had 10 such Firefox boot timeouts at the 60 s wait, all green on the immediate
 re-run). Remedy per the handoff ("test-only wait increase; do not change the assertion"):
 `waitForApp` 30 s → 60 s and the prompt poll 30 s → 60 s. With the widening: `--repeat-each=5`
-passed 230/230 and a fresh full matrix passed 362/362. No assertion was weakened.
+passed 230/230 and a fresh full matrix passed 362/362 **(QA-P2B-03: figures for the earlier
+46-test spec; the current figures are in §6)**. No assertion was weakened.
+
+Post test-strengthening batch (S3-13/14/15): attempt 1 = 329/330 and attempt 2 = 329/330 — the same
+single row (`S3-11`, firefox `@http`) stalled on the prompt wait; the captured page snapshot showed
+cell 0 completed (`[1]`, `A-DONE`, `Out: A`) while cell 1's bound click never registered (prompt
+`[ ]`) under ~20 concurrent browser instances — the QA-P2B-05 environmental class (QA measured the
+identical signature 10/290 on this spec and 10/450 on unchanged Phase 1 code). S3-11 passed 10/10
+Firefox in isolation and the full spec passed 198/198 at `--repeat-each=3` between the attempts.
+Attempt 3: **330/330**.
 
 ## 7. Negative control (byte-exact pre-P2-B app)
 
@@ -168,8 +205,8 @@ git rev-parse 36865c9:scripts/notebook-studio.html → 70c1af89a2164a1ae6ea693cb
 NB_APP_PATH=%TEMP%\nb-p2b-prefix.html  npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
 ```
 
-Result (re-verified with the current 58-test spec after the pre-QA fixes §1.1): **50 failed /
-8 passed (58 run)**. Classification per browser and origin:
+Result (re-verified with the current 66-test spec after the QA remediation §1.2): **54 failed /
+12 passed (66 run)**. Classification per browser and origin:
 
 | Row | Chromium `@file` | Chromium `@http` | Firefox `@file` | Firefox `@http` | Expected |
 | --- | --- | --- | --- | --- | --- |
@@ -188,15 +225,17 @@ Result (re-verified with the current 58-test spec after the pre-QA fixes §1.1):
 | S3-13 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
 | S3-14 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
 | S3-15 (beyond minimum) | FAIL | FAIL | FAIL | FAIL | fail (no sandbox at all) ✓ |
+| S3-16 (QA-P2B-01) | FAIL | FAIL | FAIL | FAIL | fail fast, non-destructive ✓ |
+| S3-17 (QA-P2B-02) | pass | pass | pass | pass | pre-green ✓ |
 
-**Pre-green rows: S3-05 and S3-11 only** (4 + 4 = 8 passes); every other row, including the three
-new beyond-minimum rows, fails on the pre-sandbox app. The `NB_APP_PATH` banner was visible in the
-run output; the app booted on every row — zero suite-level timeouts (S3-09's 10 s boot timeout and
-the S3-13 pre-fix rows stay inside the 120 s global budget: the S3-13 legacy rows consume ~60 s of
-their prompt poll and fail with assertions, the whole negative control completed in ~1.6 m), all
-failures were assertion failures (the targeted isolation guarantees), and the app was not destroyed
-by any row (S3-03's marker-append design). The two new S3-05 cells (§1.1) pass on the legacy app
-(verified: legacy renders `Out: undefined` and legacy `console.table` throws), so S3-05 stays
+**Pre-green rows: S3-05, S3-11 and S3-17** (4 + 4 + 4 = 12 passes); every other row, including the
+beyond-minimum rows, fails on the pre-sandbox app. S3-16 fails FAST and non-destructively on the
+legacy control: its `parent === window` guard makes the cell return `HOST-REALM` before any
+navigation, so the terminated-error assertion fails in ~1.3 s and the host page is never navigated
+away (zero suite-level timeouts; the whole negative control completed in ~1.7 m). The `NB_APP_PATH`
+banner was visible in the run output; the app booted on every row. The two new S3-05 cells (§1.1)
+and the S3-17 row pass on the legacy app (verified: legacy renders `Out: undefined`, legacy
+`console.table` throws, and legacy already logs `Unhandled Promise: float-reject`), so they stay
 pre-green. Tests were not altered to make the pre-fix run green.
 
 ## 7.1 Targeted fix guard against byte-exact `1eefb88` (both pre-QA defects)
@@ -229,20 +268,36 @@ guard for the pre-QA fixes is cell 6. No test was altered to manufacture a failu
 
 S3-04 passed on BOTH browsers and BOTH origins with the harness egress counter at exactly 0 after
 `fetch`, `XMLHttpRequest`, `navigator.sendBeacon`, `new Image().src` and `import()` probes against
-the loopback harness — the CSP meta tag IS enforced inside the sandboxed `srcdoc` document on
-Chromium and Firefox. **No `blob:` runner fallback was needed**; the required CSP stays as
-specified. Note (documented, not a weakness of the fix): Chromium's `sendBeacon` returns `true`
+the loopback harness — the CSP meta tag IS enforced for subresource loads inside the sandboxed
+`srcdoc` document on Chromium and Firefox. **No `blob:` runner fallback was needed**; the required
+CSP stays as specified. **The CSP does NOT cover the runner document's own navigation — that is the
+disclosed self-navigation residual (QA-P2B-01), bounded and tested by S3-16**: one outbound request
+per realm, empty `Referer` (`referrerpolicy=no-referrer`), fail-closed death, no flood, no host
+execution. Note (documented, not a weakness of the fix): Chromium's `sendBeacon` returns `true`
 when the beacon is merely queued and then blocks the actual dispatch on the CSP violation, so the
 authoritative zero-delivery criterion is the harness hit counter (the row's cell waits 150 ms so a
 delivered beacon would have been counted).
 
 ## 9. Residuals (not silently claimed)
 
+- **Self-navigation egress (QA-P2B-01, disclosed and bounded)**: a JS cell can navigate its own
+  sandbox frame, which issues at most one outbound request per realm before the load counter marks
+  the runner dead (no flood, no host execution). The request can carry only data the cell created
+  or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app
+  globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
+  so no CSP-only fix exists. Every enumerated subresource mechanism (fetch/XHR/WebSocket/
+  EventSource/beacon/image/import()/external scripts/workers/iframes) is CSP-blocked (S3-04).
 - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
 - The runner realm is shared with user code; user code can interfere with its own protocol
   messages. It cannot reach the host.
-- No guarantee against browser-level CSP gaps (WebRTC, DNS prefetch); the cell has no host secrets
-  to exfiltrate.
+- **A host-side detach of the runner during an in-flight run leaves that run pending until reload
+  (QA-P2B-07)**: it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item
+  for Phase 3.
+- Sandbox runtime errors drive O(messages) host-side error-log DOM rebuilds; the row count is
+  capped at 50 (`MAX_LOG_ENTRIES`) and the badge is bounded — pre-existing and identical on the
+  pre-P2-B app (QA-P2B-06, informational); Phase 3 availability item.
+- Browser-level CSP gaps (WebRTC, DNS prefetch) are not covered by this design; the cell has no
+  host secrets to exfiltrate.
 - No WebKit coverage (outside the committed matrix); real Pyodide/matplotlib remain blocked as in
   P2-A.
 - The 10 s boot-timeout failure mode is fail-closed (no host fallback) by design; availability on a

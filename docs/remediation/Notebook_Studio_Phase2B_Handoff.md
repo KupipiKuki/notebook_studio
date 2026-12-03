@@ -474,3 +474,47 @@ Stop and report (do not improvise) if:
   persistence (stop);
 - the boot timeout makes the S3-09 row exceed the global 120 s budget (report; use a local
   `test.setTimeout`, do not weaken the assertion).
+
+## 14. Post-QA addendum (December 2, 2026)
+
+Appended by the coder after the independent QA/QC review of `6df165b`
+(`docs/audit/Notebook_Studio_Phase2B_QAQC.md`, PASS WITH FINDINGS, QA-P2B-01…07). §1–§13 above are
+unchanged; this addendum records the QA remediation batch resolved on top of it.
+
+**QA-P2B-01 (Medium) — self-navigation egress channel: disclosed + bounded.** The handoff §7 item 3
+wording ("network access from JS cells is blocked by CSP") is hereby made precise: the CSP blocks
+every enumerated SUBRESOURCE mechanism (`fetch`, XHR, WebSocket, `EventSource`, `sendBeacon`,
+`import()`, images/fonts/media, workers, external scripts, iframes), but it does not cover the
+runner document's own navigation, and no sandbox flag forbids self-navigation (`navigate-to` is
+unimplemented in Chromium and Firefox — no CSP-only fix exists). **Disclosure:** "A JS cell can
+navigate its own sandbox frame, which issues at most one outbound request per realm before the load
+counter marks the runner dead (no flood, no host execution). The request can carry only data the
+cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/
+app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
+so no CSP-only fix exists." **Hardening:** the runner frame now carries
+`referrerpolicy="no-referrer"` (the only frame-attribute change; runtime-verified on all four
+browser×origin combinations by the new S3-16 row — the harness records the navigation hit with an
+EMPTY Referer header). The trust model and the implementation record use the same wording; S3-16
+documents the boundary without endorsing it.
+
+**QA-P2B-02 (Low) — floating async error text restored.** The frame's `runtime-error` messages now
+carry a `kind` (`'error'` from the window error listener, `'rejection'` from `unhandledrejection`);
+the host logs `Unhandled Promise: <message>` for rejections and the bare message otherwise
+(backward-compatible when `kind` is absent). This restores the legacy error-log TEXT; the legacy
+`filename:lineno` snippet is NOT carried — the sandbox document is `about:srcdoc`, so host-realm
+line numbers would be meaningless. Covered by the new S3-17 row (legacy-faithful; pre-green on the
+`36865c9` control).
+
+**Added rows (beyond the §9 minimum):** S3-16 (self-navigation residual boundary: one harness hit
+per realm, empty Referer, fail-closed death, sticky dead state, no additional hit on a second run,
+exactly one runner frame; on the `36865c9` control the `parent === window` guard makes it fail fast
+and non-destructively) and S3-17 (floating-error log text). S3-12 was also strengthened (QA-P2B-04):
+exactly one `new Function(` call form in the whole app, inside the `buildJsRunnerSrcdoc` slice; no
+`eval(` call form; no string-form timers; the complete CSP meta string asserted.
+
+**QA-P2B-03/05/06/07:** record counts corrected/labelled (QA-P2B-03); the stability flake stands as
+environmental with per-attempt figures recorded (QA-P2B-05); the O(messages) error-log DOM work with
+the 50-row cap is pre-existing and identical on the pre-P2-B app — Phase 3 availability item
+(QA-P2B-06); "a host-side detach of the runner during an in-flight run leaves that run pending
+until reload; it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item
+for Phase 3" (QA-P2B-07, documentation only).

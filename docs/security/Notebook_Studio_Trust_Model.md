@@ -12,27 +12,32 @@ P2-B; **G2 is not declared**.
 
 P2-B (N01) JavaScript execution isolation, in one paragraph: JavaScript cells execute ONLY inside a
 long-lived, opaque-origin runner iframe (`sandbox="allow-scripts"` — same-origin is never granted;
-`aria-hidden`; offscreen 1px; created at boot at `document.body` level; `data-nb-js-runner="1"`)
-whose static bootstrap document carries the CSP meta tag
-`default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'` — so network egress (fetch/XHR/
-WebSocket/beacon/image/import()/external scripts/workers) and every host source are blocked by the
-sandbox AND the CSP. The host and the frame communicate over a private `MessageChannel` port: the
-frame posts a one-time `hello` to `window.parent`, the host validates
-`e.source === jsRunnerFrame.contentWindow` before sending `init` with the transferred `port2`, and
-all run/vars/result/runtime-error traffic flows on that private port with per-run ids, field
-validation, caps and truncation notes. Malformed messages are rejected, duplicates/stale ids are
-ignored, boot failure (10 s timeout) and frame navigation/reload fail closed — there is no
-host-realm `new Function`/`eval` path and no fallback. The host has no `window.nbVars`: the
-sandbox owns the `nbVars` object (persists across runs and notebooks in the session, resets on
-reload), and the inspector renders a validated parent-side snapshot (`jsVarSnapshot`) refreshed
-after each run and on demand (1 s fallback). JS cells show a visible `sandboxed` badge and an
-isolated-run tooltip; no confirmation dialog — Run / Run All / Shift+Enter is the explicit
-authorization, and loading/importing/restoring/transferring never executes a cell. Explicit
-compatibility changes (opaque origin; no host DOM/storage/cookies; network blocked; no
-modals/popups/downloads/navigation; the cell `document` is the sandbox document; snapshot-based
-inspector; unchanged console/`Out:`/error behavior) and residuals (no CPU/time limits — Phase 3;
-in-realm interference by user code; browser-level CSP gaps such as WebRTC/DNS; WebKit out of the
-matrix; real Pyodide/matplotlib still blocked) are recorded in the implementation record §2/§9.
+`aria-hidden`; offscreen 1px; created at boot at `document.body` level; `data-nb-js-runner="1"`;
+`referrerpolicy="no-referrer"` — QA-P2B-01 hardening) whose static bootstrap document carries the
+CSP meta tag `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'`. Subresource egress —
+`fetch`, XHR, WebSocket, `EventSource`, `sendBeacon`, image/`import()`/external scripts/workers/
+iframes — is blocked by the CSP; **the one disclosed exception is self-navigation: a JS cell can
+navigate its own sandbox frame, which issues at most one outbound request per realm before the load
+counter marks the runner dead (no flood, no host execution). The request can carry only data the
+cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/
+app globals; `referrerpolicy=no-referrer` suppresses the Referer (verified: the harness records the
+Referer when a policy does not suppress it, and records none from the runner frame on both
+browsers). `navigate-to` is not implemented, so no CSP-only fix exists.** The host and the frame
+communicate over a private `MessageChannel` port: the frame posts a one-time `hello` to
+`window.parent`, the host validates `e.source === jsRunnerFrame.contentWindow` before sending `init`
+with the transferred `port2`, and all run/vars/result/runtime-error traffic flows on that private
+port with per-run ids, field validation, caps and truncation notes. Malformed messages are rejected,
+duplicates/stale ids are ignored, boot failure (10 s timeout) and frame navigation/reload fail
+closed — there is no host-realm `new Function`/`eval` path and no fallback. The host has no
+`window.nbVars`: the sandbox owns the `nbVars` object (persists across runs and notebooks in the
+session, resets on reload), and the inspector renders a validated parent-side snapshot
+(`jsVarSnapshot`) refreshed after each run and on demand (1 s fallback). Floating async errors from
+the sandbox keep the legacy error-log text (`Unhandled Promise: ` prefix for rejections; the legacy
+`filename:lineno` snippet is NOT carried — the sandbox document is `about:srcdoc`, so host line
+numbers would be meaningless). JS cells show a visible `sandboxed` badge and an isolated-run
+tooltip; no confirmation dialog — Run / Run All / Shift+Enter is the explicit authorization, and
+loading/importing/restoring/transferring never executes a cell. Explicit compatibility changes and
+residuals are recorded in the implementation record §2/§9.
 
 Engine-path honesty for the committed matrix: the SQL and Python renderer paths are validated with
 **labeled engine doubles** (`window.initSqlJs` / `window.loadPyodide` fakes) — the real sql.js path
@@ -109,8 +114,26 @@ Rules:
 
 - ~~P2-A does **not** isolate JavaScript execution; that is P2-B.~~ **Closed by P2-B**: JavaScript
   execution is isolated in an opaque-origin sandboxed runner realm with a private MessagePort and a
-  restrictive CSP; residual limits (no CPU/time limits, in-realm interference, browser-level CSP
-  gaps) are listed above and in the implementation record.
+  restrictive CSP. Residual limits (each disclosed, none reachable from cell code to host data):
+  - **Self-navigation egress (QA-P2B-01, disclosed)**: a JS cell can navigate its own sandbox frame,
+    which issues at most one outbound request per realm before the load counter marks the runner
+    dead (no flood, no host execution). The request can carry only data the cell created or the user
+    placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals;
+    `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no
+    CSP-only fix exists. Every other egress mechanism (fetch/XHR/WebSocket/EventSource/beacon/
+    image/import()/external scripts/workers/iframes) is CSP-blocked.
+  - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
+  - The runner realm is shared with user code; user code can interfere with its own protocol
+    messages. It cannot reach the host.
+  - **A host-side detach of the runner during an in-flight run leaves that run pending until
+    reload (QA-P2B-07)**: it is not reachable from cell code (opaque origin) and is a lifecycle/
+    timeout item for Phase 3.
+  - Sandbox runtime errors drive O(messages) host-side error-log DOM work (rows capped at 50 by
+    `MAX_LOG_ENTRIES`); pre-existing and identical on the pre-P2-B app — Phase 3 availability item
+    (QA-P2B-06, informational).
+  - Browser-level CSP gaps (WebRTC, DNS prefetch) are not covered by this design.
+  - No WebKit coverage (outside the committed matrix); real Pyodide/matplotlib remain blocked as in
+    P2-A.
 - A sandboxed HTML iframe can still make network requests and consume CPU/memory; P2-A does not add
   resource limits or a network-denying CSP to HTML previews.
 - The native OS file pickers and the CDN-hosted dependencies are outside automated control.

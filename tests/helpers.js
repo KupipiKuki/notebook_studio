@@ -50,6 +50,20 @@ export async function startHttpServer() {
     // -----------------------------------------------------------------------
     if (url.startsWith('/__egress')) {
       egressHitsCount++;
+      lastEgressRefererValue = req.headers.referer || '';
+      if (url.includes('nav=1')) {
+        // S3-16 navigation variant: a NAVIGABLE 200 document. (A 204 response
+        // never replaces the frame document, so no load event would fire and
+        // the S3-13/S3-16 realm-death detection could not trigger.) The hit
+        // and its Referer are recorded above, exactly like the probe route.
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+        });
+        res.end('<!DOCTYPE html><html><body>egress-nav-target</body></html>');
+        return;
+      }
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -60,6 +74,7 @@ export async function startHttpServer() {
     }
     if (url.startsWith('/egress.js')) {
       egressHitsCount++;
+      lastEgressRefererValue = req.headers.referer || '';
       res.writeHead(200, {
         'content-type': 'application/javascript; charset=utf-8',
         'Access-Control-Allow-Origin': '*',
@@ -82,18 +97,29 @@ export async function startHttpServer() {
 // ---------------------------------------------------------------------------
 // P2-B egress counter (test infrastructure). `fullyParallel` runs one helpers
 // module instance per Playwright worker process, so this module-level counter
-// is naturally per-worker. Used only by the S3-04 row.
+// is naturally per-worker. Used only by the S3-04/S3-16 rows.
 // ---------------------------------------------------------------------------
 let egressHitsCount = 0;
+let lastEgressRefererValue = null;
 
 /** Number of egress-probe requests that reached this worker's harness. */
 export function egressHits() {
   return egressHitsCount;
 }
 
-/** Reset the per-worker egress counter (called at the start of S3-04). */
+/**
+ * The Referer header of the most recent egress hit ('' when the request
+ * carried none — the S3-16 no-Referer assertion). Harness-only; reset with
+ * the counter.
+ */
+export function lastEgressReferer() {
+  return lastEgressRefererValue;
+}
+
+/** Reset the per-worker egress counter (called at the start of S3-04/S3-16). */
 export function resetEgressHits() {
   egressHitsCount = 0;
+  lastEgressRefererValue = null;
 }
 
 export function getAppUrl(originKind) {

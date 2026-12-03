@@ -878,6 +878,98 @@ for (const origin of ORIGINS) {
       await expect(body.locator('.var-item')).toHaveCount(501);
       mon.expectNone();
     });
+
+    // ---------------------------------------------------------------
+    // S3-16 (QA-P2B-01, beyond the handoff minimum): the DISCLOSED
+    // residual egress boundary — a JS cell can navigate its own sandbox
+    // frame, which issues at most ONE outbound request per realm before
+    // the load counter marks the runner dead. This row documents the
+    // boundary and its bounds; it is not an endorsement of the channel.
+    // ---------------------------------------------------------------
+    test('S3-16 QA-P2B-01: self-navigation is the one disclosed egress path (one request per realm, no Referer, fail-closed)', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      h.resetEgressHits();
+      const navUrl = egressBase + '/__egress?nav=1';
+      // The `parent === window` guard makes the byte-exact legacy control
+      // return HOST-REALM and fail fast WITHOUT navigating the host page.
+      const navCode = [
+        "if (parent === window) { return 'HOST-REALM'; }",
+        "try { parent.__navRun = 1; } catch (e) {}",
+        "location.href = '" + navUrl + "';",
+        "await new Promise(function() {});",
+        "return 'SHOULD-NOT-RETURN';",
+      ].join('\n');
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(workspace([cell('s16', 'javascript', navCode)])),
+      });
+      await page.goto(appUrl, { timeout: 60000 });
+      await h.waitForApp(page);
+
+      // First run: the navigation marks the runner dead and the run is
+      // rejected (asserted before any long poll so the legacy control fails
+      // fast on the terminated-error assertion instead of navigating away).
+      await runCellAndWait(page, 0);
+      const out1 = await cellOutput(page, 0);
+      expect(out1).toContain('JavaScript sandbox was terminated; reload the page');
+      expect(out1).not.toContain('Out:');
+      expect(out1).not.toContain('HOST-REALM');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(await page.evaluate(() => window.__navRun)).toBeUndefined();
+
+      // Exactly ONE harness hit, and it carries NO Referer
+      // (referrerpolicy=no-referrer on the runner frame).
+      await expect.poll(() => h.egressHits(), { timeout: 10000 }).toBe(1);
+      expect(h.egressHits()).toBe(1);
+      expect(h.lastEgressReferer()).toBe('');
+
+      // Second run: dead state is sticky — same terminated error, and no
+      // additional request leaves the realm (one request per realm).
+      await runCellAndWait(page, 0);
+      const out2 = await cellOutput(page, 0);
+      expect(out2).toContain('JavaScript sandbox was terminated; reload the page');
+      expect(out2).not.toContain('Out:');
+      expect(await page.locator('.notebook-cell').nth(0).locator('.cell-prompt').textContent()).toBe('[!]');
+      expect(h.egressHits()).toBe(1);
+      expect(await page.evaluate(() =>
+        document.querySelectorAll('iframe[data-nb-js-runner]').length)).toBe(1);
+      expect(await page.evaluate(() => window.__navRun)).toBeUndefined();
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S3-17 (QA-P2B-02, beyond the handoff minimum): floating async errors
+    // keep the legacy error-log text — plain errors log the bare message,
+    // unhandled rejections keep the `Unhandled Promise: ` prefix.
+    // ---------------------------------------------------------------
+    test('S3-17 QA-P2B-02: floating async error log text is legacy-faithful (prefix restored)', async ({ page }) => {
+      // 'float-sync' / 'float-reject' are the DELIBERATE floating-error
+      // console lines produced by this row's own cells (the sandbox and the
+      // legacy app both surface them); row-scoped allowance, never a broad one.
+      const mon = h.trackErrors(page, origin, ['float-sync', 'float-reject']);
+      await h.seedStorage(page, {
+        np_notebook_state: JSON.stringify(workspace([
+          cell('e1', 'javascript', "setTimeout(function(){ throw new Error('float-sync'); }, 0);\nreturn 'SYNC-OK';"),
+          cell('e2', 'javascript', "setTimeout(function(){ Promise.reject(new Error('float-reject')); }, 0);\nreturn 'REJ-OK';"),
+        ])),
+      });
+      await page.goto(appUrl, { timeout: 60000 });
+      await h.waitForApp(page);
+
+      // The cells themselves succeed immediately — the errors are floating.
+      await runCellAndWait(page, 0);
+      expect(await cellOutput(page, 0)).toContain('Out: SYNC-OK');
+      await runCellAndWait(page, 1);
+      expect(await cellOutput(page, 1)).toContain('Out: REJ-OK');
+
+      const errLog = page.locator('#errorLogList');
+      await expect.poll(() => errLog.textContent(), { timeout: 10000 }).toContain('float-sync');
+      const text = await errLog.textContent();
+      expect(text).toContain('float-sync');
+      expect(text).not.toContain('Unhandled Promise: float-sync');
+      await expect.poll(() => errLog.textContent(), { timeout: 10000 })
+        .toContain('Unhandled Promise: float-reject');
+      mon.expectNone();
+    });
   });
 }
 
@@ -939,5 +1031,24 @@ test.describe('phase2b-js-isolation static guard', () => {
     const withoutBuilder = src.slice(0, builderStart) + src.slice(builderEnd);
     expect(builder).toContain('window.nbVars');
     expect(withoutBuilder).not.toContain('window.nbVars');
+
+    // QA-P2B-04: the ONLY `new Function(` call in the whole app is the one
+    // inside the runner builder slice (comments mention `new Function`
+    // without the call parens — assert on the call form, not the words).
+    const nfIndices = [];
+    let nfAt = src.indexOf('new Function(');
+    while (nfAt !== -1) {
+      nfIndices.push(nfAt);
+      nfAt = src.indexOf('new Function(', nfAt + 1);
+    }
+    expect(nfIndices.length).toBe(1);
+    expect(nfIndices[0]).toBeGreaterThan(builderStart);
+    expect(nfIndices[0]).toBeLessThan(builderEnd);
+    // No `eval(` call form anywhere in the app.
+    expect(src.includes('eval(')).toBe(false);
+    // No string-form timer scheduling anywhere (setTimeout('…') etc.).
+    expect(/set(?:Timeout|Interval)\s*\(\s*['"]/.test(src)).toBe(false);
+    // The complete CSP meta policy string (not just fragments).
+    expect(src).toMatch(/content=\\"default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'\\"/);
   });
 });
