@@ -19,7 +19,7 @@ self-approve; QA/QC and the independent auditor decide.**
 | Inspector | `updateVariableInspector` | The host `window.nbVars` global is removed (`window.nbVars = window.nbVars \|\| {}` deleted; no host-realm read remains — all `window.nbVars` occurrences live inside the `buildJsRunnerSrcdoc` bootstrap string). The inspector reads the parent-side `jsVarSnapshot`, refreshed after every run (from the run's `result`) and on demand via `requestJsVarsSnapshot()` (1 s timeout, falls back to the last snapshot). Python introspection block unchanged. The synthetic truncated row is appended when flagged. |
 | Trust UI | `renderCells` header + CSS | JS cells get `<span class="cell-sandbox-badge" title="Runs in an isolated sandbox: no access to this page DOM, storage, or network">sandboxed</span>` inside `.cell-header-left` (title deliberately free of apostrophes); the JS run button title is `Run Cell in isolated sandbox (Shift+Enter)`. New CSS rule `.cell-sandbox-badge` uses `--text-muted`/`--border`. `langSelect.onchange` keeps the badge and tooltip honest when a cell's language changes. No confirmation dialog — Run / Run All / Shift+Enter is the authorization; loading/importing/restoring/transferring never executes a JS cell. |
 | Test infra | `tests/helpers.js` | Added labeled egress-probe routes `/__egress` (204) and `/egress.js` (200, JS) in `startHttpServer`, checked BEFORE the default app response, per-worker counter, `Access-Control-Allow-Origin: *` + `Cache-Control: no-store`; plus `egressHits()` / `resetEgressHits()`. Test infrastructure only — not an app dependency. |
-| Tests | `tests/phase2b-js-isolation.spec.js` (new) | Rows S3-01..S3-12 per handoff §9; both origins and both browsers, fresh contexts, synthetic storage, no `.skip`/`.only`. Spec-local `runCellAndWait` (prompt reaches running/done via `expect.poll`, then leaves `[*]`; no fixed sleeps). |
+| Tests | `tests/phase2b-js-isolation.spec.js` (new) | Rows S3-01..S3-12 per handoff §9 (the batch's required minimum; the current inventory is S3-01..S3-17 — see §5 — after the pre-QA strengthening batch and the QA/auditor remediation batches); both origins and both browsers, fresh contexts, synthetic storage, no `.skip`/`.only`. Spec-local `runCellAndWait` (prompt reaches running/done via `expect.poll`, then leaves `[*]`; no fixed sleeps). |
 
 Latent bug fixed in P2-B scope: `updateVariableInspector` re-fetched
 `document.getElementById('varInspectorEmpty')` on every render, but that element is detached by the
@@ -89,6 +89,20 @@ remains valid because it exercises the COMMITTING (document-replacing 200) navig
 request per realm" holds exactly; for non-committing responses (204/205/abort) the request can be
 repeated per explicit user Run. The S3-16 title/comment now name the committing case and point at
 QA-P2B-08; the `--list` total is unchanged (382 tests in 6 files).
+
+### 1.4 Auditor-findings remediation (source: independent auditor decision `a61ee02`, AUD-P2B-01…06, December 2, 2026)
+
+| Finding | Resolution |
+| --- | --- |
+| AUD-P2B-01 (Low, docs): stale trust-model status/coverage | `docs/security/Notebook_Studio_Trust_Model.md` line 3 now reads: "Status: **P2-B implemented; independent QA PASS; independent auditor decision recorded and Gate G2 declared for the committed Chromium + Firefox matrix** (`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`)." The P2-B coverage string is now `(S3-01..S3-17; 66 tests — 33 per browser)` and the "No security guarantee is declared until … G2 is not declared" sentence is replaced by the accurate scoped statement (QA passed; G2 declared for the committed Chromium + Firefox matrix, `file://` + loopback HTTP; no claim outside it). This record's §1 register line notes the current inventory is S3-01..S3-17 (see §5) while keeping the historical "per handoff §9" context. The cycle log's historical original-batch entry is not rewritten. |
+| AUD-P2B-02 (Low, test): S3-12 must ban the bare `Function(...)` form | One call-form assertion added to S3-12 after the existing `new Function(`/`eval(`/string-timer checks: every `Function(` occurrence must be part of a `new Function(` (`fnCallCount === newFnCallCount`), and there is exactly one (`fnCallCount === 1` — the sandbox bootstrap). All existing assertions kept, nothing weakened. **Non-vacuity proven on TEMP COPIES (never the repo), each run via `NB_APP_PATH` with the repo blob re-verified `df4aeb87…` after every run:** (a) a bare `Function('return 1')()` inserted into a host path → S3-12 FAILS on the NEW assertion (`fnCallCount` 2 ≠ 1); (b) a second `new Function(` → S3-12 FAILS on the existing `nfIndices.length === 1` assertion; (c) `eval('1')` inserted → S3-12 FAILS on the existing `eval(` ban. Green on the real app (S3-12 passes on both browsers). |
+| AUD-P2B-03 (Info, docs): `expectNone` noise sub-class recorded | Record §6.1 now records the auditor's sub-class: under a CDN stall at high parallelism, `trackErrors().expectNone()` can fire on Firefox browser network-noise strings ("Cross-Origin Request Blocked", "downloadable font: download failed") AFTER the row's isolation assertions have passed; zero value mismatches; no assertion or allowlist change (QA-P2A-07 discipline); a CDN-health preflight is a future harness improvement. The §6 stability table row is now labeled a clean-run figure (attempts 1–2 were 329/330 and 320/330 wait/noise-only; attempt 3 was 330/330), consistent with the per-attempt record in §6.1. |
+| AUD-P2B-04 (Info, docs): second cell-reachable pending-run vector | Record §9 and trust model §4 now name it: a cell can sabotage its own realm (e.g. patch `Promise.prototype.then`) so its own and later runs never post a result and prompts stay `[*]` until reload — inside the already-disclosed in-realm interference residual (handoff §7 item 9); host stays responsive, no host fallback, other cell languages work, reload restores; a Phase 3 lifecycle/timeout item DISTINCT from the host-side detach row (QA-P2B-07). No fix is claimed. |
+| AUD-P2B-05 (Info, docs): `referrerpolicy` claim scoped to the committed matrix | Trust model §4 and record §9 now state: WebKit is outside the committed matrix; a supplementary WebKit 27.2 run (auditor AUD-P2B-05) passed every isolation boundary but did NOT honor `referrerpolicy` for a sandbox frame's self-navigation (the app URL appeared as Referer) and degraded a sandbox-document floating `throw` to `Script error.` — entry PREREQUISITES if WebKit is ever added to the matrix, not claims of coverage. The Chromium + Firefox no-Referer claim is unchanged and explicitly scoped (verified by S3-16 there). |
+| AUD-P2B-06 (Info, cosmetic): QA report duplicate §15.1 heading | **QA-owned** — the coder does not edit the QA report; QA will renumber its duplicate `### 15.1` heading and append §16. No action in this batch (recorded here so the register is complete). |
+
+Application identity is UNCHANGED by this batch (docs + one test-only assertion): the app blob
+remains `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` — verified after every mutation-proof run.
 
 ## 2. Explicit compatibility changes (handoff §7, all documented)
 
@@ -202,7 +216,7 @@ Application identity changed in this batch (§4); the app blob/SHA-256/bytes the
 | `phase2b-js-isolation.spec.js` (S3 rows) | 33/33 (16 `@file` + 16 `@http` + S3-12) | 33/33 (16 `@file` + 16 `@http` + S3-12) | 66 passed, 0 failed |
 | `phase2-security.spec.js` + `phase2-qa-strengthening.spec.js` (P2-A regression) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 41/41 (20 `@file` + 20 `@http` + S2-12) | 82 passed, 0 failed |
 | Full matrix `npx playwright test` | 191/191 | 191/191 | 382 passed, 0 failed |
-| Stability `phase2b… --repeat-each=5` | 165/165 | 165/165 | 330 passed, 0 failed |
+| Stability `phase2b… --repeat-each=5` | 165/165 | 165/165 | 330 passed, 0 failed (clean-run figure; attempts 1–2 were 329/330 and 320/330 wait/noise-only — see §6.1) |
 | `phase1-rollback.spec.js` | 1/1 | 1/1 | 2 passed, 0 failed |
 | `npx playwright test --list` | — | — | `Total: 382 tests in 6 files` |
 | `node tests/check-inline-syntax.mjs` | — | — | `inline script 1: OK (149,248 chars)` |
@@ -240,6 +254,15 @@ cell 0 completed (`[1]`, `A-DONE`, `Out: A`) while cell 1's bound click never re
 identical signature 10/290 on this spec and 10/450 on unchanged Phase 1 code). S3-11 passed 10/10
 Firefox in isolation and the full spec passed 198/198 at `--repeat-each=3` between the attempts.
 Attempt 3: **330/330**.
+
+**AUD-P2B-03 (auditor sub-class): `expectNone` noise under CDN stall.** Under a CDN stall at high
+parallelism, `trackErrors().expectNone()` can fire on Firefox browser network-noise strings
+("Cross-Origin Request Blocked", "downloadable font: download failed") AFTER the row's isolation
+assertions have already passed; zero value mismatches occurred anywhere. The substring allowlists
+intentionally do not cover these browser noise strings (QA-P2A-07 discipline) — no assertion or
+allowlist change; a CDN-health preflight is a future harness improvement. The §6 stability table is
+a clean-run figure: attempts 1–2 of the auditor's own x5 run were 329/330 and 320/330 (wait/noise
+only), attempt 3 was 330/330 — consistent with the per-attempt record above.
 
 ## 7. Negative control (byte-exact pre-P2-B app)
 
@@ -341,7 +364,13 @@ delivered beacon would have been counted).
   (S3-04).
 - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
 - The runner realm is shared with user code; user code can interfere with its own protocol
-  messages. It cannot reach the host.
+  messages. It cannot reach the host. **Second, cell-reachable "run pending until reload" vector
+  (AUD-P2B-04, informational): a cell can sabotage its own realm — for example by patching
+  `Promise.prototype.then` — so its own and later runs never post a result and the prompts stay
+  `[*]` until reload.** This is inside the already-disclosed in-realm interference residual
+  (handoff §7 item 9): the host stays responsive, there is no host fallback, other cell languages
+  work, and a reload restores a clean realm; it is a Phase 3 lifecycle/timeout item DISTINCT from
+  the host-side detach row below. No fix is claimed.
 - **A host-side detach of the runner during an in-flight run leaves that run pending until reload
   (QA-P2B-07)**: it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item
   for Phase 3.
@@ -351,7 +380,13 @@ delivered beacon would have been counted).
 - Browser-level CSP gaps (WebRTC, DNS prefetch) are not covered by this design; the cell has no
   host secrets to exfiltrate.
 - No WebKit coverage (outside the committed matrix); real Pyodide/matplotlib remain blocked as in
-  P2-A.
+  P2-A. **WebKit 27.2 supplementary-run prerequisites (AUD-P2B-05, informational):** the auditor's
+  supplementary WebKit run passed every isolation boundary but did NOT honor `referrerpolicy` for a
+  sandbox frame's self-navigation (the app URL appeared as Referer) and degraded a sandbox-document
+  floating `throw` to `Script error.`. These are entry PREREQUISITES if WebKit is ever added to the
+  matrix (a navigation-interception or blob-runner mitigation, and an S3-17 expectation split) —
+  not claims of coverage; the committed-matrix `referrerpolicy=no-referrer` no-Referer claim is
+  scoped to Chromium + Firefox, where S3-16 verifies it.
 - The 10 s boot-timeout failure mode is fail-closed (no host fallback) by design; availability on a
   broken-boot browser is degraded by intent, with a clear per-run error and an error-log entry.
 - Handoff §13 stop conditions: none hit (CSP enforced on both browsers on both origins; the
@@ -363,6 +398,8 @@ delivered beacon would have been counted).
 
 - Implementation committed on `wp/phase1` (no push, no merge, no PR, no reset/clean/stash/branch
   switch).
-- Trust model updated to “P2-B implemented, pending QA/audit” AFTER the code landed.
+- Trust model updated to “P2-B implemented, pending QA/audit” AFTER the code landed (its status line
+  now reflects the completed QA/audit state — see AUD-P2B-01 in §1.4).
 - QA/QC report and independent auditor decision: NOT created by the coder (their job).
-- G2 is NOT declared by the coder.
+- G2 was NOT declared by the coder; the independent auditor declared Gate G2 for the committed
+  Chromium + Firefox matrix with the P2-B decision (`a61ee02`).

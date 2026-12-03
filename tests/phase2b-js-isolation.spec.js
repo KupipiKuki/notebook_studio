@@ -1052,6 +1052,13 @@ test.describe('phase2b-js-isolation static guard', () => {
     expect(src.includes('eval(')).toBe(false);
     // No string-form timer scheduling anywhere (setTimeout('…') etc.).
     expect(/set(?:Timeout|Interval)\s*\(\s*['"]/.test(src)).toBe(false);
+    // AUD-P2B-02: no bare `Function(` constructor call form. Every `Function(`
+    // occurrence must be part of a `new Function(`; a bare `Function('...')()`
+    // host fallback would otherwise pass the guard.
+    const fnCallCount = (src.match(/\bFunction\s*\(/g) || []).length;
+    const newFnCallCount = (src.match(/\bnew\s+Function\s*\(/g) || []).length;
+    expect(fnCallCount).toBe(newFnCallCount);
+    expect(fnCallCount).toBe(1);
     // The complete CSP meta policy string (not just fragments).
     expect(src).toMatch(/content=\\"default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'\\"/);
   });

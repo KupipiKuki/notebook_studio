@@ -1,14 +1,17 @@
 # Notebook Studio — trust model (Phase 2, P2-A + P2-B baseline)
 
-Status: **P2-B implemented, pending QA/audit** (coder batch of December 2, 2026; branch
+Status: **P2-B implemented; independent QA PASS; independent auditor decision recorded and Gate G2
+declared for the committed Chromium + Firefox matrix**
+(`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`; coder batch of December 2, 2026; branch
 `wp/phase1`; implementation record:
 `docs/remediation/Notebook_Studio_Phase2B_Implementation_Record.md`). P2-A (N02, N03, N12, N14,
 resize bounds) was approved by the independent auditor (decision amendment, commit `36865c9` /
 `c971427`); the boundaries below are implemented and covered by `tests/phase2-security.spec.js`
 (S2-01..S2-12), `tests/phase2-qa-strengthening.spec.js` and — for JavaScript execution isolation —
-`tests/phase2b-js-isolation.spec.js` (S3-01..S3-12) on Chromium + Firefox, `file://` + loopback
-HTTP. No security guarantee is declared until the independent QA/QC run and auditor decision for
-P2-B; **G2 is not declared**.
+`tests/phase2b-js-isolation.spec.js` (S3-01..S3-17; 66 tests — 33 per browser) on Chromium +
+Firefox, `file://` + loopback HTTP. QA passed and the independent auditor declared Gate G2 for the
+committed Chromium + Firefox matrix (`file://` + loopback HTTP); no security claim is made outside
+that matrix.
 
 P2-B (N01) JavaScript execution isolation, in one paragraph: JavaScript cells execute ONLY inside a
 long-lived, opaque-origin runner iframe (`sandbox="allow-scripts"` — same-origin is never granted;
@@ -130,7 +133,11 @@ Rules:
     image/import()/external scripts/workers/iframes) is CSP-blocked.
   - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
   - The runner realm is shared with user code; user code can interfere with its own protocol
-    messages. It cannot reach the host.
+    messages. It cannot reach the host. **A cell can also sabotage its own realm (e.g. patch
+    `Promise.prototype.then`) so its own and later runs never post a result and the prompts stay
+    `[*]` until reload (AUD-P2B-04)** — inside this same residual: the host stays responsive, no
+    host fallback, other cell languages work, reload restores; a Phase 3 lifecycle/timeout item
+    distinct from the host-side detach row below. No fix is claimed.
   - **A host-side detach of the runner during an in-flight run leaves that run pending until
     reload (QA-P2B-07)**: it is not reachable from cell code (opaque origin) and is a lifecycle/
     timeout item for Phase 3.
@@ -138,6 +145,12 @@ Rules:
     `MAX_LOG_ENTRIES`); pre-existing and identical on the pre-P2-B app — Phase 3 availability item
     (QA-P2B-06, informational).
   - Browser-level CSP gaps (WebRTC, DNS prefetch) are not covered by this design.
+  - **WebKit is outside the committed matrix.** A supplementary WebKit 27.2 run (auditor
+    AUD-P2B-05) passed every isolation boundary but did NOT honor `referrerpolicy` for a sandbox
+    frame's self-navigation (the app URL appeared as Referer) and degraded a sandbox-document
+    floating `throw` to `Script error.`. These are entry prerequisites if WebKit is ever added to
+    the matrix, not claims of coverage; the `referrerpolicy=no-referrer` no-Referer guarantee above
+    is scoped to the committed Chromium + Firefox matrix (verified by S3-16 there).
   - No WebKit coverage (outside the committed matrix); real Pyodide/matplotlib remain blocked as in
     P2-A.
 - A sandboxed HTML iframe can still make network requests and consume CPU/memory; P2-A does not add
