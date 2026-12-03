@@ -516,3 +516,121 @@ defect was found.
 Run-all policy (P3-C), 50 render cycles and retained-resource measurement (P3-D), SQL scope and
 timeouts (P3-E) and the static-guard/documentation package (P3-F) remain unimplemented; the
 retention half of G3 still has no evidence.
+
+---
+
+## 15. Addendum — AUD-P3B-01 remediation re-verification (`e4a697d`, December 3, 2026)
+
+**Amended P3-B decision: APPROVE.** AUD-P3B-01 is **CLOSED** by independent source, matrix, control
+and late-click probe evidence. The historical decision text above (P3-B APPROVE WITH FINDINGS,
+Gate G3 NOT DECLARED) is retained unchanged as the record of the original decision. AUD-P3B-02/03
+remain the declared informational non-coverage/residuals; neither is actionable for P3-B. Gate G3
+remains **NOT DECLARED** (§15.5).
+
+### 15.1 Change reviewed
+
+`e4a697d` ("Phase 3 P3-B auditor remediation: S4-08 marker-window margin (AUD-P3B-01)") on
+`c5b3f51`. The commit touches only:
+
+| File | Diff |
+| --- | --- |
+| `tests/phase3-b-pyodide-queue.spec.js` | +4 / −3 (one hunk) |
+| `docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md` | +24 / −3 (§2.8 plus status) |
+| `docs/remediation/Notebook_Studio_Cycle_Log.md` | +3 lines |
+
+The test hunk is exactly the described change: `expect(refreshAt).toBeLessThan(endRun.t)` becomes
+`expect(refreshAt + 250).toBeLessThan(endRun.t)`, with the explanatory comment. No other assertion
+was added, removed, relaxed or reordered; the fixed-app purity, row-set, completion-count and
+`expectNone` assertions are unchanged. The record/cycle log record the finding, the fix and the
+post-remediation evidence. `git diff e76840c..HEAD -- scripts/notebook-studio.html` is empty.
+
+### 15.2 Identity (independently re-derived)
+
+| Artifact | Git blob | SHA-256 | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| **P3-B app (committed blob; HEAD at verification `4911f34`)** | **`cbccf97a2c905f1416f4690f27a118935d64edd3`** | **`A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF`** | **201,464** | **5,058** | **5,059** |
+
+- The blob was extracted from the object database to `%TEMP%` (`git hash-object --no-filters` =
+  `cbccf97a…`, 196,406 LF bytes, 5,058 LFs); converting that committed LF blob back to CRLF gives
+  exactly 201,464 bytes / 5,058 CRLF pairs / 5,059 lines / `A0CFB4C6…`, the audited identity.
+  The committed inline script is 158,284 chars and parses OK.
+- The P3-B spec at HEAD is `34b3aba8218786d6270044f540ff40eb5e349899`, identical to the working-tree
+  spec (`git diff HEAD -- tests/phase3-b-pyodide-queue.spec.js` empty).
+- **Concurrent-activity note.** At the start of this re-verification the tree was clean at
+  `e4a697d`, as briefed. During the audit another actor advanced the branch by two docs-only commits
+  (`3403f82` P3-C addendum, `4911f34` QA P3-B closure) and left uncommitted P3-C work in the tree
+  (`scripts/notebook-studio.html` +106/−12, the record, an untracked `tests/phase3-c-run-all.spec.js`).
+  I did not author, modify or revert any of those changes. All P3-B evidence below was taken from
+  the committed P3-B blob via a hash-verified `%TEMP%` extraction (`NB_APP_PATH`), so it is not
+  contaminated by the in-progress P3-C edit. The app/spec are unchanged across `e4a697d..HEAD`.
+- `git diff --check` exit 0; no push/merge/reset/clean/stash/switch.
+
+### 15.3 Fixed app, matrix, control and stability
+
+All runs: fresh contexts, Chromium + Firefox, `file://` + loopback HTTP, `--workers=4`,
+`--reporter=list`; the committed P3-B blob was served through `NB_APP_PATH`.
+
+| Check | Result |
+| --- | --- |
+| Fixed app, S4-08 (both browsers × both origins) | **4/4 passed** (32.5 s) |
+| Fixed app, full P3-B spec | **24/24 passed** (42.4 s; 12 Chromium / 12 Firefox; 12 `file` / 12 HTTP) |
+| Negative control, pre-P3-B app | **20 failed / 4 passed** (58.4 s); only S4-10 passes on all four combinations |
+| Stability `--repeat-each=5` | **120/120 passed** (2.8 m; 60 per browser, 60 per origin) |
+
+- Control failure lines moved by the added line: S4-07 line 124, S4-08 line 186, S4-09 line 227,
+  S4-11 line 327, S4-12 line 373. The S4-08 failure is the run-output purity assertion (the
+  pre-P3-B inspector marker was routed into the cell); the **margin assertion (line 184) passed**,
+  so the new barrier does not suppress the intended cross-route on a normal early click.
+- One preliminary 24-test matrix attempt was **23/24**, failing only S4-10/Chromium`@http` on
+  `trackErrors` network noise (`net::ERR_SOCKET_NOT_CONNECTED`, 20.7 s page boot) under the
+  concurrent P3-C load. That is an environment resource error, not a P3-B assertion and not a
+  timeout; it is recorded here and was **not counted as a pass**. The clean rerun was 24/24.
+- The full 434-test matrix was not re-run in this focused pass: the app is byte-identical to the
+  previously audited P3-B app, the only change is the S4-08 barrier, and the P3-B matrix (24/24) and
+  stability (120/120, including 20 S4-08 executions) are green. The coder's post-remediation
+  434/434 at 4 workers is consistent with this evidence and is not contradicted.
+
+### 15.4 Late-click probe (the finding's exact failure mode)
+
+A **temp copy of the S4-08 row outside the repository** (`%TEMP%\opencode\p3b-audit2\
+s408-late-dyn.spec.js`) scheduled the inspector-refresh click at ~2850 ms after the run's `START`
+instead of clicking immediately, i.e. in the final ~150 ms of the 3 s run. The click time is recorded
+in-page; the rest of the row is unchanged. Run against the byte-exact **pre-P3-B** app:
+
+| Probe variant | Result |
+| --- | --- |
+| New margin (`refreshAt + 250 < endRun.t`), late click | **4/4 failed at the margin assertion** (`s408-late-dyn.spec.js:199`): `Expected: < endRun.t`, `Received: refreshAt + 250` greater than `endRun.t` (observed delta ≈150 ms) |
+| Old barrier (`refreshAt < endRun.t`), same late click | **4/4 passed** — reproduces the exact false-pass AUD-P3B-01 warned about |
+
+An independent standalone probe (`probe-late.mjs`, also `%TEMP%`) reproduced the mechanism on both
+Chromium and Firefox: click-to-END deltas of **152 ms and 154 ms**; `oldBarrier = true`,
+`newBarrier = false`; run output pure (`RUN-STDOUT`, `Out: RUN-RESULT`); inspector rows
+`['inspected']`; three introspection completions; no page errors; `oldSpecWouldPass = true`,
+`newSpecWouldPass = false`. The margin therefore forces the 200 ms-delayed marker emission to land
+at least ~50 ms inside the pre-P3-B sink window, and a late click can no longer pass the control.
+On the fixed committed app, normal early clicks satisfy the margin: S4-08 is 4/4 and the matrix and
+stability are green.
+
+### 15.5 AUD-P3B-01 status and amended decision
+
+- **AUD-P3B-01 (Low, test-side) — CLOSED.** The assertion is exactly the recommended margin
+  (`+250 ms` vs the 200 ms emission); the temp-spec probe fails at that assertion on a late click
+  while the old barrier false-passes; the fixed app, control, matrix and stability are green; no
+  application defect and no assertion weakening.
+- **Amended P3-B decision: APPROVE.** The historical P3-B decision text above (APPROVE WITH
+  FINDINGS, §14) is retained unchanged. AUD-P3B-02 (labeled double/real-runtime non-coverage) and
+  AUD-P3B-03 (no cancellation/timeout; P3-E) remain declared informational items, not defects.
+- **Gate G3: NOT DECLARED (unchanged).** The remediation is test-only; it adds no run-all,
+  retention, SQL/timeout or static-guard evidence. P3-C..P3-F remain the G3 gaps.
+
+### 15.6 Repository state after this addendum
+
+- Reviewed remediation `e4a697d`; HEAD during verification `4911f34` (advanced by docs-only commits
+  `3403f82`/`4911f34` during the audit). P3-B app blob `cbccf97a…` / CRLF `A0CFB4…`; P3-B spec
+  `34b3aba…`; both unchanged across `e4a697d..HEAD`.
+- The working tree still contains the other actor's uncommitted P3-C implementation (app, record,
+  untracked P3-C spec); this audit did not modify, stage, commit or revert it. Only this addendum is
+  committed.
+- Branch `wp/phase1`; no push, merge, reset, clean, stash or branch switch; `git diff --check`
+  exit 0; `NB_APP_PATH` unset; no app/test/handoff/record/cycle-log/QA-report/prior-report/fixture
+  file was modified by this audit.
