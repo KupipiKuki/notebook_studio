@@ -3227,7 +3227,9 @@
       cellData.__runState = 'failed';
       timeBadgeEl.textContent = elapsed + 'ms';
       promptEl.textContent = '[!]';
-      ctx.append(errorMsg, 'error');
+      // P3-C: a producer that already rendered its user-facing error block
+      // (JSON/YAML/Markdown) marks the thrown error, so it is not duplicated.
+      if (!error || error.__rendered !== true) ctx.append(errorMsg, 'error');
       cellData.outputModel = { blocks: ctx.blocks };
       logError(lang.toUpperCase(), errorMsg, sourceAtStart.slice(0, 100));
     } else {
@@ -3862,8 +3864,13 @@
       const formatted = JSON.stringify(parsed, null, 2);
       ctx.add({ type: 'formatted', text: formatted, language: 'json' });
     } catch (err) {
-      ctx.append('JSON Parse Error: ' + err.message, 'error');
-      logError('JSON', err.message, code.slice(0, 100));
+      // P3-C: render the user-facing error, then fail the run so run-all can
+      // count it. commitRun skips re-appending a __rendered error.
+      const message = 'JSON Parse Error: ' + err.message;
+      ctx.append(message, 'error');
+      const failure = new Error(message);
+      failure.__rendered = true;
+      throw failure;
     }
   }
 
@@ -3873,8 +3880,11 @@
       const convertedJson = JSON.stringify(parsed, null, 2);
       ctx.add({ type: 'formatted', text: convertedJson, language: 'yaml' });
     } catch (err) {
-      ctx.append('YAML Parse Error: ' + err.message, 'error');
-      logError('YAML', err.message, code.slice(0, 100));
+      const message = 'YAML Parse Error: ' + err.message;
+      ctx.append(message, 'error');
+      const failure = new Error(message);
+      failure.__rendered = true;
+      throw failure;
     }
   }
 
@@ -3899,21 +3909,105 @@
         if (editorWrap) editorWrap.style.display = 'none';
       }
     } catch (err) {
-      ctx.append('Markdown output withheld: ' + err.message, 'error');
+      const message = 'Markdown output withheld: ' + err.message;
+      ctx.append(message, 'error');
       ctx.add({ type: 'raw', text: code || '' });
-      logError('Markdown', err.message, (code || '').slice(0, 100));
+      const failure = new Error(message);
+      failure.__rendered = true;
+      throw failure;
     }
   }
 
-  document.getElementById('btnRunAll').onclick = async function() {
+  // --------------------------------------------------------------------------
+  // Run-all policy (P3-C, N06)
+  //
+  // Run-all operates on a fixed snapshot captured at start; the live array is
+  // never iterated. A cell deleted (or whose instance changed) before its turn
+  // is skipped explicitly, a notebook switch stops the batch, and the summary
+  // is truthful: success, partial failure, cancellation, notebook change, skips.
+  // --------------------------------------------------------------------------
+  let runAllState = null;
+
+  function setRunAllButton(active) {
+    const btn = document.getElementById('btnRunAll');
+    if (!btn) return;
+    const span = btn.querySelector('span');
+    if (span) span.textContent = active ? 'Stop' : 'Run All';
+    btn.title = active ? 'Stop after the current cell' : 'Run all code cells (Shift+F5)';
+  }
+
+  function cancelRunAll() {
+    if (!runAllState) return false;
+    runAllState.cancelled = true;
+    showToast('Stopping after the current cell...');
+    return true;
+  }
+
+  async function runAllCells() {
     const nb = getActiveNotebook();
-    if (!nb) return;
+    if (!nb || runAllState) return;
+
+    syncActiveEditorsToModel();
+    const notebookId = nb.id;
+    const snapshot = nb.cells.slice();
+    const state = {
+      active: true, cancelled: false, total: snapshot.length,
+      completed: 0, failed: 0, skipped: 0, stopped: null
+    };
+    runAllState = state;
+    setRunAllButton(true);
     showToast('Executing all cells in sequence...');
-    for (let cell of nb.cells) {
-      await runCell(cell.id);
+
+    try {
+      for (let i = 0; i < snapshot.length; i++) {
+        if (state.cancelled) break;
+        const current = getActiveNotebook();
+        if (!current || current.id !== notebookId) {
+          state.stopped = 'notebook-changed';
+          break;
+        }
+        const cellData = snapshot[i];
+        // Deleted while the batch was running: skip it explicitly instead of
+        // letting the array mutation shift or repeat later cells.
+        if (nb.cells.indexOf(cellData) === -1) { state.skipped++; continue; }
+        const inst = cellInstances.get(cellData.id);
+        if (!inst || inst.cellData !== cellData) { state.skipped++; continue; }
+        const outcome = await runCell(cellData.id);
+        if (outcome && outcome.stale) { state.skipped++; continue; }
+        state.completed++;
+        if (outcome && outcome.ok === false) state.failed++;
+      }
+    } finally {
+      state.active = false;
+      runAllState = null;
+      setRunAllButton(false);
     }
-    showToast('All cells executed!');
+
+    if (state.stopped === 'notebook-changed') {
+      showToast('Run all stopped: notebook changed');
+    } else if (state.cancelled) {
+      showToast('Run all cancelled after ' + state.completed + ' of ' + state.total + ' cells');
+    } else if (state.failed > 0) {
+      showToast(state.failed + ' of ' + state.total + ' cells failed');
+    } else if (state.skipped > 0) {
+      showToast(state.completed + ' of ' + state.total + ' cells executed (' + state.skipped + ' skipped)');
+    } else {
+      showToast('All ' + state.total + ' cells executed!');
+    }
+  }
+
+  document.getElementById('btnRunAll').onclick = function() {
+    if (cancelRunAll()) return;
+    runAllCells();
   };
+
+  // P3-C: Shift+F5 is advertised; it cancels an active run-all between cells.
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'F5' && e.shiftKey && runAllState) {
+      e.preventDefault();
+      cancelRunAll();
+    }
+  });
 
   document.getElementById('btnClearAllOutputs').onclick = function() {
     const nb = getActiveNotebook();

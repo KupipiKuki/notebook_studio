@@ -356,3 +356,97 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
 - **AUD-P3B-02/03 (Informational):** the labeled double does not exercise real
   Pyodide/matplotlib/micropip, and there is no cancellation/timeout (a hung task blocks the queue).
   These are declared non-coverage/residuals (§2.7; P3-E owns timeouts), not P3-B defects.
+
+## 3. Batch P3-C — run-all snapshot, truthful failure/cancel policy, Shift+F5 (N06/N07)
+
+Status: **P3-C implemented; independent QA/QC and auditor decision pending.** Binding addendum:
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §14 (committed `3403f82`). P3-A and P3-B are
+approved by the independent auditor (`5b9e7a5`, `c5b3f51`; AUD-P3B-01 remediated `e4a697d`); Gate G3
+remains undeclared.
+
+### 3.1 Scope
+
+Plan §6 bullet 3: run-all must use a fixed snapshot, continue-on-failure with a truthful summary,
+stop when the notebook changes or the user cancels between cells, honour the advertised `Shift+F5`,
+and count JSON/YAML/Markdown parse/sanitize failures instead of swallowing them. Rows S4-13…S4-19
+(S4-12 is the additive P3-B installer row).
+
+### 3.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `runAllCells` / `runAllState` | Captures `notebookId` and `nb.cells.slice()`; iterates the snapshot only. A deleted/vanished cell is counted `skipped`; a live instance mismatch is skipped; a stale `runCell` outcome is skipped; a notebook switch sets `stopped='notebook-changed'` and breaks; failures continue the batch. Re-entrancy-guarded. |
+| Summary toasts | Exact truthful strings: `All T cells executed!`, `F of T cells failed`, `Run all cancelled after C of T cells`, `Run all stopped: notebook changed`, `C of T cells executed (S skipped)`. |
+| Stop control / `Shift+F5` | While active, `#btnRunAll` becomes `Stop` (title "Stop after the current cell") and sets `cancelled`; the document `keydown` handler cancels on `Shift+F5` only while a batch is active and calls `preventDefault`. The button label/title are restored in `finally`. |
+| `executeJson` / `executeYaml` / `executeMarkdown` | Keep their rendered error block/raw source, then throw an error marked `__rendered = true` instead of swallowing it. The executors no longer log; `commitRun` logs exactly once. |
+| `commitRun` failure branch | Appends the thrown message only when `__rendered` is not true (no duplicate line); still sets `[!]`, the time badge and the output model. |
+
+No change to the P3-A generation guard, the P3-B Pyodide queue, storage keys/`schemaVersion`,
+exports, Studio Bus, the P2-B runner, or successful-cell output formatting.
+
+### 3.3 Behavior notes
+
+- Run-all is snapshot-based: cells inserted during a batch are not visited; cells deleted before
+  their turn are skipped and reported; a switch stops before the next cell rather than no-oping.
+- Failure truth: a throwing cell continues the batch and is counted; the summary never says all
+  cells executed unless every snapshot cell completed successfully.
+- Invalid JSON/YAML and fail-closed Markdown now show `[!]` for a per-cell Run as well (previously a
+  numeric count with a swallowed error). The visible error text is unchanged and is rendered once;
+  the error log has exactly one entry per failure.
+- `Shift+F5` cancels between cells; it does nothing when no batch is active. The command-palette
+  "Run All Cells" action clicks the same button, so it also acts as Stop while a batch is active.
+- No mid-cell cancellation or timeout is claimed (P3-E).
+
+### 3.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P3-C (P3-B approved) | `cbccf97a2c905f1416f4690f27a118935d64edd3` | `A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF` | 201,464 | 5,058 | 5,059 |
+| P3-C candidate | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
+
+Negative-control app: the byte-exact P3-B file extracted from blob `cbccf97a…` to
+`%TEMP%\opencode\notebook-studio-pre-p3c.html` (`git hash-object --no-filters` verified; 196,406
+UTF-8 bytes in LF form).
+
+### 3.5 Tests added (`tests/phase3-c-run-all.spec.js`)
+
+All rows: `file://` + loopback HTTP, Chromium + Firefox, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Slow cells use a 2 s
+`setTimeout`; interactions are locator/poll based. S4-18 removes the CDN `DOMPurify` global in the
+page (labeled API-boundary manipulation) to exercise the Markdown fail-closed path.
+
+| Row | Assertion |
+| --- | --- |
+| S4-13 | Three cells run in order; prompts `[1],[2],[3]`; outputs exact; toast `All 3 cells executed!`. |
+| S4-14 | A failing middle cell continues the batch; prompts `[1],[!],[2]`; toast `1 of 3 cells failed`. |
+| S4-15 | Deleting a pending cell skips it without shifting the batch; toast `2 of 3 cells executed (1 skipped)`; the remaining cells run. |
+| S4-16 | Switching notebooks stops the batch; nbB untouched; toast `Run all stopped: notebook changed`; nbA's pending cell never runs. |
+| S4-17 | The Stop control cancels after the current cell; the next cell never runs; toast `Run all cancelled after 1 of 2 cells`. |
+| S4-18 | Invalid JSON/YAML and fail-closed Markdown are `[!]` and counted; toast `3 of 5 cells failed`; a later cell still runs. |
+| S4-19 | `Shift+F5` cancels an active batch; the next cell never runs; toast `Run all cancelled after 1 of 2 cells`. |
+
+### 3.6 Evidence (P3-C)
+
+| Check | Result |
+| --- | --- |
+| P3-C matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox; 14 file, 14 http) |
+| Negative control, byte-exact P3-B app | **28/28 failed** (S4-13 also fails because the legacy success toast lacks the count; no pre-green rows) |
+| P3-A regression | **28/28 passed** |
+| P3-B regression | **24/24 passed** |
+| P2-B regression | **66/66 passed** |
+| P2-A regression | **82/82 passed** |
+| Stability (`--repeat-each=5`, P3-C) | **140/140 passed** on the clean rerun (attempt 1: 139/140, one Firefox `page.goto` 60 s boot timeout under concurrent agent load) |
+| Full committed matrix | **462/462 passed** at `--workers=4` (attempt 3). Attempt 1: 461/462, one Playwright download-artifact `ENOENT` in Phase 1; attempt 2: 460/462, two Phase 1 persistence timing flakes (N1-18/N1-37) while QA/auditor browser suites ran concurrently — both pass in isolation and in the quiet rerun. No P3-C failure in any attempt. |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **462 tests in 9 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 162,038 chars; spec parse OK; diff check clean) |
+
+### 3.7 Residuals and limits (P3-C)
+
+- No mid-cell cancellation or timeout; a hung cell stops the batch until it resolves (P3-E).
+- The summary strings are new user-visible wording (documented in §3.3); the legacy
+  `All cells executed!` string is gone.
+- S4-18's Markdown arm manipulates the CDN global; real sanitizer behavior is covered by P2-A's
+  doubles, not re-fetched here.
+- Run-all does not persist its state or survive a reload; no per-notebook policy is claimed.
+- G3 still requires P3-D retention/50-cycle evidence, P3-E SQL/timeouts, and P3-F static guards.
