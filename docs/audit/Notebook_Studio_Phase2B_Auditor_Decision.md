@@ -21,7 +21,16 @@ only at `1eefb88`, `bf4753c`, `c6b1936`).
 
 ## 1. DECISIONS
 
-### P2-B (N01): **APPROVE WITH FINDINGS**
+> **Amendment note (2026-12-02, §13):** the coder's remediation pass `0491515` closed all six
+> findings (AUD-P2B-01…06; QA re-verified in `b19d14d`, cosmetic nits in `aa91afb`); every closure was
+> independently re-derived in §13, including a fresh mutation battery that catches the bare
+> `Function(` form with the NEW S3-12 assertion. **P2-B is now APPROVED. Gate G2 REMAINS DECLARED** —
+> the basis is unchanged: the application is byte-identical (`df4aeb87…`) throughout the remediation;
+> the only test change is one strictly-additive static-guard assertion (7 added lines, 0 removed).
+> Everything below is the original decision on `7ff5e00`, preserved unmodified as history except this
+> banner and the heading.
+
+### P2-B (N01): **APPROVE** *(amended; originally APPROVE WITH FINDINGS — see §13)*
 
 JavaScript execution is isolated from the host and clearly user-authorized. Independently re-derived
 from the application source (full read of the runner machinery), from runtime evidence the coder and
@@ -33,7 +42,7 @@ disclosed residuals are accurate as written after the QA-P2B-08 wording correcti
 (AUD-P2B-01…06; two Low, four Informational; §5) are recorded — none reopens a boundary, none
 blocks G2.** No P2-A boundary regressed.
 
-### Gate G2: **DECLARE** (scoped to the committed matrix: Chromium 159 + Firefox 159, `file://` + loopback HTTP)
+### Gate G2: **DECLARE** *(reaffirmed DECLARED at §13)* (scoped to the committed matrix: Chromium 159 + Firefox 159, `file://` + loopback HTTP)
 
 Every G2 clause (§2.1) is satisfied by evidence I re-derived myself in addition to the committed
 matrix (382/382) and the approved P2-A chain. Blocked/unverified items (§9) remain non-gate-blocking
@@ -413,3 +422,164 @@ trust model, implementation record, cycle log, P2-A records and both QA reports 
 by this audit; temporary files live under `%TEMP%\opencode\nb-audit` (deleted after) and
 `%TEMP%\nb-audit-*.html`; the only repository write is this file; nothing was pushed, merged,
 reset, cleaned, stashed or branch-switched.*
+
+---
+
+## 13. Post-decision amendment — AUD-P2B remediation re-verification (December 2, 2026, HEAD `aa91afb`)
+
+Subjects: coder remediation commit `0491515` (AUD-P2B-01…05; record §1.4), QA's independent
+re-check `b19d14d` (report §16 — read in full, not trusted), and the cosmetic nits `aa91afb`
+(trust model §4 redundant WebKit clause; record §10 authorship line). Chain:
+`7ff5e00` → `a61ee02` (original decision) → `0491515` → `b19d14d` → `aa91afb`. Binding spec,
+trust contract and governing plan unchanged. The auditor modified none of: application, tests,
+helpers, QA reports, implementation record, handoff, cycle log, trust model, pinned plan,
+rollback fixture, or P2-A records. This §13 is the only repository write of this round (plus the
+§1 banner/heading noted above).
+
+### 13.1 Amended decision: P2-B **APPROVE**; Gate G2 **REMAINS DECLARED**
+
+All six findings are **closed** with independent re-derivation (§13.2); no new finding arose from
+this round. The G2 basis is **unchanged**: `git diff a61ee02..aa91afb -- scripts/` is **empty**
+(app blob still `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`, re-verified after every mutation run),
+and the only test change is the +7/−0 S3-12 static-guard addition — a strictly **stricter** guard
+with no runtime or behavioral effect (verified: S3-12 passes 2/2 on the real app; the full P2-B
+spec re-ran **66/66**; `--list` unchanged at 382). G2 stays DECLARED for the committed matrix
+(Chromium 159 + Firefox 159, `file://` + loopback HTTP); every clause, residual and blocked item in
+§§1–12 stands as originally evidenced, with §5's finding statuses now updated by §13.2 and the
+documented claims they reference now current in the trust model/record.
+
+### 13.2 Per-finding closure — independent evidence
+
+**AUD-P2B-01 — CLOSED.** Trust model line 3 now reads "P2-B implemented; independent QA PASS;
+independent auditor decision recorded and Gate G2 declared for the committed Chromium + Firefox
+matrix (`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`; …)"; coverage now
+"(S3-01..S3-17; 66 tests — 33 per browser)" — matching my own counts (§4 A) — and the old "No
+security guarantee … G2 is not declared" sentence is replaced by the accurate scoped statement
+("no security claim is made outside that matrix"). My grep of the trust model for
+`pending QA/audit`, `S3-01..S3-12`, `G2 is not declared`: **0 hits**. Remaining stale-looking
+strings elsewhere are exactly the intentionally-historical set QA lists (cycle-log batch entries —
+append-only history, each cross-referenced; handoff line 5's "starting HEAD … G2 not declared" —
+accurate description of the batch's start; handoff §10 "G2 is not declared by the coder" — still
+true, and record §10 now completes the sentence: the **auditor** declared it at `a61ee02`; record
+§1 Tests row keeps the historical "S3-01..S3-12 per handoff §9" while pointing to the live §5
+inventory). The status statement matches my decision exactly, including the matrix scope.
+
+**AUD-P2B-02 — CLOSED.** The spec diff is one +7/−0 hunk (no existing assertion touched) adding to
+S3-12: `fnCallCount` = all `\bFunction\s*\(` occurrences, `newFnCallCount` = `\bnew\s+Function\s*\(`,
+then `expect(fnCallCount).toBe(newFnCallCount)` and `expect(fnCallCount).toBe(1)`. Semantics read: the
+`\b` boundary cannot match inside `myFunction(` (no boundary between word chars), so the pair bans
+every bare constructor-call form while tolerating only the single `new Function(` in the bootstrap.
+**My own mutation battery (fresh TEMP copies; repo blob `df4aeb87…` re-verified after every run):**
+(a) unmutated copy → S3-12 **2 passed** (guard not over-broad); (b) bare
+`Function('return 1')()` inserted in a host path before `executeJavaScript` → **2 failed
+(chromium+firefox), caught by the NEW assertion** (`expect(fnCallCount).toBe(newFnCallCount)`);
+(c) a second `new Function(` → **2 failed** (existing `nfIndices.length === 1`); (d) `eval('1+1')` →
+**2 failed** (existing `eval(` ban). 3/3 mutants caught + sanity green. S3-12 on the real app: **2/2**
+(chromium 12 ms, firefox 20 ms). Copies deleted. This exactly reverses my round-1 result where the
+bare-`Function(` mutant PASSED.
+
+**AUD-P2B-03 — CLOSED.** Record §6 stability row is now labelled "330 passed, 0 failed
+**(clean-run figure; attempts 1–2 were 329/330 and 320/330 wait/noise-only — see §6.1)**", and the
+new §6.1 paragraph records the **`expectNone` Firefox CDN-noise sub-class** ("Cross-Origin Request
+Blocked" / "downloadable font: download failed" firing after a row's isolation assertions passed;
+zero value mismatches; no assertion/allowlist change per the QA-P2A-07 discipline; CDN-health
+preflight as future improvement). This matches my §4 G–J exactly (my attempts: 329/330 wait-only;
+320/330 = 8 wait + 2 noise; isolated S3-11 9/10 wait-only; 330/330 clean sole run). The cycle-log
+batch entry carries the same. Honest label, no weakening.
+
+**AUD-P2B-04 — CLOSED.** Record §9 and trust model §4 now name the second, **cell-reachable**
+pending-run vector — a cell patching `Promise.prototype.then` (or otherwise sabotaging its realm's
+protocol) leaves its own **and later** runs at `[*]` until reload — placed inside the disclosed
+in-realm-interference residual (handoff §7 item 9), stated with the verified blast radius (host
+responsive, no host fallback, other cell languages work, reload restores), explicitly **DISTINCT**
+from the host-side QA-P2B-07 row, and with **no fix claimed** (Phase 3 lifecycle/timeout item).
+Accuracy confirmed against my probe-e (8/8) and QA's independent reproduction (§16.6 table, both
+browsers). The record §1.4 wording ("its own and later runs never post a result") matches my
+observation precisely: later JS runs keep failing because the realm's `finish` can never fire —
+while still never reaching the host.
+
+**AUD-P2B-05 — CLOSED.** Trust model §4: the `referrerpolicy=no-referrer` no-Referer guarantee is now
+explicitly **scoped to the committed Chromium + Firefox matrix** ("verified by S3-16 there"), and the
+supplementary WebKit 27.2 result is recorded as **entry prerequisites, not coverage** (self-navigation
+did NOT honor `referrerpolicy` — app URL appeared as Referer; floating `throw` degraded to
+`Script error.`; isolation boundaries all passed; navigation still fail-closed). Record §9 carries the
+same with the concrete prerequisites (navigation-interception or blob-runner mitigation; S3-17
+expectation split). After the `aa91afb` cosmetic pass the trust model keeps **exactly one** detailed
+WebKit bullet (the redundant "No WebKit coverage …" clause removed) plus the Pyodide/matplotlib
+residual line kept on its own — I diffed `b19d14d..aa91afb` to confirm the detailed bullet was not
+duplicated or weakened, and QA independently reproduced both WebKit facts (§16.7) matching my §4 M.
+No overclaim anywhere; WebKit remains outside the matrix.
+
+**AUD-P2B-06 — CLOSED (QA-owned).** QA renumbered its duplicate heading: `### 15.12 QA-P2B-09
+closed` now follows 15.11, and **exactly one** `### 15.1 Verdict` remains (§16.8 records the 1/1-line
+edit). I read the heading sequence and the §16 append directly — the report is otherwise intact.
+
+**QA §16.3 observations also verified fixed at `aa91afb`:** the redundant WebKit clause is gone
+(single detailed bullet); record §10 now states report authorship correctly ("authored by the
+independent QA/QC reviewer and the independent auditor respectively … the coder does not edit them").
+
+### 13.3 Fresh independent run log on `aa91afb` (exact counts; Node v24.20.0, Playwright 1.65.1, same machine, warm CDN)
+
+| Check | Result |
+| --- | --- |
+| `phase2b… --grep "S3-12" --project=chromium --project=firefox` | **2 passed / 0 failed** (12 ms / 20 ms) |
+| `phase2b-js-isolation.spec.js` (both projects) | **66 passed / 0 failed** (31.0 s; 33/browser — structurally the committed 16 `@file` + 16 `@http` + S3-12 split; only the static guard changed since the §4 A run) |
+| `npx playwright test --list` | **Total: 382 tests in 6 files** |
+| `node tests/check-inline-syntax.mjs` / `node --check …` | **OK — inline script 1: OK (149,248 chars)** / exit 0 |
+| `git diff --check` (working tree) | exit 0 |
+| Mutation battery (my own, §13.2) | sanity 2/2 green; bare-`Function(` caught by NEW assertion; `new Function(` ×2 caught; `eval(` caught; repo blob `df4aeb87…` after every run |
+
+### 13.4 Scope audit of the pass
+
+`git diff --name-status a61ee02..aa91afb`: exactly **five** files — trust model, implementation
+record, cycle log (all docs), `tests/phase2b-js-isolation.spec.js` (+7/−0, S3-12 only), QA report
+(§16 append + one heading renumber). `scripts/` diff **empty** at every bound; helpers, all Phase 1
+specs, both P2-A specs, config, `package.json`, `.github`, pinned plan (`9941b6ba…`), rollback
+fixture (`d0dddc01…`) and every prior report — **unchanged** (empty diffs / blob-equal, re-derived).
+No new dependency, no hook, no assertion weakened (0 removals anywhere in the spec diff). The cycle
+log gained exactly one batch entry (append-only). The coder did not edit the QA report or this
+decision; QA did not edit the app, tests, or the auditor artefacts. Premise for not re-running the
+full matrix / controls **independently confirmed**: app byte-identical + only a static-string
+assertion and documentation changed; the changed guard itself passes on the real app and the full
+P2-B spec re-ran 66/66 here.
+
+### 13.5 Residual and blocked status — unchanged
+
+§8 residuals stand as written (now with the AUD-P2B-04 vector explicitly enumerated in the
+in-realm-interference entry, and the no-Referer claim explicitly scoped). §9 blocked items stand,
+**blocked ≠ passed**: real Pyodide/matplotlib and real sql.js edges; true CDN outage; native OS
+pickers; WebKit **as supported** (its supplementary run remains out-of-matrix evidence with recorded
+entry prerequisites); execution timeouts / cancellation / per-run watchdog (both pending-run
+vectors); error-log DOM-work reduction; SRI/CDN integrity. None of these blocks G2 for the reasons
+given in §9; none is claimed as passing anywhere.
+
+### 13.6 What this amendment did NOT verify (explicit)
+
+The full 382-test matrix, the P2-A specs, rollback and the negative controls were **not re-run** —
+justified by §13.4 (byte-identical app; +7/−0 static-only test change; S3-12 2/2 and 66/66 re-run);
+if any doubt attached to that premise I would have re-run (§3 controls remain valid at
+`df4aeb87…` regardless). WebKit remains outside the committed matrix (no support claimed; my §4 M
+and QA's §16.7 are supplementary). The real `sql.js`/Pyodide runtimes, native pickers, CDN-outage
+behavior, SRI artifact equality and pixel-level appearance are unchanged-unverified items. QA's §16
+claims were re-derived where checkable (mutations, scope, identity, headings) rather than trusted.
+
+### 13.7 Amendment identity
+
+| Item | Value |
+| --- | --- |
+| Chain | `7ff5e00` → `a61ee02` (decision) → `0491515` (AUD remediation) → `b19d14d` (QA re-check §16) → `aa91afb` (cosmetic nits; HEAD at this amendment) |
+| App blob (`aa91afb`, working tree, and after every mutation run) | **`df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`** — identical to the frozen candidate ✔ |
+| SHA-256 (CRLF checkout) | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` ✔ unchanged |
+| Bytes / CRLF pairs / bare LF / bare CR | 192,430 / 4,872 / 0 / 0 ✔ |
+| LF-normalized | 187,558 bytes / `57C28954CF5E9577DFFE3E7691B1E8137ED3D630496F2C657366219CFF191941` ✔ |
+| Lines / non-blank | 4,547 / 4,546 ✔ |
+| Spec blob change | `tests/phase2b-js-isolation.spec.js` 13b488e → ca16af5 (+7/−0) |
+| Pinned plan / rollback fixture | `9941b6ba…` / `d0dddc01…` ✔ unchanged |
+| `git diff --check` (tree and batch) / `git status --porcelain` | exit 0 / empty (apart from this file) ✔ |
+| Push state | `origin/wp/phase1` = `3b4359f` — nothing pushed; this amendment is a local docs-only commit on `wp/phase1` ✔ |
+| Environment | Node v24.20.0; Playwright 1.65.1; Chromium 159.0.8154.6; Firefox 159.0; Windows 11 x64 |
+
+*End of amendment §13. **P2-B: APPROVE. Gate G2: DECLARED** (committed matrix, unchanged basis).
+All AUD-P2B and QA-P2B findings closed; only the informational carry-forwards of §8/§9/§13.5 remain,
+all owned by Phase 3+ or explicitly scoped out. Temporary files of this round
+(`%TEMP%\opencode\nb-audit2\*`) deleted; no repository file other than this decision was written.*
