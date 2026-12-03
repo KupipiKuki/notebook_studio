@@ -596,3 +596,91 @@ coder's 434/434 at `--workers=4` remains unverified this round and is not counte
 Reviewed HEAD `7b5b1c7` (on `bc3ced2`, `057b1db`, `e76840c`); `origin/wp/phase1` `9b1e28c`; branch
 `wp/phase1`; no push, merge, reset, clean, stash or switch. Only this addendum to the QA report is
 committed; no app, test, handoff, record, cycle-log, prior-report or fixture file was modified.
+
+---
+
+## 16. Addendum — AUD-P3B-01 closure (`e4a697d`, December 3, 2026)
+
+**Amended P3-B QA verdict: PASS (unchanged).** AUD-P3B-01 is closed from QA's side: the S4-08
+control barrier now includes the 200 ms marker-emission window, and an independent late-refresh probe
+reproduces the former false-pass shape and fails the new barrier. No application change is involved;
+Gate G3 remains not declared.
+
+### 16.1 Commit, app identity and a concurrent-work note
+
+`e4a697d` changes only `tests/phase3-b-pyodide-queue.spec.js` (+4/−3: the S4-08 barrier becomes
+`refreshAt + 250 < endRun.t`), record §2.8 (+24/−3) and the cycle log (+3). The app diff
+`e76840c..e4a697d -- scripts/notebook-studio.html` is empty; the e4a697d app blob is
+`cbccf97a2c905f1416f4690f27a118935d64edd3` (CRLF SHA-256 `A0CFB4C6…` from the prior rounds).
+
+**Concurrent-work note.** During this focused pass another session advanced HEAD to `3403f82`
+(docs-only P3-C addendum, +122 handoff lines) and left uncommitted P3-C app edits
+(`+106/−12`), an uncommitted P3-C implementation-record edit, and an untracked
+`tests/phase3-c-run-all.spec.js` in the working tree. QA did not touch that work. Because the working tree is no longer byte-identical to e4a697d, all P3-B checks below
+were re-run against the **byte-exact e4a697d app blob** extracted to `%TEMP%`
+(`git show e4a697d:scripts/notebook-studio.html`; `git hash-object --no-filters` =
+`cbccf97a…`) via `NB_APP_PATH`, not against the dirty tree. The P3-B spec hash is
+`34b3aba8218786d6270044f540ff40eb5e349899`, matching `e4a697d:tests/phase3-b-pyodide-queue.spec.js`.
+The report commit is made on top of `3403f82`; only this report is staged/committed, and the P3-C
+work remains uncommitted and untouched.
+
+### 16.2 Barrier arithmetic and independent probe
+
+The S4-08 manual snapshot is `delay: 200, stdout: 'INSPECT-STDOUT'`; on the pre-P3-B app its
+`runPythonAsync` starts synchronously in the refresh click handler, so the marker is emitted about
+200 ms after the click. The old barrier (`refreshAt < END`) admitted a click in the final 200 ms: the
+marker then landed after the run's `finally` cleared the sink, was dropped, and the row could pass.
+The new barrier (`refreshAt + 250 < END`) requires at least 250 ms of margin, i.e. at least 50 ms
+between the due marker and END. `refreshAt` is sampled after the Playwright click resolves, so the
+actual click is at or before `refreshAt`; the check is therefore conservative.
+
+Independent probe on the pre-P3-B app (script in `%TEMP%`, not the repo; run via `NB_APP_PATH`):
+
+| Refresh timing | refresh − RUN start | END − refresh | Old barrier | New barrier | Run output |
+| --- | ---: | ---: | --- | --- | --- |
+| Immediate | 35 ms | 2,973 ms | pass | **pass** | `[INSPECT-STDOUT, RUN-STDOUT, Out: RUN-RESULT]` (marker cross-routed) |
+| Deliberate 2,900 ms delay | 2,955 ms | **52 ms** | **pass** | **fail** | `[RUN-STDOUT, Out: RUN-RESULT]` (marker dropped) |
+
+The late row is exactly the AUD-P3B-01 false-pass shape: the old barrier passes and the output is
+pure because the marker missed the sink window; the new margin assertion fails instead. The immediate
+row confirms the intended control failure still occurs (marker in the run cell).
+
+### 16.3 Evidence (this focused pass)
+
+| Check | Result |
+| --- | --- |
+| Fixed app, S4-08 (both browsers, both origins) | **4/4 passed** (8.7 s) |
+| e4a697d app blob, P3-B matrix, attempt 1 | 23/24 — one Chromium `@http` S4-07 `net::ERR_SOCKET_NOT_CONNECTED` at the final `expectNone` (all functional assertions passed); **environmental, not counted** |
+| e4a697d app blob, P3-B matrix, attempt 2 | **24/24 passed** (54.1 s): 12 Chromium/Firefox; 12 file/HTTP |
+| Negative control, pre-P3-B app | **20 failed / 4 passed** (1.1 m); only S4-10; intended failure lines 124/186/227/327/373 |
+| Margin probe (normal / late) | as §16.2; late new-barrier failure at 52 ms remaining |
+| P3-B spec / inline syntax (e4a697d blob) | 24 tests; inline script OK (154,654 chars in the LF blob) |
+
+The coder's record §2.8 and cycle log state the verified figures (S4-08 4/4, matrix 24/24, control
+20/4) and also stability 120/120 and full 434/434 at `--workers=4`. Stability and the full matrix
+were **not re-run** in this focused pass; the same app blob was verified at those counts in the prior
+round, and this change only tightens one S4-08 assertion. They are not counted as this round's QA
+evidence. The record/cycle-log wording for AUD-P3B-01 and the barrier arithmetic matches the
+committed diff and the probe.
+
+### 16.4 Finding status
+
+- **AUD-P3B-01 (Low, test-side) — CLOSED from QA's side.** The barrier now guarantees the 200 ms
+  marker would land inside the run's pre-P3-B sink window; the late-refresh probe at 52 ms remaining
+  fails `refreshAt + 250 < endRun.t` while the old barrier passed. No other assertion changed.
+- **QA-P3B-01..05 — remain closed** (§14/§15); this pass's control 20/4 and S4-08 4/4 are
+  consistent.
+- **AUD-P3B-02/03** remain the auditor's declared non-coverage/residuals (labeled double; no
+  cancellation/timeout); no new finding.
+- **P3-B QA verdict remains PASS.** G3 is not declared.
+
+### 16.5 Repository state after this addendum
+
+- P3-B commit reviewed: `e4a697d` (on `c5b3f51`, `95bb856`, `7b5b1c7`, `057b1db`, `e76840c`);
+  `origin/wp/phase1` `9b1e28c`; branch `wp/phase1`; no push, merge, reset, clean, stash or switch.
+- HEAD before this report commit: `3403f82` (docs-only P3-C addendum), with the other session's
+  uncommitted P3-C app/record edits and untracked P3-C spec present and untouched; this report is
+  committed on top and stages nothing else. The e4a697d app blob `cbccf97a…` was verified from the
+  object database; the working tree is not e4a697d and is outside this P3-B scope.
+- Temp pre-P3-B control `2c130ab…`; fixture `d0dddc01…`; `git diff --check` clean; only this report
+  is committed.
