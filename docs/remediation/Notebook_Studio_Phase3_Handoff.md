@@ -448,3 +448,125 @@ declared by the coder or QA.
   inspector reports live state. The Pyodide queue removes the *concurrent* sink/race class only.
   SQL scope/reset and non-cancellable Python are documented in P3-E; no per-notebook isolation is
   claimed.
+
+---
+
+## 14. P3-C addendum — run-all snapshot, truthful failure/cancel policy, Shift+F5 (N06/N07)
+
+Status: **binding addendum for batch P3-C**, dated December 3, 2026, written on `wp/phase1` after
+P3-B (implementation `e76840c`; QA remediation `057b1db` + `7b5b1c7`; independent auditor decision
+`c5b3f51` APPROVED WITH FINDINGS, G3 not declared; AUD-P3B-01 remediated `e4a697d`, amendment
+pending). It adds batch P3-C detail to §3/§11 without rewriting earlier sections. Rows are numbered
+**S4-13…S4-19** because S4-12 is the additive P3-B installer row. Governing plan: §6 bullet 3. Gate
+G3 remains undeclared.
+
+### 14.1 Gaps addressed
+
+| Gap | Current behavior | Required outcome |
+| --- | --- | --- |
+| G3-09 | Run-all iterates the live `nb.cells` array; deletions skip, insertions are visited, a switch silently no-ops the rest | fixed snapshot of cell objects captured at start; skip vanished cells explicitly |
+| G3-10 | Always toasts "All cells executed!" | truthful summary (success / partial failure / cancelled / notebook changed / skipped) |
+| G3-11 | JSON/YAML/Markdown swallow parse/sanitize failures | failure propagates as `[!]` and is counted by run-all |
+| G3-13 | `Shift+F5` advertised but dead | cancels an active run-all between cells |
+| G3-25 (partial) | `saveState()` at each completion may sync whichever notebook is active | run-all stops when the active notebook changes |
+
+### 14.2 Design
+
+**A. Snapshot and outcomes.** Replace the inline handler with `runAllCells()`:
+
+1. `syncActiveEditorsToModel()`; capture `notebookId = nb.id` and `snapshot = nb.cells.slice()`.
+2. State: `{ active, cancelled, total, completed, failed, skipped, stopped }`; a module-level
+   `runAllState` makes the batch re-entrancy-safe and exposes the stop control.
+3. For each cell object in the snapshot, before running:
+   - if `cancelled` → break;
+   - if `getActiveNotebook()` is missing or its id differs from `notebookId` → `stopped =
+     'notebook-changed'`, break;
+   - if the cell object is no longer in `nb.cells` → `skipped++`, continue;
+   - if the live instance is absent or its `cellData` is a different object → `skipped++`,
+     continue;
+   - `const outcome = await runCell(cell.id)`;
+   - if `outcome.stale` → `skipped++` (deleted/edited/view-changed while pending), continue;
+   - `completed++`; if `outcome.ok === false` → `failed++`.
+4. Summary toast (exact strings, asserted):
+   - notebook changed → `Run all stopped: notebook changed`
+   - cancelled → `Run all cancelled after C of T cells`
+   - failed > 0 → `F of T cells failed`
+   - skipped > 0 → `C of T cells executed (S skipped)`
+   - otherwise → `All T cells executed!`
+5. `runAllState` is cleared and the button label restored in `finally`.
+
+**B. Stop control and keyboard.** While active, `#btnRunAll` becomes a Stop control (span text
+`Stop`, title "Stop after the current cell"); clicking it sets `cancelled` instead of starting a
+second batch. A document `keydown` handler cancels on `Shift+F5` only while a batch is active and
+calls `preventDefault` in that case; outside a batch it does nothing. The existing command-palette
+"Run All Cells" action still clicks the button (so it can also stop a running batch, by design).
+
+**C. Failure propagation without duplicate output.** `executeJson`, `executeYaml` and
+`executeMarkdown` keep their current user-facing error block (JSON/YAML parse message; Markdown
+withheld note + raw source), but instead of swallowing the error they throw an error marked
+`__rendered = true`. `commitRun`'s failure branch appends the message only when `__rendered` is not
+true; it always sets `[!]`, the output model, the time badge and exactly one error-log entry. This
+makes per-cell Run truthful and lets run-all count the failure. Existing successful formatting is
+unchanged.
+
+**D. Contracts unchanged.** No new persisted field, storage key, schema version, export, Studio
+Bus, worker or dependency. `runCell` remains the single execution entry point; P3-A's generation
+guard and P3-B's Pyodide queue are unchanged. Output text for successful cells is unchanged.
+
+**E. Non-goals.** No mid-cell cancellation (runCell is awaited to completion; P3-E owns hard
+timeouts), no run-all persistence, no change to per-cell Run, no new keyboard shortcuts.
+
+### 14.3 Tests — S4-13…S4-19 (new spec `tests/phase3-c-run-all.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Slow cells use a 2 s
+`setTimeout`; interactions use locator clicks and poll-based waits. Cells record order in the
+sandbox-owned `nbVars` contract.
+
+| Row | Scenario | Assertions |
+| --- | --- | --- |
+| S4-13 | three JS cells append to `nbVars.__order` and return | run-all runs in snapshot order; prompts `[1],[2],[3]`; order `A,B,C`; toast `All 3 cells executed!` (baseline lock; may be pre-green) |
+| S4-14 | A ok, B throws `BOOM`, C ok | all three attempted; prompts `[1],[!],[2]`; C output present; toast `1 of 3 cells failed` |
+| S4-15 | A slow (2 s); delete pending B during A | B skipped, C runs; prompts/counts exact; toast `2 of 3 cells executed (1 skipped)` |
+| S4-16 | A slow (2 s); switch to nbB during A | run-all stops before nbA's B; nbB untouched; toast `Run all stopped: notebook changed`; back on nbA, B is `[ ]` with no output |
+| S4-17 | A slow (2 s); click the Stop control during A | nbA's B never runs; prompts unchanged; toast `Run all cancelled after 1 of 2 cells` |
+| S4-18 | valid JS, invalid JSON, invalid YAML, Markdown with `DOMPurify` removed, valid JS | prompts `[1],[!],[!],[!],[2]`; each failing cell shows its error once; toast `3 of 5 cells failed`; the final JS runs (labeled CDN-global removal is test-only) |
+| S4-19 | A slow (2 s); press `Shift+F5` during A | B never runs; toast `Run all cancelled after 1 of 2 cells` |
+
+S4-18's `DOMPurify` removal uses `page.evaluate(() => { window.DOMPurify = undefined; })` after boot;
+it is a labeled API-boundary manipulation, not an app hook. The JSON/YAML failures need no double.
+
+### 14.4 Negative control
+
+Byte-exact P3-B app (`cbccf97a2c905f1416f4690f27a118935d64edd3`, extracted to `%TEMP%`,
+hash-verified) with `NB_APP_PATH`: S4-13 is expected pre-green (legacy order); S4-14…S4-19 must fail
+for the intended reasons (false "All cells executed!", live-array skip/no stop, no cancel, swallowed
+JSON/YAML/Markdown failures). Any additional pass must be explained and strengthened if possible.
+
+### 14.5 Evidence and definition of done (P3-C)
+
+```text
+npx playwright test tests/phase3-c-run-all.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-determinism.spec.js tests/phase3-b-pyodide-queue.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-c-run-all.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list
+npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+```
+
+DoD: S4-13…S4-19 green on all four combinations; negative control classified; P3-A/P3-B/P2-A/P2-B
+regressions green; full matrix green (use `--workers=4` if the CodeMirror CDN stalls at default
+parallelism, recorded as configuration); stability green or environment-only retries recorded;
+rollback 2/2; identity recorded; implementation record appended; one cycle-log section; QA then
+auditor decide P3-C. G3 is not declared by the coder or QA.
+
+### 14.6 Stop conditions (P3-C)
+
+- a change would require persisting new state, a worker or a dependency;
+- mid-cell cancellation would be claimed without real termination (P3-E owns that);
+- a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
+- the run-all snapshot would need to mutate the notebook model to make a test pass;
+- the 120 s per-test budget is exceeded by a row (report; local `test.setTimeout` only).
