@@ -528,3 +528,71 @@ guards remain P3-C..P3-F.
 - No app, test, handoff, record, cycle-log, prior-report or fixture file was modified. Mutant/probe
   scripts live only under `%TEMP%` and a removed gitignored `test-results/` file. The only committed
   addition is this addendum to the QA report.
+
+---
+
+## 15. Addendum — QA-P3B-03/04/05 closure (`7b5b1c7`, December 3, 2026)
+
+**Amended P3-B QA verdict: PASS.** QA-P3B-03, QA-P3B-04 and QA-P3B-05 are closed by independent
+source inspection and mutation evidence; QA-P3B-01/02 remain closed from §14. The application is
+byte-identical and no finding implies an app defect. Gate G3 remains not declared.
+
+### 15.1 Commit and identity
+
+`7b5b1c7` touches only `tests/phase3-b-pyodide-queue.spec.js` (+10), the implementation record
+(+20/−3) and the cycle log (+4); the app diff `e76840c..7b5b1c7` is empty. After all runs: blob
+`cbccf97a…`, SHA-256 `A0CFB4C6…`, 201,464 bytes, 5,058 CRLF pairs, 5,059 lines; temp control
+`2c130ab…`; fixture `d0dddc01…`; `NB_APP_PATH` unset; `git diff --check` exit 0; `--list` 434 tests in
+8 files; inline script 158,284 chars; spec parse OK.
+
+### 15.2 Exact counts (this focused pass)
+
+All runs with `--workers=4` (the record documents a mass CodeMirror boot-timeout stall at default
+parallelism in this environment; the reduced-worker configuration is recorded here).
+
+| Check | Result |
+| --- | --- |
+| Fixed app, S4-11 (both browsers, both origins) | **4/4 passed** (12.8 s) |
+| No-seq-guard mutant, S4-11 | **4/4 failed** at line 332 (`OLDVAR` never-rendered assertion; Expected false / Received true) |
+| Duplicate-row mutant, S4-11 | **4/4 failed** at line 337 (expected `['BARRIERVAR']`; received an extra row) |
+| Fixed app, full P3-B spec | **24/24 passed** (36.2 s): 12 Chromium/Firefox; 12 file/HTTP |
+| Negative control, P3-B spec | **20 failed / 4 passed** (43.4 s); S4-10 only; failures at the intended lines 124/185/226/326/372 |
+| Stability `--repeat-each=5` | **120/120 passed** (2.7 m): 60 per browser, 60 per origin |
+
+The full 434-test matrix was **not re-run** in this focused pass. The prior round verified 434/434 on
+the same app blob; only the S4-11 row changed, and it is 4/4 here at both browsers/origins. The
+coder's 434/434 at `--workers=4` remains unverified this round and is not counted as QA evidence.
+
+### 15.3 Finding closure
+
+- **QA-P3B-03 (Low, test completeness) — CLOSED.** S4-11 now asserts the exact rendered row set
+  `['BARRIERVAR']` (`#varInspectorBody .var-item-name`, line 337). The duplicate-row mutant (one line
+  duplicating each rendered item) fails S4-11 4/4 at that assertion, so the row-count requirement is
+  now non-vacuously exercised; S4-08 keeps its own `['inspected']` assertion.
+- **QA-P3B-04 (Low, documentation) — CLOSED.** The record §2.6.1/§2.6.2 and the cycle log now state
+  that the first remediation misplaced the assertion on S4-08, that it is now on S4-11, and that S4-08
+  keeps its equivalent. The wording matches the committed diff and my measurements. (The record's
+  "no-seq-guard mutant fails 2/2" is a narrower one-browser figure; QA measured 4/4 across both
+  browsers and origins — consistent, and the 4/4 result is recorded here.)
+- **QA-P3B-05 (Low/Informational, test sensitivity) — CLOSED.** S4-11 now asserts that `OLDVAR` and
+  `NEWVAR` never appear in **any** MutationObserver-recorded render (lines 331–333). Removing the
+  `inspectorSeq` guard from a temp app copy makes S4-11 fail 4/4 at line 332 (the queue-only app
+  renders the older snapshot transiently), while the clean app passes 4/4. This isolates the guard,
+  not just the queue.
+- **QA-P3B-01/02 — remain CLOSED** per §14; this pass's 20/4 control and 120/120 stability are
+  consistent.
+
+### 15.4 Residuals
+
+- The 3 s overlap windows make the P3-B spec slower (24 tests ≈ 36 s at 4 workers; stability ≈ 2.7 m).
+  This is intentional and inside the 120 s per-test budget.
+- The S4-11 `allRenders` assertion depends on the in-test MutationObserver; the stale-guard and
+  duplicate-row mutants demonstrate it is non-vacuous.
+- No cancellation/timeout, shared-side-effect and P3-A switch-back residuals are unchanged (§11/§14);
+  G3 remains undeclared pending P3-C..P3-F.
+
+### 15.5 Repository state
+
+Reviewed HEAD `7b5b1c7` (on `bc3ced2`, `057b1db`, `e76840c`); `origin/wp/phase1` `9b1e28c`; branch
+`wp/phase1`; no push, merge, reset, clean, stash or switch. Only this addendum to the QA report is
+committed; no app, test, handoff, record, cycle-log, prior-report or fixture file was modified.
