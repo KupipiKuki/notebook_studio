@@ -466,10 +466,12 @@ app blob is unchanged (`1ac6fd30…`).
   assertions passed; clean reruns and the full matrix were green. The evidence is recorded
   attempt-level; timeouts/socket noise are never counted as passes.
 - **QA-P3C-03 (Informational, test completeness):** S4-17 now asserts the Stop label/title while
-  active and the restored `Run All` label/title after the summary; S4-19 asserts that `Shift+F5`
-  with no active batch is a no-op.
+  active and the restored `Run All` label/title after the summary; S4-19 dispatches synthetic
+  `Shift+F5` keydowns and asserts `defaultPrevented === true` while a batch is active and `false`
+  when idle (the idle handler must not consume the shortcut), plus unchanged prompts.
 
 Post-remediation evidence (same app blob `1ac6fd30…`): matrix **28/28**; control **28/28 failed**;
-duplicate-append mutant fails S4-18 **4/4** (`Expected 1 / Received 2`); stability **140/140**; full
-matrix **462/462** at `--workers=4`; rollback **2/2**; `--list` **462 in 9 files**; inline syntax
-**162,038 chars**; spec parse and `git diff --check` clean.
+duplicate-append mutant fails S4-18 **4/4** (`Expected 1 / Received 2`); idle-guard-removed mutant
+fails S4-19 **4/4** (`defaultPrevented` expected `false` / received `true`); stability **140/140**;
+full matrix **462/462** at `--workers=4`; rollback **2/2**; `--list` **462 in 9 files**; inline
+syntax **162,038 chars**; spec parse and `git diff --check` clean.

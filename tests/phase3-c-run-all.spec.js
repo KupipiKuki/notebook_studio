@@ -257,15 +257,30 @@ for (const origin of ORIGINS) {
 
       await page.click('#btnRunAll');
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
-      await page.keyboard.press('Shift+F5');
+      // The active handler must consume the shortcut...
+      const preventedActive = await page.evaluate(() => {
+        const ev = new KeyboardEvent('keydown', {
+          key: 'F5', shiftKey: true, bubbles: true, cancelable: true,
+        });
+        document.body.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      expect(preventedActive).toBe(true);
 
       await waitToast(page, 'Run all cancelled after 1 of 2 cells');
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
       expect(await cellOutputLines(page, 1)).toEqual([]);
 
-      // With no active batch, Shift+F5 is a no-op.
-      await page.keyboard.press('Shift+F5');
+      // ...and must be a true no-op (not consumed) when no batch is active.
+      const preventedIdle = await page.evaluate(() => {
+        const ev = new KeyboardEvent('keydown', {
+          key: 'F5', shiftKey: true, bubbles: true, cancelable: true,
+        });
+        document.body.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      expect(preventedIdle).toBe(false);
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
       mon.expectNone();
