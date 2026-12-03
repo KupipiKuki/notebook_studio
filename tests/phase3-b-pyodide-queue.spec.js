@@ -89,7 +89,7 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       await h.installPyodideQueueDouble(page, {
         runs: [
-          { match: 'A-STDOUT', tag: 'A', delay: 700, stdout: 'A-STDOUT', result: 'A-RESULT' },
+          { match: 'A-STDOUT', tag: 'A', delay: 3000, stdout: 'A-STDOUT', result: 'A-RESULT' },
           { match: 'B-STDOUT', tag: 'B', delay: 150, stdout: 'B-STDOUT', result: 'B-RESULT' },
         ],
       });
@@ -102,16 +102,23 @@ for (const origin of ORIGINS) {
       // still pending. Waiting for the first [*] settles the prompt layout, and
       // "B is no longer [ ]" proves the click registered without requiring B to
       // still be pending when the poll samples (it may already have committed).
-      // The two runs still overlap (A is delayed 700 ms).
+      // The two runs still overlap (A is delayed 3 s).
       await h.runCell(page, 0);
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
       await h.runCell(page, 1);
+      const clickAt = await page.evaluate(() => Date.now());
       await expect.poll(() => cellPrompt(page, 1).textContent(), { timeout: 60000 }).not.toBe('[ ]');
       await waitForRuns(page, 2);
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).not.toBe('[*]');
       await expect.poll(() => cellPrompt(page, 1).textContent(), { timeout: 60000 }).not.toBe('[*]');
 
       const log = await h.pyQueueLog(page);
+      const endA = log.find((e) => e.ev === 'END' && e.tag === 'A');
+      expect(endA).toBeTruthy();
+      // The second click must have happened while A was still pending; with a
+      // 3 s A this is the causal overlap the negative control depends on.
+      expect(clickAt).toBeLessThan(endA.t);
+
       const runOrder = log.filter((e) => e.ev === 'START' || e.ev === 'END')
         .map((e) => e.ev + ' ' + e.tag);
       expect(runOrder).toEqual(['START A', 'END A', 'START B', 'END B']);
@@ -133,7 +140,7 @@ for (const origin of ORIGINS) {
       await h.installPyodideQueueDouble(page, {
         runs: [
           { match: 'WARM', tag: 'WARM', delay: 0, result: 'WARM' },
-          { match: 'RUN-STDOUT', tag: 'RUN', delay: 700, stdout: 'RUN-STDOUT', result: 'RUN-RESULT' },
+          { match: 'RUN-STDOUT', tag: 'RUN', delay: 3000, stdout: 'RUN-STDOUT', result: 'RUN-RESULT' },
         ],
         snapshots: [
           { name: 'open', delay: 0, vars: [inspectedVar] },
@@ -156,6 +163,7 @@ for (const origin of ORIGINS) {
       // concurrently and its stdout lands in the run's cell.
       await h.runCell(page, 1);
       await page.click('#btnRefreshVars');
+      const refreshAt = await page.evaluate(() => Date.now());
       await expect.poll(() => cellPrompt(page, 1).textContent(), { timeout: 60000 }).not.toBe('[*]');
 
       // Prove the refresh really executed: the open snapshot, this manual
@@ -167,9 +175,17 @@ for (const origin of ORIGINS) {
         return log.filter((e) => e.ev === 'INTROSPECT_END').length >= 3;
       }, { timeout: 60000 }).toBe(true);
 
+      const log = await h.pyQueueLog(page);
+      const endRun = log.find((e) => e.ev === 'END' && e.tag === 'RUN');
+      expect(endRun).toBeTruthy();
+      // The refresh was clicked while the run was pending (3 s window); without
+      // that overlap the negative control could false-pass.
+      expect(refreshAt).toBeLessThan(endRun.t);
+
       expect(await cellOutputLines(page, 1)).toEqual(['RUN-STDOUT', 'Out: RUN-RESULT']);
       expect((await cellOutputLines(page, 1)).join('\n')).not.toContain('INSPECT-STDOUT');
       await expect(page.locator('#varInspectorBody')).toContainText('inspected');
+      expect(await page.locator('#varInspectorBody .var-item-name').allTextContents()).toEqual(['inspected']);
       mon.expectNone();
     });
 
@@ -181,7 +197,7 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       await h.installPyodideQueueDouble(page, {
         runs: [
-          { match: 'x = 41', tag: 'A', delay: 500, set: 'x', value: 41 },
+          { match: 'x = 41', tag: 'A', delay: 3000, set: 'x', value: 41 },
           { match: 'x + 1', tag: 'B', delay: 0, throwIfMissing: 'x', stdout: '42' },
         ],
       });
@@ -193,11 +209,18 @@ for (const origin of ORIGINS) {
       await h.runCell(page, 0);
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
       await h.runCell(page, 1);
+      const clickAt = await page.evaluate(() => Date.now());
       await expect.poll(() => cellPrompt(page, 1).textContent(), { timeout: 60000 }).not.toBe('[ ]');
       await waitForRuns(page, 2);
       await expect.poll(() => cellPrompt(page, 1).textContent(), { timeout: 60000 }).not.toBe('[*]');
 
       const log = await h.pyQueueLog(page);
+      const endA = log.find((e) => e.ev === 'END' && e.tag === 'A');
+      expect(endA).toBeTruthy();
+      // B's click must have happened while A was pending; otherwise the pre-fix
+      // control could run sequentially and pass.
+      expect(clickAt).toBeLessThan(endA.t);
+
       const runOrder = log.filter((e) => e.ev === 'START' || e.ev === 'END')
         .map((e) => e.ev + ' ' + e.tag);
       expect(runOrder).toEqual(['START A', 'END A', 'START B', 'END B']);
@@ -313,7 +336,7 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       await h.installPyodideQueueDouble(page, {
         runs: [
-          { match: 'INSTALL-RUN', tag: 'A', delay: 700, stdout: 'INSTALL-RUN', result: 'R' },
+          { match: 'INSTALL-RUN', tag: 'A', delay: 3000, stdout: 'INSTALL-RUN', result: 'R' },
         ],
       });
       await openWorkspace(page, appUrl, workspace([
@@ -323,9 +346,16 @@ for (const origin of ORIGINS) {
       await h.runCell(page, 0);
       await page.fill('#pkgInstallInput', 'numpy');
       await page.click('#btnInstallPkg');
+      const installAt = await page.evaluate(() => Date.now());
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).not.toBe('[*]');
 
       const log = await h.pyQueueLog(page);
+      const endA = log.find((e) => e.ev === 'END' && e.tag === 'A');
+      expect(endA).toBeTruthy();
+      // The install was clicked while the run was pending (3 s window); without
+      // that overlap the pre-fix install could serialize by accident.
+      expect(installAt).toBeLessThan(endA.t);
+
       const seq = log
         .filter((e) => e.ev === 'START' || e.ev === 'END' || e.ev === 'loadPackage' || e.ev === 'install')
         .map((e) => (e.ev === 'loadPackage' || e.ev === 'install') ? e.ev : e.ev + ' ' + e.tag);

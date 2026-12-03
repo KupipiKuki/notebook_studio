@@ -276,7 +276,7 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
 | Check | Result |
 | --- | --- |
 | P3-B matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
-| Negative control, byte-exact P3-A app | **20 failed / 4 passed** — S4-07/08/09/11/12 fail on every combo; S4-10 passes on all four (documented regression lock) |
+| Negative control, byte-exact P3-A app | Attempt-level history: **19/5** once (pre-hardening S4-07 false pass when the 700 ms overlap was missed), **20/4** otherwise, and targeted S4-07 repeats 20/20 failed. After the 3 s overlap windows + click-timestamp assertions: **20 failed / 4 passed on two consecutive runs**, the only passes being S4-10 (documented regression lock). |
 | P3-A regression | **28/28 passed** |
 | P2-B regression | **66/66 passed** |
 | P2-A regression | **82/82 passed** |
@@ -291,13 +291,22 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
 - S4-07: the first stability attempt was 119/120; one Firefox run timed out in `waitForRuns` with
   only one run logged, and a targeted 30-repeat run was clean. The row now waits for A's `[*]`
   before clicking B (settling the prompt layout) and asserts B left `[ ]` (registration proof), so a
-  lost click fails immediately and clearly. The deliberate overlap is unchanged (A is delayed 700 ms).
+  lost click fails immediately and clearly. The deliberate overlap is unchanged (A is delayed 3 s).
 - S4-09: the second-run `[*]` observation could legitimately sample after B had already committed
   (`[2]`); it now asserts B left `[ ]`. The ordering/output/count assertions are unchanged.
 - S4-08: added a completion-count guard (open + manual + post-commit auto = three snapshots), so a
   lost refresh click cannot make the "run output is pure" assertion vacuously true.
 - S4-11: uses a MutationObserver render log plus snapshot completion timestamps to identify the
   causally final render (no fixed sleep), instead of relying on final text alone.
+- QA-P3B-01 (Medium, test-side): the negative control was not a deterministic S4-07 falsifier —
+  one Firefox HTTP control run false-passed because the second click missed the 700 ms overlap
+  window (a 900 ms late-click probe reproduced sequential execution with exact outputs). S4-07/08/09/12
+  now use 3 s first-run delays and record the click time, asserting it precedes the first run's
+  `END`; a missed overlap fails instead of passing, and the fixed-app assertions are unchanged.
+- QA-P3B-02 (Low, docs): the control figure is recorded as attempt-level (19/5 once, 20/4
+  otherwise, targeted S4-07 20/20 failed).
+- QA-P3B-03 (Low, test completeness): S4-11 now also asserts the exact rendered row set
+  (`['BARRIERVAR']`), satisfying the addendum's "row count exact".
 
 ### 2.7 Residuals and limits (P3-B)
 
