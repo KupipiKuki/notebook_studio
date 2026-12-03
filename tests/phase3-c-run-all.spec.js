@@ -224,9 +224,14 @@ for (const origin of ORIGINS) {
       // Labeled API-boundary manipulation: remove the CDN global so the
       // Markdown executor takes its fail-closed sanitizer path.
       await page.evaluate(() => { window.DOMPurify = undefined; });
+      const errBefore = await h.errorCount(page);
 
       await page.click('#btnRunAll');
       await waitToast(page, '3 of 5 cells failed');
+
+      // Three failures must add exactly three Error Log entries (one logError
+      // per failure; the executors must not log a duplicate).
+      expect(await h.errorCount(page)).toBe(errBefore + 3);
 
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[!]');

@@ -391,8 +391,10 @@ exports, Studio Bus, the P2-B runner, or successful-cell output formatting.
 - Failure truth: a throwing cell continues the batch and is counted; the summary never says all
   cells executed unless every snapshot cell completed successfully.
 - Invalid JSON/YAML and fail-closed Markdown now show `[!]` for a per-cell Run as well (previously a
-  numeric count with a swallowed error). The visible error text is unchanged and is rendered once;
-  the error log has exactly one entry per failure.
+  numeric count with a swallowed error). The **cell-output** error text is unchanged and is rendered
+  once; the Error Log has exactly one entry per failure, now carrying the executor prefix (e.g.
+  `JSON Parse Error: …`) and the `MARKDOWN` source case (AUD-P3C-02 — the log text, not the cell
+  output, changed).
 - `Shift+F5` cancels between cells; it does nothing when no batch is active. The command-palette
   "Run All Cells" action clicks the same button, so it also acts as Stop while a batch is active.
 - No mid-cell cancellation or timeout is claimed (P3-E).
@@ -469,9 +471,17 @@ app blob is unchanged (`1ac6fd30…`).
   active and the restored `Run All` label/title after the summary; S4-19 dispatches synthetic
   `Shift+F5` keydowns and asserts `defaultPrevented === true` while a batch is active and `false`
   when idle (the idle handler must not consume the shortcut), plus unchanged prompts.
+- **AUD-P3C-01 (Low, test completeness):** S4-18 now asserts the Error Log count increases by
+  exactly 3 (one per failing cell); a mutant that re-adds an executor `logError` (double logging) is
+  caught by the count. Post-fix the double-log mutant fails S4-18 4/4 (`Expected 3 / Received 4`;
+  `logError` coalesces the duplicate but the count still exposes it).
+- **AUD-P3C-02 (Informational, docs):** §3.3 now states precisely that the **cell-output** error
+  text is unchanged while the Error Log entries now carry the executor prefix and the `MARKDOWN`
+  source case.
 
 Post-remediation evidence (same app blob `1ac6fd30…`): matrix **28/28**; control **28/28 failed**;
-duplicate-append mutant fails S4-18 **4/4** (`Expected 1 / Received 2`); idle-guard-removed mutant
-fails S4-19 **4/4** (`defaultPrevented` expected `false` / received `true`); stability **140/140**;
+duplicate-append mutant fails S4-18 **4/4** (`Expected 1 / Received 2`); double-log mutant fails
+S4-18 **4/4** (`Expected 3 / Received 4`); idle-guard-removed mutant fails S4-19 **4/4**
+(`defaultPrevented` expected `false` / received `true`); stability **140/140**;
 full matrix **462/462** at `--workers=4`; rollback **2/2**; `--list` **462 in 9 files**; inline
 syntax **162,038 chars**; spec parse and `git diff --check` clean.
