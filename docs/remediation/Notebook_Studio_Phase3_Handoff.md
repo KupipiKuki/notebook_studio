@@ -570,3 +570,102 @@ auditor decide P3-C. G3 is not declared by the coder or QA.
 - a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
 - the run-all snapshot would need to mutate the notebook model to make a test pass;
 - the 120 s per-test budget is exceeded by a row (report; local `test.setTimeout` only).
+
+---
+
+## 15. P3-D addendum — teardown and 50-cycle retention (N06/N07/N18/N19)
+
+Status: **binding addendum for batch P3-D**, dated December 3, 2026, written on `wp/phase1` after
+P3-C (implementation `97d8753`; QA remediation `583a63e` + `6c62816` + `e5c1b2a`; independent auditor
+decision `188075b` APPROVE, G3 not declared). Rows are numbered **S4-20…S4-25** because
+S4-13…S4-19 are P3-C. Governing plan: §6 bullet 5 and Gate G3 (retained detached
+listeners/instances must not grow unboundedly across 50 render cycles). G3 remains undeclared.
+
+### 15.1 Gaps addressed
+
+| Gap | Current behavior | Required outcome |
+| --- | --- | --- |
+| G3-21 | P3-A detaches the CodeMirror change handler and wrapper, but never calls `toTextArea()` and keeps instance references | full disposal: handler off, `toTextArea`, wrapper removal, refs nulled |
+| G3-22 | preview iframes are dropped by `innerHTML=''`; no explicit frame-document teardown and no count bound | explicit preview teardown on clear/rerender; 50-cycle iframe bound asserted |
+| G3-23 | runner iframe and BroadcastChannel are process-lifetime by design | measured, not removed: exactly one of each across 50 cycles/tab switches |
+| G3-26 | a rerender re-shows the Markdown editor even after a successful render | transient editing visibility honoured across rerenders |
+
+### 15.2 Design
+
+**A. Full CodeMirror disposal.** Add `disposeCellInstance(inst)`:
+
+1. `editor.off('change', changeHandler)`;
+2. `editor.toTextArea()` (removes CodeMirror's own listeners and restores the textarea) in a
+   `try/catch`;
+3. remove the wrapper element if it is still attached;
+4. null `editor/card/outputEl/headerEl/cellData/changeHandler`.
+
+`renderCells` calls it for every instance before `cellInstances.clear()`. The function is the only
+teardown path (no second dispose route).
+
+**B. Preview teardown.** Add `disposeOutput(outputEl)`: blank each `iframe.srcdoc` in a `try/catch`,
+then remove the output children. Use it in run start, per-cell Clear Output, Clear All, and in
+`disposeCellInstance`. The single global `message` resize listener stays global (never per-iframe).
+
+**C. Markdown visibility.** On a successful `executeMarkdown`, set `cell.isEditingMd = false`; the
+view's dblclick sets it true. `renderCells` hides `.cell-editor-wrap` after restoring a Markdown
+`outputModel` when `isEditingMd` is false. This is transient state only (never persisted/exported).
+
+**D. Contracts unchanged.** No new persisted field, storage key, schema, export, Studio Bus, worker,
+dependency or test hook. The single JS runner frame and BroadcastChannel are deliberately not
+recreated. Output formatting and all P2-A/P2-B/P3-A/P3-B/P3-C semantics are unchanged.
+
+**E. Non-goals.** No granular/diff render (the handoff says "only where safe"; not required for the
+retention bound), no worker migration, no change to preview sandbox attributes.
+
+### 15.3 Tests — S4-20…S4-25 (`tests/phase3-d-retention.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Harness instrumentation
+(init scripts / post-boot wrappers, not app hooks) counts CodeMirror `fromTextArea`/`toTextArea`,
+`EventTarget.addEventListener/removeEventListener`, `BroadcastChannel` constructions, runner
+frames and preview iframes. Cycles use real UI operations (between-cell adder, action buttons,
+tabs).
+
+| Row | Scenario | Assertions |
+| --- | --- | --- |
+| S4-20 | 50 × (add a JS cell below, delete it), instrumentation installed after boot | after the loop one `.notebook-cell` and one `.CodeMirror`; cycle-created minus cycle-disposed editors **0** (the pre-P3-D app grows this by 150 because `toTextArea` is never called); listener net growth ≤ 2; no page error |
+| S4-21 | 50 × (run an HTML cell, clear its output) | at most one `.html-preview-frame` while rendered and zero after clear; zero preview iframes in `#cellsList` at the end; placeholder on restore (no accumulation) |
+| S4-22 | 50 delete/add cycles with the listener counter | net `add - remove` growth ≤ 2 versus the post-boot baseline; no detached `.CodeMirror` wrappers in the document |
+| S4-23 | 50 cycles + several tab switches | exactly one `[data-nb-js-runner]` frame and one `BroadcastChannel` constructed in total; the channel is not recreated per render |
+| S4-24 | delete a cell whose editor was created after boot | `toTextArea` called for it; its wrapper gone; typing in a remaining cell records exactly one change (no stale handler) |
+| S4-25 | Markdown cell rendered, then rerendered/edited | editor hidden after render and after a rerender; dblclick shows it; a further rerender keeps it shown while editing; a re-run hides it again |
+
+Expected negative control (byte-exact P3-C app, blob `1ac6fd30…`): S4-20/22/24/25 fail because
+`toTextArea` is never called and Markdown visibility is not modelled; S4-21/23 are pre-green bounds
+(the DOM/process invariants already hold) and are documented locks.
+
+### 15.4 Evidence and definition of done (P3-D)
+
+```text
+npx playwright test tests/phase3-d-retention.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-c-run-all.spec.js tests/phase3-b-pyodide-queue.spec.js tests/phase3-determinism.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --project=chromium --project=firefox --workers=4 --reporter=list
+npx playwright test tests/phase3-d-retention.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list
+npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+```
+
+DoD: S4-20…S4-25 green on all four combinations; negative control classified with pre-green locks
+explained; P3-A/B/C/P2-A/P2-B regressions green; full matrix green at `--workers=4` if the CDN
+stalls; stability green or environment-only retries recorded; rollback 2/2; identity recorded;
+implementation record appended; one cycle-log section; QA then auditor decide P3-D. G3 is not
+declared by the coder or QA.
+
+### 15.5 Stop conditions (P3-D)
+
+- a change would require persisting new state, a worker, a dependency, or recreating the single
+  runner frame/BroadcastChannel;
+- the 50-cycle rows exceed the 120 s per-test budget at 50 cycles (report; local `test.setTimeout`
+  only, never reduce the cycle count);
+- a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
+- a teardown would break CodeMirror input, Markdown editing, or preview rendering for the visible
+  cell.
