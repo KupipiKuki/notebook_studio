@@ -552,3 +552,137 @@ observations; no application defect was found.
 **Gate G3: NOT DECLARED.** P3-C supplies the run-all policy evidence. P3-D (50 render
 cycles/retention), P3-E (SQL scope/timeouts and Python/JS timeouts) and P3-F (static guards/docs)
 remain unimplemented; the retention half of G3 still has no evidence.
+
+---
+
+## 15. Addendum — AUD-P3C-01/02 remediation re-verification (`e5c1b2a`, December 3, 2026)
+
+**Amended P3-C decision: APPROVE.** AUD-P3C-01 and AUD-P3C-02 are **CLOSED** by independent
+source, test and mutant evidence. The application remains byte-identical and correct. The
+historical decision text above (P3-C APPROVE WITH FINDINGS; Gate G3 NOT DECLARED) is retained
+unchanged as the record of the original decision. **Gate G3 remains NOT DECLARED.**
+
+### 15.1 Change reviewed
+
+`e5c1b2a` ("Phase 3 P3-C auditor remediation: Error Log count assertion and wording
+(AUD-P3C-01/02)") on `f215900`, with QA closure `6b3c051` on top. It changes only:
+
+| File | Diff |
+| --- | --- |
+| `tests/phase3-c-run-all.spec.js` | +5 / −0 (one hunk) |
+| `docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md` | +14 / −4 (§3.3, §3.8 and evidence) |
+| `docs/remediation/Notebook_Studio_Cycle_Log.md` | +3 lines (one section) |
+| `docs/audit/Notebook_Studio_Phase3C_QAQC.md` (`6b3c051`) | +81 lines (§18 addendum) |
+
+`git diff 97d8753..HEAD -- scripts/notebook-studio.html` is empty. The app is byte-identical:
+blob `1ac6fd30a37f003dc9231433c1147ec84534436d`, SHA-256
+`5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8`, 205,218 bytes, 5,152 CRLF
+pairs, 5,153 lines. Control copy unchanged (`cbccf97a…`, 196,406 LF bytes, `C03FF840…`); rollback
+fixture `d0dddc01…`; `NB_APP_PATH` unset; tree clean; `git diff --check` exit 0.
+
+The new test code is exactly:
+
+```js
+const errBefore = await h.errorCount(page);
+...
+expect(await h.errorCount(page)).toBe(errBefore + 3);
+```
+
+`h.errorCount` reads the status error total from `#statusErrorText` (the sum of the Error Log
+entries' coalesced counts). No existing assertion was removed, relaxed or reordered; the spec
+still has seven rows, now 48 `expect` calls, with no `.skip`/`.only`/`fixme`/retry/`waitForTimeout`.
+
+### 15.2 Evidence (fresh, `--workers=4`, background, no concurrent suites)
+
+| Check | Result |
+| --- | --- |
+| S4-18 on the fixed app | **4/4 passed** (9.4 s): Chromium/Firefox × `file`/`http` |
+| Independently rebuilt double-log mutant, S4-18 | **4/4 failed** — `Expected: 3 / Received: 4` at spec line 234 |
+| P3-C matrix, Chromium + Firefox, file + http | **28/28 passed** (1.0 m): 14 Chromium, 14 Firefox; 14 file, 14 http |
+| Negative control, byte-exact pre-P3-C app | **28/28 failed** (7 m 09 s); 4 failures per row for all seven rows |
+| Stability, P3-C `--repeat-each=5` | **140/140 passed** (4.8 m): 35 per project/origin combination |
+| `npx playwright test --list` | **462 tests in 9 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (162,038 chars) / exit 0 / clean |
+
+The mutant was rebuilt independently from the unchanged app by adding exactly
+`logError('JSON', message, code.slice(0, 100));` to `executeJson` in a `%TEMP%` copy:
+`git hash-object --no-filters` = `80748e7d85af916947b0121df0f1267c41380302`, identical to the
+mutant f in §8. `git diff --no-index --numstat` against the candidate is `1 0`. The fixed app
+passes S4-18 4/4 and the mutant fails 4/4 at the new Error Log assertion, with the exact
+expected/observed counts 3/4 in all four combinations.
+
+The negative control's per-row classification is unchanged: S4-13…S4-16/S4-18 fail at the legacy
+summary toast (4 each), S4-17 at the missing `Stop` label (4), S4-19 at the active
+`defaultPrevented` assertion (4). No boot timeout, socket/CDN failure, retry or flake occurred in
+this pass; the fixed matrix, mutant and stability runs were clean first attempts. QA §18.2 records
+a stability attempt-1 `ERR_SOCKET_NOT_CONNECTED` at S4-13's `expectNone` (139/140) and a clean
+attempt 2; that is the already-documented QA-P3C-02 environment class, recorded attempt-level and
+never counted as a pass. My clean 140/140 is consistent with QA's attempt 2.
+
+The full 462-test matrix was not repeated in this focused pass: the app blob is unchanged, the only
+test delta is S4-18, and the prior independent full run at `f215900` was 462/462 (§2.1). The
+P3-C matrix, control, stability, `--list`, inline parse and diff checks above cover the amended
+surface.
+
+### 15.3 AUD-P3C-01 — CLOSED
+
+The finding was that no P3-C row read the Error Log, so a mutant that re-added the pre-P3-C
+executor `logError` call passed S4-18 while logging each JSON failure twice (status total +4 for
+three failures). S4-18 now captures `errBefore = h.errorCount(page)` before run-all and asserts
+`errBefore + 3` after the JSON/YAML/Markdown failures. The visible-line assertion remains, so both
+the rendered error and the log-call count are locked.
+
+Independent confirmation: my rebuilt mutant (hash `80748e7d…`, the same one-line change as §8's
+mutant f) fails S4-18 **4/4** at the new assertion with `Expected: 3 / Received: 4`; the fixed app
+passes **4/4**. `logError` coalesces the identical consecutive JSON entry into `count = 2`, so the
+status total moves by 4 (JSON 2 + YAML 1 + Markdown 1) rather than 6; the count assertion exposes
+it even though the Error Log still renders one row. The assertion also fails if a future regression
+logs fewer than once per failure. No application change was needed or made; the current app logs
+exactly once per failure. **CLOSED.**
+
+### 15.4 AUD-P3C-02 — CLOSED
+
+Record §3.3 now says explicitly that the **cell-output** error text is unchanged and is rendered
+once, while the Error Log entry carries the executor prefix (for example `JSON Parse Error: …`) and
+the `MARKDOWN` source case; it names AUD-P3C-02 and states that the log text, not the cell output,
+changed. Record §3.8 and the cycle log record the double-log mutant result (4/4,
+`Expected 3 / Received 4`) and the coalescing note. These statements match the source behavior and
+the independent runs; no documentation ambiguity remains on the output-vs-log distinction. No
+application change. **CLOSED.**
+
+### 15.5 QA addendum and Gate G3
+
+`6b3c051` adds QA §18 (AUD-P3C-01/02 closure) to the P3-C QA report. Its claims are consistent with
+my independent results: S4-18 4/4 on the fixed app, the double-log mutant 4/4 at 3/4, the P3-C
+matrix 28/28, the control 28/28 failed, stability attempt-level (one documented socket flake then
+140/140), `--list` 462/9 and a clean inline/parse/diff pass. The QA verdict remains PASS; the app is
+byte-identical and no application change was requested.
+
+**Gate G3 is still NOT DECLARED.** P3-C supplies the run-all policy evidence only. P3-D (50 render
+cycles/retention), P3-E (SQL scope/timeouts and Python/JS timeouts) and P3-F (static guards/docs)
+remain unimplemented and unverified; the retention half of G3 still has no evidence. Neither the
+coder, QA, nor this amended decision declares G3.
+
+### 15.6 Repository state after this amendment
+
+- HEAD `6b3c0511a315586dae9cac69761f498b5cf7e60e`; branch `wp/phase1`; `origin/wp/phase1`
+  `9b1e28cd159b90678c85aa166c7423e95d79dabf` (unchanged). No push, merge, reset, clean, stash or
+  branch switch.
+- App after all runs: blob `1ac6fd30…`, SHA-256 `5D0CAC7C…`, 205,218 bytes, 5,152 CRLF pairs,
+  5,153 lines. Control `cbccf97a…`/`C03FF840…`; rollback fixture `d0dddc01…`; plan `9941b6ba…`;
+  handoff `8dabaa0e…`.
+- Tracked tree clean before and after (`git status --porcelain` empty); `NB_APP_PATH` unset;
+  `git diff --check` exit 0.
+- No app, test, handoff, record, cycle-log, QA-report, prior-report or fixture file was modified in
+  this amendment. Mutants and logs live only under `%TEMP%`; `test-results/` is gitignored. The
+  only committed addition is this addendum to the auditor decision.
+
+### 15.7 Amended sign-off
+
+**P3-C (N06/N07): APPROVE.** The run-all policy and executor-failure behavior are implemented as
+handoff §14 specifies, the app is byte-identical, the required P3-C matrix and negative control are
+green at the committed browsers/origins, stability is 140/140, and the two auditor findings are
+closed by a falsifying double-log mutant and precise documentation. The historical APPROVE WITH
+FINDINGS text above remains as the original decision record.
+
+**Gate G3: NOT DECLARED.** P3-D/E/F remain outstanding.
