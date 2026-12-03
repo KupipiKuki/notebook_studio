@@ -1275,3 +1275,61 @@ coder's artefact and this re-check is documentation-only).
   (`docs/audit/Notebook_Studio_Phase2B_QAQC.md`, §15 appended; §§1–14 untouched).
 * Temporary diagnostic scripts lived **outside** the repository (`%TEMP%\nb-qa-*.mjs`) and are not
   part of the commit; `git status --porcelain` is empty apart from this file.
+
+### 15.1 QA-P2B-09 closed (`f16e4c4`)
+
+**QA-P2B-09 is CLOSED.** The last open item from this re-check — the stale clause in the append-only
+cycle log's *P2-B pre-QA-review fix batch* entry — has been corrected by the coder's documentation-only
+commit `f16e4c4` on top of QA's `d10cc17`.
+
+**The exact clause corrected.** The entry's item (2) previously read *"restored the handoff/legacy
+`_String(_JSON_stringify(arg, null, 2))` so a stringify TypeError (circular structure) propagates and
+fails the cell **instead of being swallowed by safeString**"* — a claim about the *old* code that QA
+had already disproved in §5.11. It now reads:
+
+> *"restored the handoff/legacy `_String(_JSON_stringify(arg, null, 2))` (the stringify TypeError
+> propagates and fails the cell **in both the old and new forms** — the throw happens while evaluating
+> the argument, **outside any try/catch**; the change is **spec-literal, not behavioral** — see the
+> correction note below and record §7.1)"*
+
+The entry's opening clause was also changed from *"Two **defects** from the pre-QA review of
+`1eefb88` fixed"* to *"Two **findings** from the pre-QA review of `1eefb88` **addressed**"* — which
+matches the substance (one finding was a real blocking hang; the other was a spec-literal change with
+no behavioural effect).
+
+**Consistency with QA's §15.6 / §5.11 and record §7.1 — confirmed.** The corrected text asserts
+exactly what QA measured on the byte-exact `1eefb88` and `36865c9` apps: the `TypeError` is raised
+while *evaluating* the argument `_JSON_stringify(arg, null, 2)`, outside `safeString`'s try/catch, so
+`console.table(circularObject)` already failed the run in the old form exactly as in the new one and
+as in legacy; and the `bf4753c` `_String(_JSON_stringify(arg, null, 2))` form is **spec-literal
+(handoff §4 verbatim) but behaviourally a no-op**. **No remaining cycle-log clause claims the old
+`safeString(...)` swallowed a throw:** `grep` for *"instead of being swallowed"* returns **0**
+occurrences, and the only two remaining `swallow` mentions are the correct ones — the S3-13/14/15
+batch entry (*"because safeString **can never** swallow an argument-evaluation throw"*) and the
+doc-only-correction entry (*"the original `safeString(...)` **could never** swallow an
+argument-evaluation throw"*).
+
+**Scope — documentation only, nothing else moved.** `git diff d10cc17..f16e4c4 --name-only` lists
+exactly **one** file, `docs/remediation/Notebook_Studio_Cycle_Log.md`; `git diff --numstat` reports
+**1 insertion / 1 deletion** (the entry is a single physical line). `git diff d10cc17..f16e4c4 --
+scripts/ tests/` is **empty**, so the application **and** every test are untouched; the application
+blob is still **`df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`** (= `git hash-object` of the working
+tree; SHA-256 `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225`, 192,430 bytes,
+4,547 lines), i.e. identical to `c6b1936`, `23733c9`, `37ea234` and `f16e4c4`. `git diff --check` is
+clean for both the working tree and the batch. **No test re-run was required** (documentation-only:
+no assertion, no title, no harness behaviour and no identity can have changed), and QA ran none.
+
+**The overall §15 verdict remains PASS.** With QA-P2B-09 closed, **every finding opened by this QA
+review is now closed**: QA-P2B-01, -02, -03, -04, -07 and -08 are closed (§14.3, §15.5), and
+QA-P2B-09 is closed by this paragraph. Only the two explicitly **informational** items remain open
+and unchanged in kind — **QA-P2B-05** (the environmental CDN boot-budget stability flake; no
+assertion was changed in any batch) and **QA-P2B-06** (the pre-existing O(messages) host-side
+error-log work, identical on the pre-P2-B app, a Phase-3 availability item). Neither is a security
+boundary.
+
+**P2-B and G2 remain the independent auditor's decision.** QA has not created
+`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md` and does not declare G2. This paragraph is a
+documentation-only append to QA's own report; the application, the tests, `tests/helpers.js`, the
+handoff, the trust model, the implementation record, the cycle log, the pinned plan,
+`tests/fixtures/` and all prior reports are untouched, and nothing was pushed, merged, reset,
+cleaned, stashed or switched.
