@@ -392,3 +392,139 @@ and the auditor.
 - No app, test, handoff, record, cycle-log, prior-report or rollback-fixture file was modified. The
   only committed addition is this report; the mutant and probe scripts live only under `%TEMP%` (the
   gitignored `test-results/` probe file was removed). `test-results/` is gitignored.
+
+---
+
+## 14. Addendum — remediation re-verification (`057b1db`, December 3, 2026)
+
+**Amended P3-B QA verdict: PASS WITH FINDINGS.** QA-P3B-01 and QA-P3B-02 are closed by independent
+evidence. **QA-P3B-03 is not remediated as claimed:** the exact inspector row-set assertion was added
+to S4-08, not S4-11, and S4-11 still passes a duplicate-row mutant. The record/cycle-log statement
+that S4-11 asserts `['BARRIERVAR']` is inaccurate (QA-P3B-04). A further test-sensitivity observation
+(QA-P3B-05) is recorded. The application remains byte-identical and correct; no app change is implied
+by any finding.
+
+### 14.1 Remediation commit and identity
+
+`057b1db` ("Phase 3 P3-B QA remediation: deterministic overlap windows; S4-11 row count
+(QA-P3B-01/02/03)") touches only:
+
+| File | Diff |
+| --- | --- |
+| `tests/phase3-b-pyodide-queue.spec.js` | +35 / −5 |
+| `docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md` | +11 / −2 |
+| `docs/remediation/Notebook_Studio_Cycle_Log.md` | +3 / −0 |
+| `scripts/notebook-studio.html` | **empty** (`git diff e76840c..057b1db` is empty) |
+
+App identity is unchanged from §3 and was re-derived after every run: blob
+`cbccf97a2c905f1416f4690f27a118935d64edd3`, SHA-256
+`A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF`, 201,464 bytes, 5,058 CRLF
+pairs, 5,059 lines. Negative-control temp blob `2c130ab…` and rollback fixture `d0dddc01…` are
+unchanged; `NB_APP_PATH` unset; `git diff --check` exit 0.
+
+### 14.2 Test-diff inspection
+
+- S4-07 / S4-08 / S4-09 / S4-12 first-run delays widened from 700 ms to **3,000 ms**.
+- Each of those rows captures the triggering click time in the page (`Date.now()`) immediately after
+  the click and asserts `clickAt < END(first run).t` (`refreshAt`/`installAt` in S4-08/S4-12); a missed
+  overlap therefore fails the row instead of passing it.
+- S4-07/S4-09 still assert the second prompt left `[ ]` (registration), not that it is still `[*]`.
+- **S4-08 gained a new exact row-set assertion**:
+  `#varInspectorBody .var-item-name` must equal `['inspected']` (line 188). This is a useful extra,
+  but it is not the row QA-P3B-03 named.
+- **S4-11 is unchanged**: it still asserts only the final post-barrier *text* contains
+  `BARRIERVAR` and not `OLDVAR` (lines 326–327). It contains no `['BARRIERVAR']` row-set assertion.
+- No `.skip`/`.only`/`waitForTimeout` was introduced; the fixed-app assertions are otherwise unchanged.
+
+### 14.3 Closure evidence (fresh runs)
+
+| Check | Result |
+| --- | --- |
+| Fixed app, P3-B matrix | **24/24 passed** (19.0 s): Chromium 12, Firefox 12; file 12, HTTP 12 |
+| Negative control, run 1 (pre-P3-B) | **20 failed / 4 passed** (23.9 s); the only passes are S4-10 on all four combinations |
+| Negative control, run 2 (pre-P3-B) | **20 failed / 4 passed** (23.3 s); only S4-10 |
+| Negative control, S4-07 targeted (Firefox, both origins, `--repeat-each=10`) | **20/20 failed**, every one at the order assertion (line 124) |
+| Stability `--repeat-each=5` | **120/120 passed** (1.4 m): 60 Chromium/Firefox; 60 file/HTTP |
+| Full committed matrix | **434/434 passed** (2.8 m): 217 per browser; 214 file/HTTP + 6 origin-independent |
+| `npx playwright test --list` | **434 tests in 8 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (158,284 chars; exit 0; clean) |
+
+The control's failure lines are exactly the intended assertions — S4-07/S4-09 order (line 124),
+S4-08 run-output purity (185), S4-11 final render (326), S4-12 installer sequence (362) — and never
+the new click-time barrier. The 3 s windows therefore produce the intended interleave/cross-route
+symptoms, not a "missed overlap" failure.
+
+### 14.4 Are the click-time assertions meaningful?
+
+Yes, and the direction is conservative. The double records `START/END` with page-clock `Date.now()`;
+the spec records `clickAt` in the same page after `locator.click()` resolves. The click event itself
+is dispatched at or before `clickAt`, so `clickAt < END A` proves the click preceded A's end (it is a
+sufficient, not necessary, barrier). Independent timestamp probe on the pre-P3-B app with the 3 s A:
+
+- Normal click: `clickMinusStartA = 52 ms`, `endAminusClick = 2953 ms` (click before END A), and the
+  pre-fix app interleaves `START A, START B, END B, END A`.
+- Deliberate 3500 ms click: `clickMinusStartA = 3556 ms`, `endAminusClick = −549 ms` (click after END
+  A), and the pre-fix app runs sequentially `START A, END A, START B, END B` — the exact old
+  false-pass shape. Under the remediated spec this now fails `clickAt < END A` instead of passing.
+
+The control's 20/4 results on both runs confirm the barrier passes while the intended assertions fail.
+
+### 14.5 S4-11 sensitivity probes
+
+- **Duplicate-row mutant** (temp app, one line added: `body.appendChild(item.cloneNode(true))`).
+  The rendered row names become `['BARRIERVAR','BARRIERVAR']`, but S4-11 still **passes 4/4**
+  because it only inspects the final text. The same mutant **fails S4-08 4/4** at the new exact
+  row-set line 188, proving the mutation is real and that a row-set assertion would catch it. This is
+  direct evidence that QA-P3B-03 is not closed in S4-11.
+- **Stale-guard mutant** (temp app: `if (mySeq !== inspectorSeq) return;` → `if (false) return;`).
+  S4-11 still **passes 4/4**: with the queue, the snapshots execute old → new → barrier, so the final
+  render is `BARRIERVAR` even without the sequence guard. The row falsifies the pre-P3-B (no-queue)
+  app, but it does not isolate the `inspectorSeq` guard or assert that `OLDVAR` never rendered
+  transiently. See QA-P3B-05.
+
+### 14.6 Per-finding status
+
+- **QA-P3B-01 (Medium, test-side) — CLOSED.** Two consecutive post-remediation controls are 20/4 with
+  only S4-10 passing; targeted S4-07 is 20/20 failed; the click-time barrier is meaningful and a
+  3500 ms missed-overlap probe now fails instead of false-passing. The 3 s windows preserve the fixed
+  app's 24/24 and 120/120 stability.
+- **QA-P3B-02 (Low, documentation) — CLOSED.** Record §2.6 and the cycle log now state the
+  attempt-level history (19/5 once, 20/4 otherwise; targeted 20/20) and the post-remediation 20/4 on
+  two consecutive runs. These figures match QA's measurements.
+- **QA-P3B-03 (Low, test completeness) — OPEN.** The claimed S4-11 row-set assertion is absent. The
+  new `['inspected']` assertion is in S4-08 (line 188); the S4-11 block has no hunk in the
+  remediation diff and still asserts only the final text (lines 326–327). The duplicate-row mutant
+  passes S4-11 4/4. The addendum's "row count exact" requirement remains unmet
+  for S4-11.
+- **QA-P3B-04 (Low, documentation/evidence) — NEW.** Record §2.6.1 and the cycle log state that S4-11
+  "now also asserts the exact rendered row set (`['BARRIERVAR']`)". That is not true of the committed
+  spec; the assertion is in S4-08 for `['inspected']`. Correct the claim or add the S4-11 assertion.
+- **QA-P3B-05 (Low/Informational, test sensitivity) — NEW (pre-existing).** S4-11 does not isolate the
+  `inspectorSeq` guard: removing the guard (`if (false) return;`) still passes 4/4 because the queue
+  orders the snapshots and the final render is the barrier. The row also checks only the final
+  post-barrier render, not the observer log's transient renders, so "the older snapshot never
+  renders" is not fully asserted. The guard is correct in source. A strengthened row would delay the
+  JS-vars snapshot for the older refresh (or otherwise force an older render after a newer one) and
+  assert that no `OLDVAR` render appears at all.
+
+### 14.7 Amended verdict and G3
+
+**P3-B QA verdict: PASS WITH FINDINGS.** The application is unchanged and correct; QA-P3B-01/02 are
+closed. QA-P3B-03 remains open because the remediation was applied to the wrong row, with QA-P3B-04
+(documentation) and QA-P3B-05 (S4-11 guard sensitivity) as additional non-blocking test/evidence
+findings. This is not a blocker for the application, but it is not a full closure of the three
+original findings.
+
+**Gate G3 remains not declared.** The P3-B concurrent-Python evidence is now stronger (deterministic
+control and timestamp barrier), but run-all policy, 50-cycle retention, SQL scope/timeouts and static
+guards remain P3-C..P3-F.
+
+### 14.8 Repository state after this addendum
+
+- Reviewed HEAD `057b1db` (on `b518099` and `e76840c`); `origin/wp/phase1` `9b1e28c`; branch
+  `wp/phase1`; no push, merge, reset, clean, stash or switch.
+- App unchanged: blob `cbccf97a…`, SHA-256 `A0CFB4C6…`, 201,464 bytes, 5,058 CRLF pairs, 5,059 lines.
+  Temp control `2c130ab…`; fixture `d0dddc01…`; `NB_APP_PATH` unset; `git diff --check` clean.
+- No app, test, handoff, record, cycle-log, prior-report or fixture file was modified. Mutant/probe
+  scripts live only under `%TEMP%` and a removed gitignored `test-results/` file. The only committed
+  addition is this addendum to the QA report.
