@@ -1,0 +1,394 @@
+# Notebook Studio — Phase 3 P3-B independent QA/QC report (serialized Pyodide queue, sink ownership, inspector sequence)
+
+Reviewer: independent QA/QC (spawned reviewer; not the P3-B coder and not the P3-A auditor).
+Date: 2026-12-03. Branch `wp/phase1`, repository `C:\Git\notebook_studio`.
+Reviewed chain: `9b1e28c` (origin/`wp/phase1`, Phase 2 complete, Gate G2) → `b3a6d79` (Phase 3
+handoff) → `bdf1d13` (P3-A implementation) → `a4ea19e` (P3-A QA remediation) → `5b9e7a5`
+(P3-A auditor decision) → `2613749` (P3-B binding addendum) → HEAD `e76840c` (P3-B implementation).
+Governing documents: `notebook_studio_remediation_plan.md` §6 bullets 2 and 4 and Gate G3
+(byte-unmodified); `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §13 (binding addendum,
+including §13.6); `docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md` §2;
+`docs/audit/Notebook_Studio_Phase3_Auditor_Decision.md`; prior QA format
+`docs/audit/Notebook_Studio_Phase3_QAQC.md`.
+
+---
+
+## 1. Verdict
+
+**P3-B QA verdict: PASS WITH FINDINGS.**
+
+The application change does what handoff §13 specifies. One global `pyodideQueue`/`runPyodideExclusive`
+chain serializes every Pyodide operation; `executePython` runs the loader, the optional matplotlib load
+and AGG bootstrap, the user code and `captureMatplotlibFigures` as one queued task, assigns
+`activeOutputSink` only after `getPyodide()` resolves and clears it in `finally`; a rejected task cannot
+wedge the chain while the caller still receives the rejection; the inspector queues its snapshot,
+never assigns a sink, and drops older renders with a monotonic `inspectorSeq` plus drawer/body guards;
+`installPyPackage` queues `getPyodide` + `loadPackage('micropip')` + `pyimport` + `install`. The app diff
+is confined to those areas; no storage key, `schemaVersion`, export, Studio Bus, P2-B runner, output
+formatting or persisted cell field changed, and no test hook was added to the app.
+
+Independently measured candidate evidence: P3-B **24/24**, P3-A **28/28**, P2-B **66/66**, P2-A
+**82/82**, full committed matrix **434/434**, P3-B stability `--repeat-each=5` **120/120**, rollback
+**2/2**, `--list` **434 tests in 8 files**, inline script **158,284 chars**, spec parse OK,
+`git diff --check` clean. A deliberately de-queued mutant fails S4-07 **4/4** with
+`START A, START B, END B, END A`, isolating the queue as the serializer rather than the test double.
+
+Three findings remain, all test/evidence-side and non-blocking for the app:
+
+- **QA-P3B-01 (Medium, test-side):** the required negative control is not a deterministic S4-07
+  falsifier. On one full control run it returned **19 failed / 5 passed**, with S4-07 passing on
+  Firefox/`@http` against the byte-exact pre-P3-B app; the second full run returned the expected
+  **20 failed / 4 passed** and a targeted S4-07 repeat failed 20/20. The row has no barrier proving
+  the second click landed inside the 700 ms overlap window. §8–§10.
+- **QA-P3B-02 (Low, documentation):** record §2.6 / cycle log line 400 state the control as
+  categorical 20/4; QA measured 19/5 on one of two full runs. The figure should be attempt-level and
+  qualified by QA-P3B-01. §8.
+- **QA-P3B-03 (Low, test completeness):** S4-11 omits the addendum's explicit "row count exact"
+  assertion; it asserts the final rendered text only. §6/§10.
+
+**Gate G3 is not declared by this report** (or by the coder). P3-B contributes real
+concurrent-Python/inspector/installer serialization evidence, but run-all policy, 50-cycle retention,
+SQL scope/timeouts and the static guards remain P3-C..P3-F. §12.
+
+---
+
+## 2. Scope and method
+
+Independently reviewed, not taken from the record:
+
+1. Plan §6/Gate G3, handoff §13 in full (including §13.6 AUD-P3A-01/-02), record §2, the P3-A auditor
+   decision, and the prior QA report format.
+2. The complete app diff `5b9e7a5..HEAD -- scripts/notebook-studio.html` hunk by hunk (61 insertions /
+   27 deletions), and `a4ea19e..HEAD -- scripts/notebook-studio.html` (same patch-id, i.e. P3-B delta
+   only). Also read `getPyodide`/loader caching, `captureMatplotlibFigures`, the P3-A `runCell`/ctx
+   guard, and every `runPythonAsync`/`loadPackage`/`pyimport` call site.
+3. The `tests/helpers.js` diff (append-only: `installPyodideQueueDouble` + `pyQueueLog`; the existing
+   `installPyodideDouble` is untouched) and `tests/phase3-b-pyodide-queue.spec.js` line by line,
+   including `.skip`/`.only`/retry/fixed-sleep checks, assertion exactness, and the negative-control
+   path (`NB_APP_PATH` affects both `file://` and the loopback HTTP server via `APP_PATH`).
+4. Every required command, in fresh Playwright contexts on this machine (background shell; list logs
+   in `%TEMP%\opencode\p3b-*`): P3-B matrix; whole negative control (twice), a targeted S4-07
+   control repeat; P3-A; P2-B; P2-A; full matrix; stability; rollback; `--list`; inline-syntax; spec
+   parse; `git diff --check`.
+5. Adversarial probes beyond the suite: (a) a single-hunk de-queued mutant of the candidate; (b) a
+   standalone late-second-click probe on the pre-P3-B app; (c) source + behavioural verification of
+   the loader-failure/sink path; (d) the control's installer-before-`END A` evidence. §9.
+6. Identity and repository state re-derived before and after every run. No app, test, handoff,
+   record, cycle-log, prior-report or rollback-fixture file was modified. The only repository addition
+   is this report (committed). Probe scripts/mutants live only under `%TEMP%` and a gitignored
+   `test-results/` file that was removed.
+
+The negative-control temp copy was never written to; `git hash-object --no-filters` returned
+`2c130ab9264c6435bb6a6bbec12960d636d62e7e` before and after all control runs.
+
+---
+
+## 3. Application identity (independently re-derived)
+
+| Artifact | Git blob | SHA-256 | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| P3-A approved / pre-P3-B blob | `2c130ab9264c6435bb6a6bbec12960d636d62e7e` | `EFF125B6D19DC549AD9C168473E3233A0C7A3EE21D8855EB41859C930799F285` | 199,845 | 5,024 | 5,025 |
+| **P3-B candidate (HEAD `e76840c`)** | **`cbccf97a2c905f1416f4690f27a118935d64edd3`** | **`A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF`** | **201,464** | **5,058** | **5,059** |
+| Negative-control temp copy (LF, `%TEMP%`) | `2c130ab9264c6435bb6a6bbec12960d636d62e7e` | `4D6643C36A6ECE339021E08665A558655BB30FBB24986497D082331C80493540` | 194,821 | 0 (5,024 LFs) | 5,025 |
+
+- `git rev-parse HEAD:scripts/notebook-studio.html` and `git hash-object scripts/notebook-studio.html`
+  both return `cbccf97a…` (the repository applies `core.autocrlf=true`; `--no-filters` on the CRLF
+  working tree returns `c419956b…`, the LF-normalized form, and is not the tracked identity).
+- `Get-FileHash -Algorithm SHA256`, the byte length, the physical CRLF-pair count and the line count
+  match the claimed 201,464 / 5,058 / 5,059 exactly before and after all runs.
+- The temp control is the byte-exact LF blob (194,821 bytes, 5,024 LFs, 5,025 lines, SHA
+  `4D6643C3…`); the pre-P3-B CRLF identity above is `2c130ab…` / `EFF125…` as recorded.
+- Final re-check after all suites: same candidate blob/SHA/bytes/pairs/lines; temp blob
+  `2c130ab…`; rollback fixture `d0dddc013c760e3047907d3c7948cede9be85a5a` (unchanged);
+  `NB_APP_PATH` unset; `git diff --check` exit 0.
+
+---
+
+## 4. Diff scope and contract review
+
+`git diff --numstat 5b9e7a5..HEAD -- scripts/notebook-studio.html` is `61 27`, and the patch-id of
+`a4ea19e..HEAD` is identical to `5b9e7a5..HEAD` — the app delta is exactly the P3-B change. The hunks
+are only:
+
+1. `pyodideQueue` + `runPyodideExclusive` (one chain; next task attached to both fulfilment and
+   rejection; caller receives the rejection).
+2. `executePython`: the whole sequence moved inside one queued task; sink assigned after
+   `getPyodide()` and cleared in `finally`.
+3. `inspectorSeq` + queued snapshot + three render guards (sequence, drawer open, body connected).
+4. `installPyPackage`: `getPyodide`/`loadPackage`/`pyimport`/`install` moved inside one queued task.
+
+No change to: `runCell`/`commitRun` and the P3-A generation/identity guard; storage keys or
+`schemaVersion`; exports; Studio Bus; the P2-B sandbox runner/message boundary; output formatting;
+dependencies/build. No new persisted/transient cell field. No `window.__nb*` hook: the only `__nb`
+token in the app is the pre-existing `__nb_content__` export-iframe id, untouched by this diff.
+`tests/helpers.js` is append-only; `installPyodideDouble` is byte-for-byte unchanged. The handoff is
+unchanged since `2613749`, the plan since `9b1e28c`, and the P3-A QA report is unchanged since
+`a07db62`.
+
+---
+
+## 5. Queue correctness (adversarial source review)
+
+- **Failure containment.** `const result = pyodideQueue.then(task, task)` runs the next task after
+  either outcome; `pyodideQueue = result.then(noop, noop)` keeps the tail alive; `return result`
+  preserves the rejection for the caller. `executePython` is awaited inside `runCell`'s `try/catch`,
+  the inspector await is inside its own `try/catch`, and the installer await is inside its
+  `try/catch`. No unhandled-rejection path was found (the loader promise is consumed by the two
+  queued `getPyodide` callers; the inspector uses the already-loaded instance, and the stdout/stderr
+  callbacks are read-only consumers of the sink).
+- **Sink lifetime.** Inside the run task: `await getPyodide()` first, then `activeOutputSink = ctx`,
+  then a `try { ... } finally { activeOutputSink = null; }`. A loader rejection happens before the
+  assignment, so no sink survives a failed load; a code/package/plot error still runs `finally`.
+  Because the whole operation is serialized, no other task can replace the sink mid-run. The
+  inspector and installer never assign it, so their Python stdout (if any) is dropped, never
+  cross-routed.
+- **No nested queue.** `captureMatplotlibFigures` calls `py.runPythonAsync` directly and is invoked
+  inside the already-running task; it does **not** call `runPyodideExclusive`, so the deadlock hazard
+  in §13.2 is avoided. The AGG bootstrap likewise runs inside the task.
+- **Loader caching.** `getPyodide` keeps `pyodideLoadingPromise` and resets it to `null` before
+  rejecting; the queue does not cache or swallow the rejection. Because both `getPyodide` callers
+  (run and install) are queued, concurrent first loads cannot occur.
+- **Inspector.** `mySeq = ++inspectorSeq` is captured before any await; after the Python snapshot and
+  `requestJsVarsSnapshot()` the function returns without rendering if a newer refresh started, the
+  drawer closed, or the captured body was detached by a rerender. An older snapshot therefore cannot
+  overwrite a newer one, and a closed drawer discards a pending render. A queued snapshot already in
+  flight still executes (it cannot be cancelled once queued); its only effect is a discarded render.
+- **Installer.** It queues the entire load/import/install sequence and disables the button around it;
+  a long run delays it (documented residual), but it cannot interleave.
+- **Residual failure modes (documented, not defects).** A hung task blocks the queue behind it (no
+  cancellation/timeout, P3-E); code that already executed keeps shared `__main__`/sql.js/`nbVars`
+  side effects (AUD-P3A-02); stdout emitted after a run's `finally` is dropped rather than misrouted
+  (a conservative failure). The P3-A switch-back identity policy is unchanged (AUD-P3A-01; P3-D).
+
+No application defect was found in the queue/sink/inspector/installer change.
+
+---
+
+## 6. Test-quality inspection
+
+| Handoff §13.3 row | Independent check | Result |
+| --- | --- | --- |
+| S4-07 | Real Run buttons; A delayed 700 ms, B 150 ms; exact double order; exact per-cell stdout/`Out:`; prompts `[1]`/`[2]`; `expectNone` | present; genuine overlap is timing-based (finding QA-P3B-01) |
+| S4-08 | Slow run + manual refresh; run output exact and marker-free; inspector eventually shows the variable; 3 `INTROSPECT_END` guard | present; the 3-completion guard makes the purity assertion non-vacuous |
+| S4-09 | Shared-namespace ordering; exact order; B prints exactly `42`; prompts; `expectNone` | present; same timing-window caveat as S4-07 |
+| S4-10 | Loader failure `[!]` with the loader error and no stdout; second run only its own output at `[1]` | present; explicitly the pre-green regression lock |
+| S4-11 | Older delayed snapshot never wins; newest snapshot renders; MutationObserver + completion timestamps | present and causally sound; **row-count assertion missing** (QA-P3B-03) |
+| S4-12 (additive) | Installer queued behind a run; exact `START A, END A, loadPackage, install`; pure run output; toast | present; control proves it fails on the pre-P3-B interleave |
+
+- The spec has no `.skip`, `.only`, `test.fixme`, retry or `waitForTimeout`; the only timer is
+  `test.setTimeout(120000)` (permitted by §13.5). Every row drives real app buttons and asserts real
+  DOM text; `pyQueueLog` is harness instrumentation used as a completion barrier, not an app API.
+- The double is explicitly labeled (`installPyodideQueueDouble`): it replaces `window.loadPyodide`,
+  records ordered `START/END`, delays per code tag, can fail the first load and can answer the real
+  introspection snippet with configurable snapshots. The real runtime is not downloaded (declared
+  residual). Note the Python fixtures use a top-level `return`, which real Pyodide would reject; this
+  is a fixture/API-boundary convention, not queue semantics, and is covered by the declared
+  real-runtime non-coverage.
+- "Second prompt left `[ ]`" in S4-07/S4-09 is **registration proof** (the click reached the cell and
+  changed its state), not an assertion weakening. It does not prove the click landed *inside* the
+  first run's delay window; that is precisely the gap exercised by QA-P3B-01.
+- S4-10 is correctly described as a pre-green regression lock: the sink was already assigned after the
+  loader before P3-B (`AUD-P2A-04`), so the row can pass on the pre-P3-B app. Its value is the
+  observable user contract (failed `[!]`, then a clean `[1]`), not falsifying the sink-unset property
+  in isolation; §9(c) verifies that property from the source placement.
+
+---
+
+## 7. Evidence runs (exact counts, re-run by QA)
+
+All runs from `C:\Git\notebook_studio`, fresh contexts, Chromium + Firefox, `file://` + loopback HTTP
+where the spec defines both. Logs: `%TEMP%\opencode\p3b-*.log`.
+
+| Check | Total | Chromium | Firefox | `file://` | HTTP | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| P3-B matrix (`phase3-b-pyodide-queue`) | 24 | 12 | 12 | 12 | 12 | **24 passed** (15.5 s) |
+| P3-A (`phase3-determinism`) | 28 | 14 | 14 | 14 | 14 | **28 passed** (21.9 s) |
+| P2-B (`phase2b-js-isolation`) | 66 | 33 | 33 | 32 | 32 | **66 passed** (33.0 s; +2 origin-independent static guards) |
+| P2-A (`phase2-security` + `phase2-qa-strengthening`) | 82 | 41 | 41 | 40 | 40 | **82 passed** (29.2 s; +2 origin-independent static guards) |
+| Full committed matrix | 434 | 217 | 217 | 214 | 214 | **434 passed** (2.6 m; +6 origin-independent: 2 rollback + 4 static) |
+| P3-B stability (`--repeat-each=5`) | 120 | 60 | 60 | 60 | 60 | **120 passed** (1.0 m) |
+| Rollback compatibility | 2 | 1 | 1 | — | — | **2 passed** (6.7 s) |
+| Negative control, run 1 (pre-P3-B) | 24 | 12 | 12 | 12 | 12 | **19 failed / 5 passed** |
+| Negative control, run 2 (pre-P3-B) | 24 | 12 | 12 | 12 | 12 | **20 failed / 4 passed** |
+| Negative control, S4-07 targeted `--repeat-each=10` (Firefox) | 20 | — | 20 | 10 | 10 | **20 failed** |
+| De-queued mutant, S4-07 | 4 | 2 | 2 | 2 | 2 | **4 failed** (expected) |
+
+- No Firefox 60 s `waitForSelector` boot timeout and no font-CDN `expectNone` noise occurred in these
+  runs; the full matrix and stability were clean on the first attempt. Nothing is counted as a pass
+  from a timeout.
+- `npx playwright test --list`: **434 tests in 8 files**. `node tests/check-inline-syntax.mjs`:
+  `inline script 1: OK (158284 chars)`, exit 0. `node --check tests/phase3-b-pyodide-queue.spec.js`:
+  exit 0. `git diff --check`: exit 0.
+
+---
+
+## 8. Negative control (required, pre-P3-B app)
+
+Fixture: byte-exact P3-A app from blob `2c130ab9264c6435bb6a6bbec12960d636d62e7e`, extracted to
+`%TEMP%\opencode\notebook-studio-pre-p3b.html` (194,821 LF bytes, SHA-256 `4D6643C3…`), run through
+`NB_APP_PATH` (both origins). `git hash-object --no-filters` was `2c130ab…` before and after; the
+file was not modified.
+
+### 8.1 Per-row classification
+
+| Row | Chromium `file` | Chromium `http` | Firefox `file` | Firefox `http` | Pre-P3-B classification |
+| --- | --- | --- | --- | --- | --- |
+| S4-07 | fail | fail | fail | **pass (run 1)** / fail (run 2) | timing-dependent falsifier (**QA-P3B-01**, observed) |
+| S4-08 | fail | fail | fail | fail | falsified 4/4 in both runs (late-refresh caveat, not observed) |
+| S4-09 | fail | fail | fail | fail | falsified 4/4 in both runs (same click-window caveat, not observed) |
+| S4-10 | pass | pass | pass | pass | pre-green regression lock (expected) |
+| S4-11 | fail | fail | fail | fail | falsified 4/4 in both runs (stale `OLDVAR` render) |
+| S4-12 | fail | fail | fail | fail | falsified 4/4 in both runs (install before `END A`; same caveat) |
+
+Run 1: **19 failed / 5 passed** (Chromium 2 pass, Firefox 3 pass; `file` 2 pass, HTTP 3 pass). The
+extra pass is `ok 10 [firefox] … S4-07 … @http (4.4s)`. Run 2: **20 failed / 4 passed** (the four
+S4-10 combinations). The targeted S4-07 repeat (Firefox, both origins, 10×) was **20/20 failed**.
+
+### 8.2 Failure modes observed (all assertion failures, no timeouts)
+
+| Row | Observed on the pre-P3-B app |
+| --- | --- |
+| S4-07 / S4-09 | `START A, START B, END B, END A` (two overlapping `runPythonAsync` calls; B runs before A) |
+| S4-08 | run cell output `[INSPECT-STDOUT, RUN-STDOUT, Out: RUN-RESULT]` — the manual snapshot's stdout was routed into the running cell |
+| S4-11 | final post-barrier render text `OLDVARpythonint1` — the 900 ms older snapshot rendered last |
+| S4-12 | `START A, loadPackage, install, END A` — micropip interleaved with the running cell |
+
+These are the intended P3-B symptoms, and they are the strongest evidence that the four queue
+properties are real (see §9).
+
+---
+
+## 9. Adversarial probes beyond the suite
+
+**(a) The queue, not the double, enforces order (mutant).** Copied the candidate to `%TEMP%` and
+changed **only** the body of `runPyodideExclusive` to
+`return Promise.resolve().then(task);` (verified 1 insertion / 3 deletions, one hunk; everything else
+byte-identical). S4-07 then failed **4/4** with `START A, START B, END B, END A`, and the run-output
+assertions also fail (the double's stdout follows the app's live `activeOutputSink`, which the second
+run overwrites). Restoring the queue (the candidate) is 24/24. The double itself does not force
+order: it logs `START` at invocation and `END` after its own sleep, so interleaving is observable.
+
+**(b) S4-07's false pass is a timing sample (late-click probe).** A standalone probe on the pre-P3-B
+app waits for A's `[*]`, then deliberately waits 900 ms (> the double's 700 ms) before clicking B. It
+observed `START A, END A, START B, END B` and exactly `[A-STDOUT, Out: A-RESULT]` /
+`[B-STDOUT, Out: B-RESULT]` — i.e. every S4-07 assertion would pass on the pre-P3-B app once the
+second click misses the window. This reproduces the mechanism of the run-1 false pass; the suite's
+`not.toBe('[ ]')` proves registration, not overlap.
+
+**(c) Loader failure leaves no sink; next run clean.** Source: `activeOutputSink = ctx` is inside the
+task **after** `await getPyodide()`; `getPyodide` resets `pyodideLoadingPromise` and rejects; the
+assignment is therefore never executed, and `finally` only clears assignments that actually happened.
+Behaviour (S4-10, all four combinations): first run `[!]` with `PY-LOAD-FAILED (double)` and no
+`AFTER-LOAD`; second run `[1]` with exactly `[AFTER-LOAD, Out: OK]`. The row is pre-green by design
+and is a user-contract lock, not an isolated sink falsifier.
+
+**(d) The installer test would fail if install ran before `END A`.** The pre-P3-B control's S4-12
+failure is exactly `START A, loadPackage, install, END A`; the candidate's exact sequence is
+`START A, END A, loadPackage, install`. If the install were not queued, the row's first assertion
+would fail — as the control demonstrates on all four combinations.
+
+---
+
+## 10. Findings
+
+### QA-P3B-01 — The negative control is not a deterministic S4-07 falsifier (a late second click passes the pre-P3-B app) — **Medium** (test-side, non-blocking)
+
+**Evidence.** Full control run 1: **19 failed / 5 passed**; the extra pass is S4-07 on Firefox
+`@http` (`ok 10`, 4.4 s). Control run 2: **20 failed / 4 passed** (only the four S4-10 rows). S4-07
+targeted repeat (Firefox, both origins, `--repeat-each=10`): **20/20 failed**. The 900 ms late-click
+probe reproduces a full S4-07 pass on the pre-P3-B app.
+
+**Mechanism.** S4-07 waits for A's `[*]` (set synchronously at run start) and for B to leave `[ ]`
+(registration). Neither proves B's click landed before A's 700 ms double delay ended. Under 10-worker
+control load, the Playwright click can be delayed past 700 ms; on the pre-P3-B app B then starts after
+A, the log is `START A, END A, START B, END B`, and every S4-07 assertion passes. S4-08 (manual
+refresh must land during the 700 ms run), S4-09 (500 ms) and S4-12 (700 ms) share the same structural
+risk, though it was not observed for them in these runs.
+
+**Impact.** The required "S4-07 fails on all four combinations" is not guaranteed; a future regression
+that removed serialization could false-pass the control occasionally. It does not affect the candidate
+result: the fixed matrix is 24/24, and the de-queued mutant fails S4-07 4/4.
+
+**Recommendation (test-only).** Widen A's delay (e.g. 2,000–3,000 ms) and/or poll the double log for
+`START A` and require it still unmatched immediately before clicking B, then keep all existing
+assertions. Re-run the control and record attempt-level results. Do not weaken the order/output
+assertions.
+
+### QA-P3B-02 — The record/cycle-log "20/4" control figure is attempt-level, not categorical — **Low** (documentation)
+
+**Evidence.** Record §2.6 and cycle log line 400 state `20 failed / 4 passed` with
+"S4-07/08/09/11/12 fail on every combo". QA measured 19/5 on one of two full runs (S4-07 Firefox
+`@http` passed), 20/4 on the other, and 20/20 failed in the targeted S4-07 repeat. All other
+classifications match.
+
+**Recommendation.** State the control as attempt-level, or record both observations with the
+QA-P3B-01 timing caveat; correct the categorical wording. No app change.
+
+### QA-P3B-03 — S4-11 omits the addendum's "row count exact" assertion — **Low** (test completeness)
+
+**Evidence.** Handoff §13.3 specifies for S4-11: "after settle the inspector shows only the newer
+variable set; the older snapshot never renders; **row count exact**." The spec asserts the causally
+final render's text contains `BARRIERVAR` and not `OLDVAR`, but never counts
+`#varInspectorBody .var-item` (nor asserts that only `BARRIERVAR` is present). A regression that
+duplicated the newest row, or accumulated a slightly older row alongside it, would still pass.
+
+**Recommendation (test-only).** Add an exact row count (`toHaveCount(1)`) and/or an exact-name
+assertion on the final render; keep the existing text assertions. (The test's use of a 900 ms old
+snapshot versus the addendum's 600 ms is stronger, not a weakening.)
+
+---
+
+## 11. Residuals and explicit non-coverage
+
+- Real Pyodide, matplotlib and micropip are not downloaded or exercised; every P3-B row uses the
+  labeled API-boundary double. Real-runtime throughput/behavior remains outside the verified matrix.
+  The Python fixtures' top-level `return` is a fixture convention (real Pyodide would reject it); the
+  queue properties do not depend on the code's Python validity.
+- No Python cancellation/hard timeout: a hung task blocks the queue behind it (P3-E). A queued install
+  waits behind a long run with the button disabled.
+- Shared `__main__`/sql.js/`nbVars` side effects of already-executed code are not undone (AUD-P3A-02);
+  the queue removes only the concurrent sink/race class.
+- P3-A's identity-based switch-away-and-back policy is unchanged (AUD-P3A-01); P3-D owns the
+  switch-epoch/stress decision.
+- A superseded inspector snapshot that is already queued still executes; only its render is discarded.
+- S4-10 is pre-green by design (user-contract lock); the sink-unset property is guaranteed by source
+  placement, not by that row alone.
+- Run-all policy, 50-cycle retention, SQL scope/timeouts, static guards, full listener/iframe teardown
+  and the wider Phase 4/5/6 scope are P3-C..P3-F (and later).
+- Findings QA-P3B-01..03 remain open on the test/evidence side; none blocks the application behavior.
+
+---
+
+## 12. Gate G3 statement
+
+**Gate G3 is not declared.** Plan §6 G3 requires that rapid run/re-run, concurrent Python, tab
+switches, cell deletion and 50 render cycles cannot misattribute outputs or grow retained detached
+listeners unboundedly, with exact traces and retention checks.
+
+- First clause (rapid run/re-run): P3-A evidence + P3-B queue; strong.
+- Concurrent Python: P3-B now supplies real, independently falsified serialization evidence (24/24,
+  mutation and control proof).
+- Tab switches / cell deletion: P3-A rows; unchanged by P3-B.
+- 50 render cycles and retained-resource measurement: **not implemented** (P3-D).
+- Run-all policy and deterministic failure continuation/stop: **not implemented** (P3-C).
+- SQL scope/timeouts and Python/JS timeouts: **not implemented** (P3-E).
+- Static guards/docs package: **not implemented** (P3-F).
+
+P3-B therefore contributes the concurrent-Python clause only; G3 remains undeclared by the coder, QA
+and the auditor.
+
+---
+
+## 13. Repository state after this review
+
+- HEAD `e76840c`; `origin/wp/phase1` `9b1e28c`; branch `wp/phase1`; no push, merge, reset, clean,
+  stash or branch switch.
+- Tracked tree clean before and after the review; `git diff --check` exit 0; `NB_APP_PATH` unset.
+- App after all runs: blob `cbccf97a2c905f1416f4690f27a118935d64edd3`, SHA-256
+  `A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF`, 201,464 bytes, 5,058 CRLF
+  pairs, 5,059 lines.
+- Negative-control temp copy unchanged: `2c130ab9264c6435bb6a6bbec12960d636d62e7e`. Rollback fixture
+  unchanged: `d0dddc013c760e3047907d3c7948cede9be85a5a`.
+- No app, test, handoff, record, cycle-log, prior-report or rollback-fixture file was modified. The
+  only committed addition is this report; the mutant and probe scripts live only under `%TEMP%` (the
+  gitignored `test-results/` probe file was removed). `test-results/` is gitignored.
