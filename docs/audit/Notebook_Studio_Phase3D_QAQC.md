@@ -19,6 +19,10 @@ section 4; prior QA format and decisions in `docs/audit/Notebook_Studio_Phase3C_
 
 **P3-D QA/QC verdict: PASS WITH FINDINGS.**
 
+> **Post-remediation update (2026-12-03):** the addendum at the end of this report re-reviews
+> `a224076`; the amended verdict is **PASS** (QA-P3D-01..05 closed; QA-P3D-06 is informational
+> wording only). The text below is retained as the original `51065de` review history.
+
 The application implements the P3-D design: `disposeCellInstance` is the single disposal path and
 nulls every instance reference; `renderCells` disposes before clearing and rebuilding; `disposeOutput`
 blanks preview `srcdoc` documents and clears the output host on run start, per-cell Clear Output,
@@ -404,3 +408,167 @@ and test-completeness issues (three Low, two Informational), not blocking applic
 auditor should record the toTextArea/retention wording corrections and the unverified
 `off('change')` assertion before any G3 closure. The only repository change from this review is this
 report.
+
+---
+
+## Addendum (2026-12-03) — QA-P3D-01..05 closure on `a224076`
+
+**Amended P3-D QA verdict: PASS.** The original `51065de` verdict above
+(**PASS WITH FINDINGS**) is retained as history. All five original findings are now closed, or
+accepted as the explicitly documented limits QA-P3D-03/04/05 required. One new **Informational**
+documentation-wording nit (QA-P3D-06) remains; it is non-blocking, does not affect the app or tests,
+and is listed for the auditor/record owner.
+
+### A1. Reviewed remediation and identity
+
+- HEAD `a224076ae9513b0bd59e1c6c430b6e8e6f685ecd` ("Phase 3 P3-D QA remediation: real retention
+  evidence, no toTextArea counter (QA-P3D-01..05)") on top of `62f6adc` (this report), `51065de`
+  (P3-D) and `9d6b6ec`; working tree clean.
+- Final app: blob **`408e111399ee7709903c1a80013f4a22540bfe49`**, SHA-256
+  **`9531B48F168D6F9DA3B8D3F9D6716919FAAE5C98701FFABC4709217D9B244F99`**, **206,703** bytes,
+  **5,192** CRLF pairs, **5,193** lines.
+- `git diff 51065de..a224076 -- scripts/notebook-studio.html` is exactly **one deleted line**: the
+  guarded `editor.toTextArea()` call. No other app change. The pre-remediation build reviewed above
+  was `fb6a3610…`; the pre-P3-D negative-control blob remains `1ac6fd30…` (re-hashed before/after;
+  temp copy unchanged).
+- `git diff 1ac6fd30 'HEAD:scripts/notebook-studio.html'` is now **+57/−17** in the same seven
+  hunks; the only delta from the reviewed `fb6a…` build is the removed dead call.
+- The app contains no `toTextArea`, `__cmTrack`, `__retention`, `__cmCount`, `__test` or
+  `NB_APP_PATH` reference.
+
+### A2. Harness and row changes (independently read)
+
+- `tests/helpers.js::installCodeMirrorCounters` is now a pre-boot init script with a lazy
+  `window.CodeMirror` property hook. It wraps the constructor on the first read, tracks every
+  editor (including the boot render), and wraps `on`/`off` to maintain each editor's `change`
+  handler list.
+- `retentionSnapshot` reports `{ tracked, connected, staleHandlers }`: a tracked editor counts as
+  connected only when `getWrapperElement().isConnected`; `staleHandlers` is the number of change
+  handlers still present on tracked editors whose wrapper is disconnected.
+- S4-20 asserts `tracked > 0`, `connected === 1`, `staleHandlers === 0`; S4-22 additionally asserts
+  `connected === cellCount` and `staleHandlers === 0`; S4-24 asserts `tracked >= 2`, `connected === 1`
+  and `staleHandlers === 0` after deleting a cell. The counters are still harness instrumentation;
+  the app has no hooks. No `.skip`/`.only`/`fixme`, no fixed sleep in the spec, and the 50 cycles are
+  real UI operations.
+
+### A3. Boot-tracking and handler-detach probe
+
+An independent read-only probe imported the real helpers, installed the CodeMirror hook **before**
+`page.goto`, and seeded one JS cell (Chromium, `file://`):
+
+| State | Cells | tracked | connected | staleHandlers | Live editor handlers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Immediately after boot | 1 | 1 | 1 | 0 | 1 |
+| After adding a JS cell (rerender) | 2 | 3 | 2 | 0 | 1 per live editor |
+| After deleting the added cell | 1 | 4 | 1 | 0 | 1 |
+
+The boot editor is tracked (tracked = 1 before any user action), the pre-rerender editors are
+disconnected with zero handlers, and only the live editor remains connected. No page or console
+errors. This confirms the init hook observes the boot render and that S4-24's handler-detach
+assertion is meaningful, not a call counter.
+
+### A4. Evidence runs (exact counts)
+
+All runs were sequential in a background shell, no concurrent browser suite, `--workers=4`, first
+attempt, no retries/timeouts/CDN noise.
+
+| Check | Result |
+| --- | --- |
+| P3-D matrix | **24/24 passed** (57.8 s): 12 Chromium, 12 Firefox; 12 `file`, 12 HTTP; 6 per combination |
+| Negative control, byte-exact P3-C app | **4 failed / 20 passed** (58.1 s): **S4-25 only** on every combination; S4-20/21/22/23/24 pass as pre-green bounds/locks |
+| Full matrix | **486/486 passed** (5.4 m): 243 Chromium, 243 Firefox; 240 `file`, 240 HTTP, 6 origin-neutral |
+| Stability P3-D `--repeat-each=5` | **120/120 passed** (4.1 m): 60 per browser, 60 per origin, 30 per combination |
+| Rollback / `--list` | **2/2 passed** (4.7 s) / **486 tests in 10 files** |
+| Inline syntax / parse / `git diff --check` | **163,523 chars** OK / OK / exit 0 |
+| Markdown probe (final app) | hidden after run and rerender; shown on dblclick; stays shown and keeps `# Edited` through a rerender; hidden again with preview `Edited` after rerun; no errors |
+| `typeof CodeMirror.prototype.toTextArea` / editor | **`undefined`** (final app; the dead call is gone) |
+
+### A5. Corrected negative control
+
+| Row | Chromium `file` | Chromium `http` | Firefox `file` | Firefox `http` | Observation on P3-C |
+| --- | --- | --- | --- | --- | --- |
+| S4-20 | pass | pass | pass | pass | P3-A seed already detaches/removes; connected = 1, stale = 0 |
+| S4-21 | pass | pass | pass | pass | Frame invariant already held via host clear |
+| S4-22 | pass | pass | pass | pass | Connected = cell count, stale = 0 |
+| S4-23 | pass | pass | pass | pass | One runner frame/channel already process-lifetime |
+| S4-24 | pass | pass | pass | pass | Deleted wrappers disconnected and handlers detached by P3-A |
+| S4-25 | **fail** | **fail** | **fail** | **fail** | Editor display `block` vs expected `none` after rerender |
+
+This is the corrected classification claimed by the coder: only the Markdown visibility row is a
+behavioral discriminator against P3-C; the 50-cycle rows are bounds/locks (QA-P3D-03).
+
+### A6. Independent mutant re-run (final app, `%TEMP%` copies, `NB_APP_PATH`)
+
+Each mutant differed by exactly one hunk (verified with `git diff --no-index --numstat`); the
+repository app blob stayed `408e1113…` and the negative-control blob stayed `1ac6fd30…`.
+
+| Mutant | Change | Result | Rows caught / observation |
+| --- | --- | --- | --- |
+| 1 | Remove `editor.off('change', …)` | **12 failed / 12 passed** | S4-20 **150** stale, S4-22 **150** stale, S4-24 **2** stale (all four combinations) |
+| 2 | Remove `renderCells` Markdown hide | **4 failed / 20 passed** | S4-25 on all four combinations |
+| 3 | Make `disposeOutput` a no-op | **4 failed / 20 passed** | S4-21 on all four combinations |
+| 4 | Remove only the explicit wrapper removal | **24/24 passed** | **Survivor**; `container.innerHTML = ''` disconnects every wrapper, so this line is defensive |
+| 5 | Remove only the six reference nullings | **24/24 passed** | **Survivor**; reference nulling is not directly observable (documented limit) |
+
+The no-off mutant now fails more than the minimum requested: S4-20/S4-22/S4-24 all detect the
+retained handlers. This closes QA-P3D-02's missing assertion and confirms the S4-24 check observes
+the deleted editors' actual handlers (stale = 2), not a disposal-call count.
+
+### A7. Finding dispositions
+
+- **QA-P3D-01 — CLOSED.** The app no longer calls `toTextArea`; the harness no longer creates or
+  counts a `toTextArea` method. The replacement hook tracks real constructor instances and their
+  `on/off` change handlers, including the boot render (probe: tracked = 1 at boot). The previous
+  "behaviorally identical mutant fails 8 rows" artifact is gone: the no-off mutant fails for a real
+  stale-handler reason, and the final app's only app delta is the dead-call deletion.
+- **QA-P3D-02 — CLOSED.** S4-24 now asserts `connected === 1` and `staleHandlers === 0` after
+  deleting a cell, and the no-off mutant fails S4-24 with stale = 2. The handler-detach assertion is
+  meaningful; S4-20/S4-22 add the same invariant across 50 cycles.
+- **QA-P3D-03 — CLOSED AS DOCUMENTED LIMIT.** Retention remains wrapper/handler/DOM/global-listener
+  accounting, not heap/GC proof; reference nulling survives a mutant and is code-reviewed only, and
+  the explicit wrapper-removal line survives because the container clear disconnects wrappers. The
+  record and addendum now state this and the corrected pre-green control (4 failed / 20 passed).
+  The 50-cycle rows are bounds/locks; S4-25 is the only behavioral discriminator against P3-C.
+- **QA-P3D-04 — CLOSED AS DOCUMENTED.** The pre-existing `switchToTab` 120 ms settle remains; the
+  spec itself has no fixed sleep and the stability run is 120/120. No further action.
+- **QA-P3D-05 — CLOSED AS DOCUMENTED.** The stale-completion clear at line 3246 still uses
+  `innerHTML = ''` (no frame can be present under the executor/render split), and listener
+  instrumentation is global-only. Both are recorded residuals, not regressions.
+
+### A8. New informational documentation nit (non-blocking)
+
+**QA-P3D-06 (Informational — stale wording, no behavior change).** The remediation's substantive
+corrections are present (design note, row assertions, negative-control count, residual bullet), but
+the following stale references remain:
+
+1. `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §15.1 G3-21 still lists `toTextArea` in the
+   required outcome, while §15.2 correctly says CodeMirror 5 has no usable `toTextArea` and the app
+   removed the call.
+2. Handoff §15.3 S4-20's scenario still says "instrumentation installed after boot"; the hook is now
+   installed **before** page scripts.
+3. Record §4.5 still says "post-boot CodeMirror constructor/`toTextArea` counters"; the counter no
+   longer exists and the hook is pre-boot.
+4. Record §4.7 still calls S4-20/S4-24/S4-25 "the disposal/visibility discriminators", contradicting
+   the corrected §4.6/§4.8 and the observed 4-failed control (only S4-25 discriminates). The spec
+   header comment (lines 6–9) also still says `fromTextArea`/`toTextArea` are wrapped after boot.
+   Record §4.8's mutant note says "S4-20/24, 150 stale handlers"; the observed result is
+   S4-20/S4-22/S4-24 with 150/150/2.
+
+These are documentation-only; the app and tests are correct. Recommend the record owner correct the
+four locations before final G3 documentation freeze. This nit does not reopen QA-P3D-01..05 and does
+not change the PASS verdict.
+
+### A9. Gate G3 status (unchanged)
+
+Gate G3 is **not declared** by this report or by the coder. P3-D contributes the 50-cycle
+retention/teardown bounds and the Markdown visibility fix. P3-E (SQL scope/timeouts and Python/JS
+timeouts) and P3-F (static guards/docs) remain unimplemented and unverified, so G3 stays open.
+
+### A10. Amended decision
+
+**P3-D QA/QC verdict: PASS.** The remediation removes the synthetic `toTextArea` evidence, replaces
+it with real wrapper/handler tracking that includes boot editors, makes the 50-cycle and S4-24
+assertions meaningful, and corrects the negative-control classification to 4 failed / 20 passed
+(S4-25 only). All five original findings are closed or accepted as documented limits; the only
+remaining item is the Informational documentation wording in QA-P3D-06. The only repository change
+from this review is this report's addendum.
