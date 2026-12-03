@@ -639,3 +639,388 @@ Every value matches the implementation record §4 and the cycle log.
 * QA commit on top of `6df165b`: **this report only** (`docs/audit/Notebook_Studio_Phase2B_QAQC.md`).
 * Temporary diagnostic scripts were kept outside the repository (`%TEMP%\nb-qa-*.mjs`,
   `%TEMP%\nb-p2b-*.html`) and are not part of the commit; `git status --porcelain` is empty.
+
+---
+
+## 14. Remediation re-verification — coder pass `c6b1936` (December 2, 2026)
+
+Reviewer: QA/QC (independent). Subject: coder remediation commit `c6b1936` ("Phase 2 P2-B QA
+remediation: QA-P2B-01 … QA-P2B-07") on top of QA's own report commit `99188ce`, branch `wp/phase1`.
+Binding spec: `docs/remediation/Notebook_Studio_Phase2B_Handoff.md` (§1–§13 plus the new **§14
+Post-QA addendum**). Trust contract: `docs/security/Notebook_Studio_Trust_Model.md`.
+Nothing was pushed, merged, reset, cleaned, stashed or switched; the application was **not** edited
+by QA.
+
+### 14.1 Verdict
+
+**PASS WITH FINDINGS.**
+
+Every finding that QA opened in §§4–5 of this report is closed **in the implementation or in the
+artefacts**, and the remediation was verified independently — by reading the diff, by re-running the
+whole matrix, by byte-exact negative controls, by mutation testing the strengthened static guard
+on copies in `%TEMP%`, and by eight families of fresh adversarial probes on Chromium and Firefox
+over `file://` and loopback HTTP. **No blocking defect remains.** One new **Low** finding
+(QA-P2B-08) is opened: the disclosed bound "at most one outbound request per realm" is exact only
+for navigations that **replace** the document; a response that aborts the navigation (e.g. `204`)
+still issues the request and leaves the realm alive, so the request can be repeated. This is a
+wording-precision item in the disclosure, not a new boundary break, and it must be corrected before
+G2.
+
+**G2 remains for the independent auditor.** This report does not declare it, and
+`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md` is still outstanding.
+
+### 14.2 The application diff contains only the two intended changes
+
+`git diff 99188ce..c6b1936 -- scripts/notebook-studio.html` = **7 micro-hunks in 3 logical
+changes**, all inside the P2-B runner machinery. QA read the whole diff:
+
+| Change | Where | QA verdict |
+| --- | --- | --- |
+| `frame.setAttribute('referrerpolicy', 'no-referrer')` | `ensureJsRunner()`, immediately after `sandbox`/`aria-hidden` | **As intended.** It is the only frame-attribute change; the frame still carries `data-nb-js-runner="1"`, `sandbox="allow-scripts"`, `aria-hidden="true"`, `tabIndex = -1` and the same offscreen style, and is still appended at `document.body` level. Runtime-verified: `referrerpolicy` = `no-referrer`, `sandbox` = `allow-scripts`, parent = `document.body` (all four browser×origin combinations). |
+| `runtime-error` gains a `kind` (`'error'` / `'rejection'`) | the frame bootstrap's `postRuntimeError(kind, message)`; the `error` listener posts `"error"`, the `unhandledrejection` listener posts `"rejection"` | **As intended.** The frame now posts `{channel, type:'runtime-error', kind, message}`; the message is still bounded to 10,000 chars and `postRuntimeError` still swallows its own throw. |
+| the host prefixes rejections | `handleJsRunnerPortMessage`, `data.type === 'runtime-error'` | **As intended.** `logError('System', 'Unhandled Promise: ' + msg, '')` when `kind === 'rejection'`, otherwise `logError('System', msg, '')`; backward-compatible when `kind` is absent (older frames). The message is still sliced to 10,000 chars. |
+
+**No other application behaviour changed.** The diff touches nothing else: `executeJavaScript`,
+`runInJsSandbox`, `buildJsRunnerSrcdoc`'s CSP and `new Function`, `validateJsResult`,
+`sanitizeJsVarRows`, `requestJsVarsSnapshot`, `markJsRunnerDead`, `updateVariableInspector`, the
+badge/tooltip/language-change UI, the pre-warm, `createOutputContext`, the renderer/`outputModel`,
+`saveState`, `toPersistedCell`, the exports, the Markdown sanitizer, the CSS/HTML preview builders,
+the error log, the resize handler, the Studio Bus, the storage keys/schema, the Python/SQL engines
+and the native save/open flows are all **byte-identical** to `6df165b`. The IIFE still exposes no
+new `window.*` hook (runtime: `Object.keys(window).filter(/nbVars|jsRunner|jsVar/i)` = **`[]`**;
+the legacy app returns `["nbVars"]`).
+
+**`tests/helpers.js` is test-only.** The only change is harness plumbing: `/__egress?nav=1`
+returns a **navigable 200 HTML** document instead of the plain `204`, `lastEgressReferer()` was
+added, and `resetEgressHits()` now also resets the recorded Referer. **S3-04's zero-hit semantics
+are unchanged**: the plain `/__egress` route still returns **204** with `Access-Control-Allow-Origin: *`
+and `Cache-Control: no-store`, and `/egress.js` still returns **200 JS**. The hit counter is still
+per-worker (module scope in a per-worker helpers module, with the worker's own HTTP server and
+port), still reset at the start of S3-04/S3-16, and still unreachable by any other row. QA
+re-confirmed S3-04's criterion independently in the previous review (0 harness hits on every
+subresource mechanism) and re-ran the row green here.
+
+**No new dependency, no build step, no CI/config change:**
+`git diff --stat 99188ce..c6b1936 -- package.json package-lock.json .github playwright.config.js` is
+**empty**.
+
+**The test spec diff removes nothing.** `git diff 99188ce..c6b1936 -- tests/phase2b-js-isolation.spec.js`
+has **zero removed lines** — it is purely additive (S3-16, S3-17) plus the S3-12 strengthening. No
+assertion was weakened, reworded or deleted. No `.skip` / `.only` / `test.fixme` / `test.slow` exists
+anywhere under `tests/`, and the P2-B spec contains **no** `waitForTimeout` (all waiting is
+`expect.poll`).
+
+### 14.3 Finding-by-finding status
+
+| Finding | Status | Independent evidence (this pass) |
+| --- | --- | --- |
+| **QA-P2B-01** (Medium) — self-navigation egress channel | **CLOSED in substance; one wording correction outstanding (see QA-P2B-08)** | **Disclosure.** The blanket "network egress is blocked" wording is gone from the trust model (its compatibility sentence now defers to the record) and replaced by an accurate enumeration plus an explicit exception, with the *same* wording in handoff §14, trust model §"P2-B (N01)" and §4, and record §1.2/§2/§9: "A JS cell can navigate its own sandbox frame, which issues at most one outbound request per realm before the load counter marks the runner dead (no flood, no host execution). The request can carry only data the cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no CSP-only fix exists." QA checked the wording against the implementation on every point: opaque origin and no host DOM/storage/cookies/app globals — **re-verified** (every host access still raises `SecurityError`; the host cookie jar, `localStorage` key set, URL and title are unchanged); no host execution — **re-verified** (no host-realm `new Function`/`eval`/`setTimeout(string)`, `executeJavaScript` → `runInJsSandbox` is still the only execution path); no CSP-only fix — **accurate** (`navigate-to` is unimplemented in Chromium and Firefox and no sandbox flag forbids self-navigation). The **only** inaccuracy is the *count* bound, which is not exact for non-document-replacing responses → **QA-P2B-08**. **Hardening.** `referrerpolicy="no-referrer"` is present on the runner frame and **demonstrably effective** (§14.4). **S3-16** is green on all four browser×origin combinations and asserts the exact boundary: terminated error, no `Out:`, prompt `[!]`, `window.__navRun` undefined, **exactly one** harness hit, **empty** Referer, a second run that is sticky and adds **no** further hit, and **exactly one** runner frame. |
+| **QA-P2B-02** (Low) — error-log text for floating async errors | **CLOSED** | **S3-17 is green on 4/4** (chromium @file/@http, firefox @file/@http). QA's own legacy-vs-current comparison on the byte-exact `36865c9` app and the current app shows the error-log rows are now **identical**: Chromium `System / "Uncaught Error: float-sync"` and `System / "Unhandled Promise: float-reject"`; Firefox `System / "Error: float-sync"` and `System / "Unhandled Promise: float-reject"`. `float-sync` is logged **without** the prefix and `float-reject` **with** it on both apps. The `Out:` line is immediate (both cells return `SYNC-OK` / `REJ-OK` while the errors float) and the row asserts it. **The snippet is honestly declared, not hidden:** the Firefox `filename:lineno` snippet (legacy: `file:///…html line 3201 > Function:4`) is **still not carried**, and the record §1.2/§2 item 7, the trust model §"P2-B (N01)" and handoff §14 all say so explicitly ("the legacy `filename:lineno` snippet is NOT carried — the sandbox document is `about:srcdoc`, so host-realm line numbers would be meaningless"). No artefact claims byte-identical full text. The row's `trackErrors` allowance is `['float-sync','float-reject']` — two exact, row-scoped strings for the two deliberate floating errors this row's own cells raise (QA verified the floating errors surface as `pageerror` events on **both** the legacy and the current app, so the allowance is required and equally justified there). |
+| **QA-P2B-03** (Low) — stale record counts | **CLOSED** | The `230/230` and `362/362` figures in record §1.1 and §6.1 are now explicitly labelled "*(figures for the earlier 46-test spec, QA-P2B-03; the current 66-test spec's figures are in §6)*". Record §6 carries the current figures (66/66, 382/382, 330/330, 54 failed / 12 passed, 382 tests in 6 files) — **all of which QA re-derived independently and matched exactly**. No stale figure remains unqualified. |
+| **QA-P2B-04** (Low) — S3-12 coverage gap | **CLOSED** | S3-12 now asserts: exactly **one** `new Function(` **call form** in the whole app and that its index lies inside the `buildJsRunnerSrcdoc` slice; no `eval(` call form anywhere; no string-form `set(?:Timeout|Interval)\s*\(\s*['"]`; and the **complete** CSP meta string `content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'"`. QA proved non-vacuity with **three mutations applied to COPIES IN `%TEMP%`** (the repository app was never modified; the app blob was re-verified as `df4aeb87…` after all three): see §14.4. |
+| **QA-P2B-05** (Informational) — stability evidence reproducibility | **STILL OPEN (informational), unchanged in kind** | The flake remains **environmental** and no assertion was changed (the spec diff removes nothing). QA's own attempts: attempt 1 = **320 passed / 10 failed**, attempt 2 = **330 passed / 0 failed**. All 10 attempt-1 failures are **wait-only**: 9 × `waitForApp` 60 s boot-selector timeouts and 1 × the 60 s prompt-state poll (`spec.js:65`, received `"[ ]"`, i.e. the pre-click state) — **zero value-mismatch assertion failures**. The record's §6.1 per-attempt figures are honest and consistent with QA's measurement (the coder recorded attempts 1 and 2 at 329/330 and attempt 3 at 330/330, plus 198/198 at `--repeat-each=3` in between). The class was already proven environmental in §5 of this report by the identical failure signature on **unchanged** Phase 1 code (10/450). No code action expected. |
+| **QA-P2B-06** (Informational) — O(messages) host error-log work | **UNCHANGED (informational)** | No code change and none expected. The 50-row cap (`MAX_LOG_ENTRIES`) and the bounded badge are unchanged, and the behaviour is identical on the pre-P2-B app (measured in §5 of this report). Correctly described in record §9 and trust model §4 as a Phase-3 availability item. |
+| **QA-P2B-07** (Low) — host-side mid-run detach leaves the run pending | **CLOSED as a documented residual (documentation only)** | Handoff §14, record §9 and trust model §4 all now state: *"a host-side detach of the runner during an in-flight run leaves that run pending until reload; it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item for Phase 3."* QA confirms: **no code change was made**, **no artefact claims it is fixed**, and QA's §5 reproduction (a host-side `.remove()` during an 8 s run → the prompt stays `[*]`) still holds exactly. The claim "not reachable from cell code" is correct: the sandbox cannot reach the host DOM (opaque origin, `window.frameElement === null`). |
+
+### 14.4 Non-vacuity evidence
+
+**S3-16's "empty Referer" assertion is NOT vacuous.** QA drove the repo's own harness
+(`tests/helpers.js`, imported read-only, so the module-level counter and Referer recorder are the
+same instances the spec uses) on both browsers over the HTTP origin:
+
+| step | chromium/http | firefox/http |
+| --- | --- | --- |
+| **Non-vacuity control** — an ordinary host-page `fetch('<base>/__egress?nonvac=1')` → the harness's recorded Referer | `http://127.0.0.1:<port>/scripts/notebook-studio.html` | `http://127.0.0.1:<port>/scripts/notebook-studio.html` |
+| ⇒ the harness **does** see a Referer for an ordinary page request | **yes** | **yes** |
+| **S3-16's own navigation hit** — the count | **1** | **1** |
+| **S3-16's own navigation hit** — the recorded Referer | **`""` (empty)** | **`""` (empty)** |
+| the runner frame's `referrerpolicy` attribute | `no-referrer` | `no-referrer` |
+| run 1 | `[!]` `JavaScript sandbox was terminated; reload the page` | same |
+| run 2 (sticky) | same terminated error, **hits still 1**, frame count **1** | same |
+| `window.__navRun` | `undefined` | `undefined` |
+| console errors | **0** | **0** |
+
+⇒ the empty-Referer assertion discriminates a **real** header from a **broken** recorder: the
+recorder is demonstrably populated by an ordinary request and demonstrably empty for the runner's
+navigation.
+
+**The 200 navigable target is required.** QA's control: the same cell navigating to the **plain
+`/__egress` (204)** → the request **is** issued (harness hit = 1) but the navigation is **aborted**
+(the document is not replaced), so **no `load` event fires**, the runner is **not** marked dead
+(`frameAlive` = true, error-log rows = 0) and a **different cell still runs normally**
+(`Out: STILL-ALIVE`). A 204 can therefore never trigger the realm-death detection — the
+`/__egress?nav=1` 200-HTML variant in the harness is a requirement of the row, not a convenience,
+and the record states exactly that.
+
+**S3-12 is non-vacuous (three mutations, `%TEMP%` copies only).** QA copied the app into
+`%TEMP%`, inserted each mutation in a **comment-free host code path placed before
+`async function executeJavaScript`** (i.e. *outside* the `executeJavaScript`…`executeHtml` slice the
+**pre-existing** assertions cover, so only the **new** assertions can catch it) and ran S3-12 with
+`NB_APP_PATH`:
+
+| mutant | injected code | S3-12 result (chromium + firefox) | assertion that caught it |
+| --- | --- | --- | --- |
+| A | `function _qaMutantNewFunction() { return new Function('return 1')(); }` | **2 failed** (both browsers) | `spec.js:1044` — `expect(nfIndices.length).toBe(1)` → Expected 1, **Received 2** |
+| B | `function _qaMutantEval() { return eval('1+1'); }` | **2 failed** (both browsers) | `spec.js:1048` — `expect(src.includes('eval(')).toBe(false)` → Expected false, **Received true** |
+| C | `function _qaMutantTimer() { setTimeout('void 0', 10); }` | **2 failed** (both browsers) | `spec.js:1050` — `expect(/set(?:Timeout\|Interval)\s*\(\s*['"]/.test(src)).toBe(false)` → Expected false, **Received true** |
+
+After all three mutations the repository app blob was re-verified as
+`df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` — **the repository app was never modified**. (For the
+record: a first mutant placed *after* `executeHtml` was caught by the pre-existing
+`expect(execBody).not.toContain('new Function')` at `spec.js:994`; QA discarded that placement
+because it did not exercise the new assertions, and re-ran all three above.)
+
+### 14.5 New finding
+
+#### QA-P2B-08 — The disclosed bound "at most one outbound request per realm" is not exact for navigations that do not replace the document — **Low**
+
+**Where:** the disclosure wording shared by handoff §14, trust model §"P2-B (N01)" and §4, and
+record §1.2/§2 item 3/§9: *"issues **at most one outbound request per realm** before the load
+counter marks the runner dead"*.
+
+**What.** The bound is exact for the case S3-16 exercises — a navigation whose response **replaces**
+the frame document (the 200-HTML target). It is **not** exact for a response that **aborts** the
+navigation. Per the Fetch specification a `204`/`205` response to a navigation request aborts the
+navigation and the current document is kept, so:
+
+* the request **is** issued (and reaches the server), and
+* **no `load` event fires**, so the realm-death counter never marks the runner dead.
+
+The realm therefore survives and a later cell can navigate again.
+
+**Reproduction (QA, both browsers, loopback HTTP, current app `c6b1936`):**
+
+```js
+// cell 1
+location.href = 'http://127.0.0.1:<harness-port>/__egress';   // 204 -> navigation aborted
+return 'NAV-ISSUED';
+// cell 2: the same code
+```
+
+| observation | chromium/http | firefox/http |
+| --- | --- | --- |
+| harness hits after run 1 | **1** | **1** |
+| Referer of that hit | `""` | `""` |
+| runner still alive after run 1 | **yes** (frame present, error-log rows 0) | **yes** |
+| harness hits after run 2 (a second cell navigates again) | **2** | **2** |
+| a plain third run | `[3]` `Out: PLAIN-RUN` (the realm is fully functional) | `[3]` `Out: PLAIN-RUN` |
+
+⇒ **two** outbound requests from the same realm, not one. The hardening still holds for every one of
+them (the `referrerpolicy` attribute applies to every navigation the frame makes — the recorded
+Referer was `""` on both hits).
+
+**Impact.** Bounded and low:
+* the opaque origin still cannot read host DOM/storage/cookies/app globals — the request can carry
+  only cell-owned data or `nbVars` content, and no Referer;
+* no host execution, no automatic amplification: every extra request requires the user to run
+  another cell (one request per navigation attempt);
+* the realistic case — a navigation to a real target URL, which replaces the document — remains
+  exactly one request per realm, and the fail-closed death still follows.
+
+**Remediation (documentation wording; QA did not edit the trust model, the record or the handoff —
+they are the coder's and the auditor's artefacts).** Amend the shared disclosure sentence in
+handoff §14, trust model §"P2-B (N01)" + §4 and record §1.2/§2/§9 to something like:
+
+> "A JS cell can navigate its own sandbox frame. When the navigation replaces the frame document
+> (the normal case for a real target) it issues **one** outbound request per realm and the load
+> counter then marks the runner dead. A response that does **not** replace the document (e.g. 204)
+> still issues the request but leaves the realm alive, so the request can be repeated by a later
+> run — one request per navigation attempt, each requiring an explicit user Run. The request can
+> carry only data the cell created or the user placed in `nbVars`; the opaque origin cannot read
+> host DOM/storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer.
+> `navigate-to` is not implemented, so no CSP-only fix exists."
+
+**Severity rationale: Low.** It is a precision issue in an already-disclosed residual, with no
+host-data, host-reachability or auto-amplification consequence. It is nevertheless in the trust
+model — the artefact the auditor reads for boundary claims — so it should be corrected before G2.
+
+### 14.6 Scope guards (all re-verified)
+
+| Guard | Result |
+| --- | --- |
+| No new dependency / build step / CI change | `git diff --stat 99188ce..c6b1936 -- package.json package-lock.json .github playwright.config.js` → **empty** |
+| Storage keys unchanged | runtime: `Object.keys(localStorage)` = `["np_notebook_state"]`; source unchanged (`np_notebook_state`, `np_notebook_state_recovery`, `gemini_studio_bus`, `gemini_studio_transfer_queue_v1` all untouched) |
+| `schemaVersion` unchanged | runtime: `JSON.parse(localStorage.getItem('np_notebook_state')).schemaVersion` = **1**; source untouched |
+| Studio Bus contract unchanged | the app diff touches nothing in the Studio Bus / transfer-queue code |
+| `outputModel` / renderer / export unchanged | the app diff touches nothing in `createOutputContext`, `renderOutputBlock(s)`, `toPersistedCell` or the export builders; runtime: the JSON export's top-level keys are exactly `['id','name','cells']`, `outputModel` absent |
+| Markdown sanitizer unchanged | untouched by the diff; the P2-A security/strengthening specs (54 rows incl. the sanitizer battery) are green |
+| Preview builders / resize handler unchanged | untouched; the app still has exactly one iframe selector, `document.querySelectorAll('iframe.html-preview-frame')`, and the runner frame carries **no** class → not matched |
+| Python / SQL engines, native save/open unchanged | untouched by the diff |
+| No output persistence | runtime after a reload: **0** `.cell-output .output-line` nodes; `outputModel` is transient (unchanged code) |
+| `nbVars` never persisted | runtime: a value written only to `nbVars` appears in **neither** `np_notebook_state` **nor** the standalone-HTML export **nor** the JSON export (QA used a runtime-computed marker so the cell *source* could not account for it) |
+| The runner frame is not serialized into exports | runtime: the exported standalone HTML contains **no** `<iframe`, **no** `nb-js-runner`, **no** `<script` (0 script tags) and **no** `on*=` handler — 1,223 bytes of inert document |
+| The IIFE exposes no new `window.*` hooks | runtime: `Object.keys(window).filter(/nbVars\|jsRunner\|jsVar/i)` = **`[]`** on the current app (`["nbVars"]` on the legacy app) |
+| The runner frame survives renderCells / tab switch / Clear Outputs / import | unchanged code + the green S3-06/S3-08 frame-count assertions; QA re-confirmed exactly **1** frame after boot, Clear-Outputs, adding a JS cell, adding a Python cell, deleting a cell (full rebuild) and a tab switch, still a child of `document.body`, with a working run afterwards |
+| Runner frame attributes | `sandbox="allow-scripts"` (never `allow-same-origin`), `aria-hidden="true"`, `tabIndex = -1`, offscreen 1 px, `referrerpolicy="no-referrer"`, `data-nb-js-runner="1"`, `parentElement === document.body` — all four browser×origin combinations |
+
+### 14.7 Evidence re-run by QA (exact counts)
+
+| Check | Command | QA result |
+| --- | --- | --- |
+| P2-B spec | `npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list` | **66 passed / 0 failed** — chromium **33** (16 @file + 16 @http + S3-12), firefox **33** (16 @file + 16 @http + S3-12) |
+| P2-A regression | `npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list` | **82 passed / 0 failed** — 41 per browser (phase2-security 27 + phase2-qa-strengthening 14) |
+| Full matrix | `npx playwright test --project=chromium --project=firefox --reporter=list` | **382 passed / 0 failed** — chromium **191** (phase1-import 26, phase1-persistence 90, phase1-rollback 1, phase2b 33, phase2-qa-strengthening 14, phase2-security 27); firefox **191** (identical split) |
+| Stability — attempt 1 | `npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list` | **320 passed / 10 failed** — all 10 **Firefox** and all **wait-only**: 9 × `waitForApp` 60 s boot-selector timeouts (`helpers.js:232`) + 1 × the 60 s prompt-state poll (`spec.js:65`, received `"[ ]"`, the pre-click state). **Zero value-mismatch assertion failures.** |
+| Stability — attempt 2 | same command | **330 passed / 0 failed** |
+| Rollback compatibility | `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list` | **2 passed / 0 failed** (1 per browser) |
+| Test inventory | `npx playwright test --list` | **382 tests in 6 files** |
+| Inline script syntax | `node tests/check-inline-syntax.mjs` | **OK** — `inline script 1: OK (149,248 chars)` |
+| Syntax check of the checker | `node --check tests/check-inline-syntax.mjs` | exit 0 |
+| Scoped diff check | `git diff --check 99188ce..c6b1936 -- scripts/ tests/ playwright.config.js package.json .github` and `git diff --check` | exit 0 (clean) |
+| Pinned plan / rollback fixture / P2-A records | `git diff --stat 99188ce..c6b1936 -- notebook_studio_remediation_plan.md tests/fixtures/rollback-baseline.html docs/audit/` | **empty** — untouched |
+
+**Negative control A — byte-exact pre-P2-B app `36865c9`:**
+
+```powershell
+cmd /c "git show 36865c9:scripts/notebook-studio.html > %TEMP%\nb-p2b-prefix-qa2.html"
+git hash-object %TEMP%\nb-p2b-prefix-qa2.html   # 70c1af89a2164a1ae6ea693cbfdf07a02c301481
+git rev-parse 36865c9:scripts/notebook-studio.html  # 70c1af89a2164a1ae6ea693cbfdf07a02c301481  (EQUAL)
+(Get-Item …).Length                            # 165562
+$env:NB_APP_PATH = "$env:TEMP\nb-p2b-prefix-qa2.html"
+npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
+```
+
+**Result: 54 failed / 12 passed (66 run)** — the record's §7 figure, re-derived.
+
+| Row | chromium @file | chromium @http | firefox @file | firefox @http | Classification |
+| --- | --- | --- | --- | --- | --- |
+| S3-01 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-02 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-03 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-04 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-05 | **pass** | **pass** | **pass** | **pass** | **pre-green regression guard** |
+| S3-06 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-07 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-08 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-09 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-10 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure |
+| S3-11 | **pass** | **pass** | **pass** | **pass** | **pre-green regression guard** |
+| S3-12 | FAIL (1/browser) | — | FAIL (1/browser) | — | targeted pre-fix failure (static guard) |
+| S3-13 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure (beyond minimum) |
+| S3-14 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure (beyond minimum) |
+| S3-15 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure (beyond minimum) |
+| S3-16 | FAIL | FAIL | FAIL | FAIL | targeted pre-fix failure — **fast and non-destructive** |
+| S3-17 | **pass** | **pass** | **pass** | **pass** | **pre-green regression guard** |
+
+Totals: 13 rows × 4 + S3-12 × 2 = **54 failed**; 3 rows × 4 = **12 passed** (S3-05, S3-11, S3-17).
+
+Additional QA observations on this control:
+* the `NB_APP_PATH override ACTIVE — every spec in this run targets: …` banner was visible;
+* **zero suite-level boot timeouts** (`TimeoutError` / `Test timeout of` occurrences: **0**); every
+  failure is an assertion failure (32 `toBe`, 14 `toContain`, 4 `toMatch`, 4 `toBeUndefined` = 54);
+* the app booted on every row and was **not destroyed** by any row;
+* **S3-16 fails fast and non-destructively**: QA captured the failure —
+  `Expected substring: "JavaScript sandbox was terminated; reload the page"` / `Received string: "Out: HOST-REALM"`
+  at `spec.js:913` — the `parent === window` guard returned `HOST-REALM` **before** any navigation,
+  so the host page was never navigated away. Row durations: **853 ms** (chromium @http) and
+  **1.5 s** (chromium @file);
+* the whole control completed in **1.6 min**.
+
+**Negative control B — byte-exact pre-QA-fix app `1eefb88` (targeted fix guard):**
+
+```powershell
+cmd /c "git show 1eefb88:scripts/notebook-studio.html > %TEMP%\nb-p2b-1eefb88-qa2.html"
+git hash-object %TEMP%\nb-p2b-1eefb88-qa2.html   # 42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58
+git rev-parse 1eefb88:scripts/notebook-studio.html  # 42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58  (EQUAL)
+$env:NB_APP_PATH = "$env:TEMP\nb-p2b-1eefb88-qa2.html"
+npx playwright test tests/phase2b-js-isolation.spec.js -g "S3-05" --project=chromium --project=firefox --reporter=list
+```
+
+**Result: 4 failed / 0 passed** — all four browser×origin combinations fail **at cell 6**
+(`spec.js:428` → `runCellAndWait(page, 5)`), with the prompt stuck at `[*]`:
+
+```
+Error: expect(received).not.toBe(expected) // Object.is equality
+Expected: not "[*]"
+Call Log:
+  - Timeout 60000ms exceeded while waiting on the predicate
+    > 66 |   await expect.poll(() => prompt.textContent(), { timeout: 60000 }).not.toBe('[*]');
+      at waitPromptLeaveRunning (tests/phase2b-js-isolation.spec.js:66:73)
+      at runCellAndWait (tests/phase2b-js-isolation.spec.js:51:3)
+      at tests/phase2b-js-isolation.spec.js:428:7
+```
+
+A clean, poll-bounded test failure — **not a suite hang**. Defect 1 is reproduced exactly as the
+record §7.1 claims.
+
+### 14.8 Identity (independently re-derived by QA)
+
+| Item | Value |
+| --- | --- |
+| `git rev-parse HEAD` | `c6b19365737355f6168dfb01111fbb6d8b836a88` |
+| `git rev-parse HEAD:scripts/notebook-studio.html` | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` |
+| `git hash-object scripts/notebook-studio.html` | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` — **equal** (the working tree matches the commit) |
+| SHA-256 of the working-tree app (CRLF checkout) | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` |
+| Bytes | **192,430** |
+| CRLF pairs / bare LF / bare CR | **4,872** / **0** / **0** — pure CRLF |
+| LF-normalized bytes | **187,558** |
+| LF-normalized SHA-256 | `57c28954cf5e9577dffe3e7691b1e8137ed3d630496f2c657366219cff191941` |
+| Lines (`Measure-Object -Line` / non-blank) | **4,547** / **4,546** |
+| `git diff --check` (batch and working tree) | exit 0 (clean) |
+| Pinned plan + rollback fixture + P2-A records (`99188ce..c6b1936`) | unchanged (empty diff) |
+| Negative-control blob `36865c9:scripts/notebook-studio.html` | `70c1af89a2164a1ae6ea693cbfdf07a02c301481`, 165,562 bytes, `git hash-object` **equal** |
+| Negative-control blob `1eefb88:scripts/notebook-studio.html` | `42cfb3c0e7f9156e99b9ae8c866e9d04e4e75c58`, 186,501 bytes, `git hash-object` **equal** |
+| Working tree at review start / end | clean (`git status --porcelain` empty) |
+
+Every value matches the implementation record §4 and the cycle log.
+
+### 14.9 Residual risks and blocked items (blocked ≠ passed)
+
+**Blocked (not passed) — unchanged from §11 of this report:**
+
+| Item | Status | Reason |
+| --- | --- | --- |
+| WebKit / any browser outside Chromium 159 / Firefox 159 | **BLOCKED** | Not installed in this environment; outside the committed matrix. The remediation adds only a standard `referrerpolicy` attribute and a message field — but WebKit behaviour is **unverified**. |
+| CDN availability | **Environmental** | The stability flake (QA attempt 1: 10/330) is the documented CDN boot-budget class, already proven identical on unchanged Phase 1 code. |
+| Real `sql.js` / real Pyodide + matplotlib | **BLOCKED** | Unchanged from P2-A: renderer-path doubles only. |
+| A CSP mechanism forbidding a sandbox frame's self-navigation | **Not available** | `navigate-to` is unimplemented in Chromium and Firefox; no sandbox flag covers it ⇒ QA-P2B-01 cannot be closed by policy (the disclosure + the `referrerpolicy` hardening is the available mitigation). |
+| The auditor decision and **G2** | **Not QA's** | `docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md` is still outstanding; **G2 is not declared here**. |
+
+**Residual risks:**
+
+1. **QA-P2B-08 (Low)** — the disclosed request-count bound is not exact for non-document-replacing
+   navigation responses (§14.5). Requires a wording correction in handoff §14, the trust model and
+   the record.
+2. **QA-P2B-05 (Informational)** — the stability flake remains environmental; no assertion changed.
+3. **QA-P2B-06 (Informational)** — O(messages) host-side error-log work; pre-existing, Phase-3 item.
+4. **QA-P2B-07 (Low, documented residual)** — a host-side mid-run detach leaves that run pending;
+   not reachable from cell code; Phase-3 lifecycle/timeout item.
+5. **Self-navigation egress (disclosed)** — one request per navigation attempt; no host data; empty
+   Referer; no host execution.
+6. **No CPU / time / memory limit** — a runaway cell still blocks the main thread (Phase 3).
+7. **In-realm interference** — the user code shares the realm with the bootstrap.
+8. **`trackErrors` allowance lists are substring filters** and **`NB_APP_PATH` redirects the whole
+   suite** — both unchanged from P2-A (the latter is no longer silent: the banner is printed).
+9. **The sandbox realm's own console output is not captured by the app** — a cell's `console.log`
+   goes to the browser devtools, not to the app's error log (by design).
+
+### 14.10 What this re-verification did **not** cover (explicit)
+
+* WebKit / Safari, or any browser outside Chromium 159 / Firefox 159 — including whether
+  `referrerpolicy` on a sandboxed iframe behaves identically there.
+* The `204`-navigation variant as a *supported* configuration: QA measured it as a bound-precision
+  issue (QA-P2B-08), but did not evaluate whether the coder should instead make such navigations
+  fail closed (e.g. by detecting the aborted navigation in the frame).
+* Whether the auditor accepts the wording change proposed for QA-P2B-08 — that judgement is the
+  auditor's.
+* Behaviour with the CDNs unreachable; the boot failure was probed by stubbing an **API**, not by
+  blocking the network.
+* The real `sql.js` and real Pyodide/matplotlib execution paths (doubles only).
+* The native File System Access save/open path against a real OS picker.
+* The long-term maintainability of the single-file design and of the interaction of this batch with
+  the Phase-3 timeout/cancellation work, beyond the QA-P2B-07 observation.
+* QA did **not** modify the application, the tests, `tests/helpers.js`, the handoff, the trust model,
+  the implementation record, the cycle log, the pinned plan, `tests/fixtures/rollback-baseline.html`
+  or any prior audit/QA report. The only change committed by QA is **this append**. Nothing was
+  pushed, merged, reset, cleaned, stashed or switched.
+
+### 14.11 Repository state after this re-verification
+
+* Branch: `wp/phase1` (unchanged; nothing pushed, merged, reset, cleaned, stashed or switched).
+* Application blob unchanged: `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`.
+* QA commit on top of `c6b1936`: **this report append only**
+  (`docs/audit/Notebook_Studio_Phase2B_QAQC.md`, §14 appended; §§1–13 untouched).
+* Temporary diagnostic scripts and the three S3-12 mutant copies lived **outside** the repository
+  (`%TEMP%\nb-qa-*.mjs`, `%TEMP%\nb-qa-mut2-*.html`) and are not part of the commit; the repository
+  app blob was re-verified as `df4aeb87…` after every mutation, and `git status --porcelain` is
+  empty.
