@@ -192,9 +192,15 @@ for (const origin of ORIGINS) {
 
       await page.click('#btnRunAll');
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
+      await expect(page.locator('#btnRunAll span')).toHaveText('Stop');
+      await expect(page.locator('#btnRunAll'))
+        .toHaveAttribute('title', 'Stop after the current cell');
       await page.click('#btnRunAll'); // now the Stop control
 
       await waitToast(page, 'Run all cancelled after 1 of 2 cells');
+      await expect(page.locator('#btnRunAll span')).toHaveText('Run All');
+      await expect(page.locator('#btnRunAll'))
+        .toHaveAttribute('title', 'Run all code cells (Shift+F5)');
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
       expect(await cellOutputLines(page, 1)).toEqual([]);
@@ -230,6 +236,11 @@ for (const origin of ORIGINS) {
       expect((await cellOutputLines(page, 1)).join('\n')).toContain('JSON Parse Error');
       expect((await cellOutputLines(page, 2)).join('\n')).toContain('YAML Parse Error');
       expect((await cellOutputLines(page, 3)).join('\n')).toContain('Markdown output withheld: HTML sanitizer unavailable');
+      // Exactly one rendered error line per failing cell (commitRun must not
+      // append a second copy of an already-rendered failure).
+      expect(await cellCard(page, 1).locator('.output-line.output-error').count()).toBe(1);
+      expect(await cellCard(page, 2).locator('.output-line.output-error').count()).toBe(1);
+      expect(await cellCard(page, 3).locator('.output-line.output-error').count()).toBe(1);
       expect(await cellOutputLines(page, 4)).toEqual(['Out: TWO']);
       mon.expectNone();
     });
@@ -252,6 +263,11 @@ for (const origin of ORIGINS) {
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
       expect(await cellOutputLines(page, 1)).toEqual([]);
+
+      // With no active batch, Shift+F5 is a no-op.
+      await page.keyboard.press('Shift+F5');
+      expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
+      expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
       mon.expectNone();
     });
   });

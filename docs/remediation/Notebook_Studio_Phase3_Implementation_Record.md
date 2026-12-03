@@ -359,10 +359,10 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
 
 ## 3. Batch P3-C — run-all snapshot, truthful failure/cancel policy, Shift+F5 (N06/N07)
 
-Status: **P3-C implemented; independent QA/QC and auditor decision pending.** Binding addendum:
+Status: **P3-C implemented; independent QA PASS WITH FINDINGS; QA-P3C-01/02/03 remediation in
+progress; auditor decision pending.** Binding addendum:
 `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §14 (committed `3403f82`). P3-A and P3-B are
-approved by the independent auditor (`5b9e7a5`, `c5b3f51`; AUD-P3B-01 remediated `e4a697d`); Gate G3
-remains undeclared.
+approved by the independent auditor (`5b9e7a5`, `af70cd3`); Gate G3 remains undeclared.
 
 ### 3.1 Scope
 
@@ -450,3 +450,26 @@ page (labeled API-boundary manipulation) to exercise the Markdown fail-closed pa
   doubles, not re-fetched here.
 - Run-all does not persist its state or survive a reload; no per-notebook policy is claimed.
 - G3 still requires P3-D retention/50-cycle evidence, P3-E SQL/timeouts, and P3-F static guards.
+
+### 3.8 QA remediation (QA-P3C-01, QA-P3C-02, QA-P3C-03)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase3C_QAQC.md`) reviewed `97d8753` and returned
+**PASS WITH FINDINGS**; there was no application defect. Remediation is test/documentation only; the
+app blob is unchanged (`1ac6fd30…`).
+
+- **QA-P3C-01 (Low, test completeness):** S4-18 used `toContain` only, so a mutant that appends the
+  error a second time still passed. S4-18 now asserts exactly one `.output-line.output-error` per
+  failing JSON/YAML/Markdown cell (in addition to the message text), which fails the duplicate-append
+  mutant.
+- **QA-P3C-02 (Low, environment/evidence):** intermittent CDN socket errors
+  (`ERR_SOCKET_NOT_CONNECTED`/`ERR_CONNECTION_CLOSED`) caused 27/28 attempts while all behavioral
+  assertions passed; clean reruns and the full matrix were green. The evidence is recorded
+  attempt-level; timeouts/socket noise are never counted as passes.
+- **QA-P3C-03 (Informational, test completeness):** S4-17 now asserts the Stop label/title while
+  active and the restored `Run All` label/title after the summary; S4-19 asserts that `Shift+F5`
+  with no active batch is a no-op.
+
+Post-remediation evidence (same app blob `1ac6fd30…`): matrix **28/28**; control **28/28 failed**;
+duplicate-append mutant fails S4-18 **4/4** (`Expected 1 / Received 2`); stability **140/140**; full
+matrix **462/462** at `--workers=4`; rollback **2/2**; `--list` **462 in 9 files**; inline syntax
+**162,038 chars**; spec parse and `git diff --check` clean.
