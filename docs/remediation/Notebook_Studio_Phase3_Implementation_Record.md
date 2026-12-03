@@ -206,9 +206,10 @@ stability 140/140; full matrix 410/410; rollback 2/2; `--list` 410 tests in 7 fi
 
 ## 2. Batch P3-B — one serialized Pyodide queue, sink ownership, inspector sequence (N06/N07)
 
-Status: **P3-B implemented; independent QA/QC and auditor decision pending.** Binding addendum:
-`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §13 (committed `2613749`). P3-A is approved by
-the independent auditor (`5b9e7a5`); Gate G3 remains undeclared.
+Status: **P3-B implemented; independent QA PASS; independent auditor APPROVED WITH FINDINGS
+(`c5b3f51`, G3 not declared); the single actionable finding (AUD-P3B-01) is remediated and awaiting
+focused re-verification.** Binding addendum: `docs/remediation/Notebook_Studio_Phase3_Handoff.md`
+§13 (committed `2613749`). P3-A is approved by the independent auditor (`5b9e7a5`).
 
 ### 2.1 Scope
 
@@ -335,3 +336,23 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
   labeled double. Real-runtime behavior remains outside the verified matrix.
 - P3-A's identity-based switch-back policy is unchanged (AUD-P3A-01); P3-D owns the stress/epoch
   decision.
+
+### 2.8 Independent decisions and AUD-P3B-01 remediation
+
+- Independent QA (`docs/audit/Notebook_Studio_Phase3B_QAQC.md`) reached **PASS** after three
+  rounds; QA-P3B-01…05 are closed (the last round independently reproduced the no-seq-guard and
+  duplicate-row mutants).
+- Independent auditor (`docs/audit/Notebook_Studio_Phase3B_Auditor_Decision.md`, `c5b3f51`):
+  **P3-B APPROVED WITH FINDINGS; Gate G3 not declared.** Independently reproduced: P3-B 24/24;
+  control 20/4 on two runs; P3-A 28/28; P2-B 66/66; P2-A 82/82; full 434/434 (4 workers);
+  stability 120/120; rollback 2/2; list 434/8; inline 158,284; de-queued mutant fails S4-07/S4-12
+  8/8; no-seq-guard mutant fails S4-11 4/4; duplicate-row mutant fails S4-11 4/4.
+- **AUD-P3B-01 (Low, test-side):** S4-08's click barrier only required the click before the run's
+  `END`, while the manual snapshot emits its marker 200 ms after the click; a click in the final
+  200 ms could satisfy the barrier but miss the pre-fix sink window. Fix: the barrier now requires
+  `refreshAt + 250 < endRun.t`, so the marker emission would fall inside the run window on the
+  pre-P3-B app. Post-remediation evidence: S4-08 **4/4**; matrix **24/24**; control **20 failed /
+  4 passed**; stability **120/120**; full matrix **434/434** at `--workers=4`.
+- **AUD-P3B-02/03 (Informational):** the labeled double does not exercise real
+  Pyodide/matplotlib/micropip, and there is no cancellation/timeout (a hung task blocks the queue).
+  These are declared non-coverage/residuals (§2.7; P3-E owns timeouts), not P3-B defects.

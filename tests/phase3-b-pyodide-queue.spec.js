@@ -178,9 +178,10 @@ for (const origin of ORIGINS) {
       const log = await h.pyQueueLog(page);
       const endRun = log.find((e) => e.ev === 'END' && e.tag === 'RUN');
       expect(endRun).toBeTruthy();
-      // The refresh was clicked while the run was pending (3 s window); without
-      // that overlap the negative control could false-pass.
-      expect(refreshAt).toBeLessThan(endRun.t);
+      // The refresh click must precede the run end by more than the snapshot's
+      // 200 ms emission delay, so the marker would land inside the run's sink
+      // window on the pre-P3-B app (audit AUD-P3B-01).
+      expect(refreshAt + 250).toBeLessThan(endRun.t);
 
       expect(await cellOutputLines(page, 1)).toEqual(['RUN-STDOUT', 'Out: RUN-RESULT']);
       expect((await cellOutputLines(page, 1)).join('\n')).not.toContain('INSPECT-STDOUT');
