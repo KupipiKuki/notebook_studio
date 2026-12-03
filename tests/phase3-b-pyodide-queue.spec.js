@@ -325,6 +325,16 @@ for (const origin of ORIGINS) {
 
       expect(finalRender).toContain('BARRIERVAR');
       expect(finalRender).not.toContain('OLDVAR');
+
+      // The sequence guard must drop the older snapshots entirely: with the
+      // queue alone they would still render transiently before the barrier.
+      const allRenders = await page.evaluate(() => window.__inspectorRenders || []);
+      expect(allRenders.some((r) => r.text.indexOf('OLDVAR') !== -1)).toBe(false);
+      expect(allRenders.some((r) => r.text.indexOf('NEWVAR') !== -1)).toBe(false);
+
+      // Exact rendered row set (the addendum's "row count exact").
+      const names = await page.locator('#varInspectorBody .var-item-name').allTextContents();
+      expect(names).toEqual(['BARRIERVAR']);
       mon.expectNone();
     });
 

@@ -281,7 +281,7 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
 | P2-B regression | **66/66 passed** |
 | P2-A regression | **82/82 passed** |
 | Stability (`--repeat-each=5`, P3-B) | **120/120 passed** (60 per browser, 60 per origin) |
-| Full committed matrix | **434/434 passed** (217 per browser) |
+| Full committed matrix | **434/434 passed** at `--workers=4`. Two default-parallelism attempts in this environment hit a mass CodeMirror boot-timeout stall (96/434 and 103/434; no P3-B assertion failure, every affected row timed out before app boot); see §2.6.2. |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **434 tests in 8 files** |
 | Inline syntax / spec parse / `git diff --check` | OK (inline script 158,284 chars; spec parse OK; diff check clean) |
@@ -305,8 +305,25 @@ only; every row drives the real Run/Refresh/Install buttons and asserts real DOM
   `END`; a missed overlap fails instead of passing, and the fixed-app assertions are unchanged.
 - QA-P3B-02 (Low, docs): the control figure is recorded as attempt-level (19/5 once, 20/4
   otherwise, targeted S4-07 20/20 failed).
-- QA-P3B-03 (Low, test completeness): S4-11 now also asserts the exact rendered row set
-  (`['BARRIERVAR']`), satisfying the addendum's "row count exact".
+- QA-P3B-03 (Low, test completeness): S4-11 asserts the exact rendered row set
+  (`['BARRIERVAR']`) and that `OLDVAR`/`NEWVAR` never appear in any render, so the
+  `inspectorSeq` guard is exercised (a queue-only implementation would still render them
+  transiently). QA-P3B-04 (docs): the first remediation landed the exact-row assertion on
+  S4-08 by mistake; it is now on S4-11 (S4-08 keeps its own equivalent assertion).
+  QA-P3B-05 (test sensitivity): the never-rendered assertions close the queue-only-mutant gap.
+
+#### 2.6.2 Non-vacuity probes (P3-B)
+
+- Removing the `inspectorSeq` guard from a temporary app copy (`NB_APP_PATH`, repo blob untouched)
+  makes S4-11 fail 2/2 at the "OLDVAR/NEWVAR never rendered" assertions: the queue alone would
+  render the older snapshots transiently. The repo app blob stayed `cbccf97a…`.
+- QA independently added a duplicate-row mutant and observed S4-08 fail 4/4 on its exact-row
+  assertion (the same assertion is now on S4-11 as well).
+- Two default-parallelism full-matrix attempts in this environment hit a mass CodeMirror
+  boot-timeout stall (103/434 and 96/434; every affected row timed out before app boot, no P3-B
+  assertion failure). A health check (S4-11 2/2) passed immediately after; the matrix then passed
+  **434/434 at `--workers=4`** (6.5 min). Timeouts are never counted as passes; the reduced-worker
+  run is recorded as the clean committed-matrix figure.
 
 ### 2.7 Residuals and limits (P3-B)
 
