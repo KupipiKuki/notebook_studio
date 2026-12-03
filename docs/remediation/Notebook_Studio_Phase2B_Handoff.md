@@ -487,11 +487,14 @@ every enumerated SUBRESOURCE mechanism (`fetch`, XHR, WebSocket, `EventSource`, 
 `import()`, images/fonts/media, workers, external scripts, iframes), but it does not cover the
 runner document's own navigation, and no sandbox flag forbids self-navigation (`navigate-to` is
 unimplemented in Chromium and Firefox — no CSP-only fix exists). **Disclosure:** "A JS cell can
-navigate its own sandbox frame, which issues at most one outbound request per realm before the load
-counter marks the runner dead (no flood, no host execution). The request can carry only data the
-cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/
-app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
-so no CSP-only fix exists." **Hardening:** the runner frame now carries
+navigate its own sandbox frame. When the navigation replaces the frame document (the normal case
+for a real target) it issues one outbound request per realm and the load counter then marks the
+runner dead. A response that does not replace the document (e.g. 204) still issues the request but
+leaves the realm alive, so the request can be repeated by a later run — one request per navigation
+attempt, each requiring an explicit user Run. The request can carry only data the cell created or
+the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals;
+`referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no
+CSP-only fix exists." **Hardening:** the runner frame now carries
 `referrerpolicy="no-referrer"` (the only frame-attribute change; runtime-verified on all four
 browser×origin combinations by the new S3-16 row — the harness records the navigation hit with an
 EMPTY Referer header). The trust model and the implementation record use the same wording; S3-16
@@ -505,12 +508,17 @@ the host logs `Unhandled Promise: <message>` for rejections and the bare message
 line numbers would be meaningless. Covered by the new S3-17 row (legacy-faithful; pre-green on the
 `36865c9` control).
 
-**Added rows (beyond the §9 minimum):** S3-16 (self-navigation residual boundary: one harness hit
-per realm, empty Referer, fail-closed death, sticky dead state, no additional hit on a second run,
+**Added rows (beyond the §9 minimum):** S3-16 (self-navigation residual boundary for the COMMITTING
+case — a document-replacing navigation: one harness hit per realm, empty Referer, fail-closed death,
+sticky dead state, no additional hit on a second run,
 exactly one runner frame; on the `36865c9` control the `parent === window` guard makes it fail fast
 and non-destructively) and S3-17 (floating-error log text). S3-12 was also strengthened (QA-P2B-04):
 exactly one `new Function(` call form in the whole app, inside the `buildJsRunnerSrcdoc` slice; no
 `eval(` call form; no string-form timers; the complete CSP meta string asserted.
+
+**Addendum amendment:** this §14 was amended by the doc-only correction batch of December 2, 2026
+per **QA-P2B-08** (QA re-verification of `c6b1936`): the disclosed request-count bound was corrected
+to the committing-vs-non-committing navigation distinction above (§1–§13 untouched).
 
 **QA-P2B-03/05/06/07:** record counts corrected/labelled (QA-P2B-03); the stability flake stands as
 environmental with per-attempt figures recorded (QA-P2B-05); the O(messages) error-log DOM work with

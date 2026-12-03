@@ -33,7 +33,7 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
 | Finding | File / function | Fix |
 | --- | --- | --- |
 | Blocking: hung run when `JSON.stringify` yields `undefined` | `scripts/notebook-studio.html` — bootstrap `finish()` inside `buildJsRunnerSrcdoc` | `formatJsArg` returns `_JSON_stringify(arg, null, 2)` for non-null objects, and `JSON.stringify` RETURNS `undefined` (does not throw) when an object's `toJSON` returns `undefined` (e.g. `return { toJSON: function() { return undefined; } };`). The unfixed code then evaluated `rt.length` on `undefined` → TypeError inside the promise fulfillment → no `result` message → the host run hung forever with the prompt stuck `[*]` (legacy rendered `Out: undefined`). Fix: `if (typeof rt !== "string") rt = safeString(rt);` before the 100,000-char truncation (`safeString(undefined)` is `"undefined"`, matching legacy `'Out: ' + undefined`). Nothing else changed. |
-| Compatibility fidelity: `console.table` must not swallow stringify throws | `scripts/notebook-studio.html` — bootstrap `consoleObj.table` | The handoff §4 snippet is `String(_JSON_stringify(arg, null, 2))`; the first implementation wrapped it in `safeString(...)`, so `console.table(circularObject)` silently logged an empty line and the cell succeeded, while legacy (and the spec) let the TypeError propagate and fail the run. Fixed to `push("stdout", _String(_JSON_stringify(arg, null, 2)))` — `_String(undefined)` renders `"undefined"`, a stringify throw propagates to the cell. No try/catch. |
+| Compatibility fidelity: `console.table` matches handoff §4 verbatim | `scripts/notebook-studio.html` — bootstrap `consoleObj.table` | Correction of THIS row's own earlier claim (per QA-P2B-08 review pass and record §7.1): the original `safeString(_JSON_stringify(arg, null, 2))` could **never** swallow a stringify throw — the `TypeError` is raised while EVALUATING the argument `_JSON_stringify(arg, null, 2)`, outside `safeString`'s try/catch — so `console.table(circularObject)` already failed the run on `1eefb88`, identically to legacy. For a `toJSON → undefined` object both variants render `"undefined"`. The `bf4753c` change to the handoff-§4-literal `push("stdout", _String(_JSON_stringify(arg, null, 2)))` is therefore **spec-conformant but behaviourally a no-op**. S3-05's cell 7 is a REGRESSION LOCK (it catches a future implementation that wraps the stringify call in a swallowing handler), not a discriminator against `1eefb88`; the sole discriminating guard for the pre-QA fixes is cell 6 (verified on the byte-exact `1eefb88` app, §7.1). |
 | Regression coverage | `tests/phase2b-js-isolation.spec.js` — S3-05 | Two seeded cells appended after cell 5 (no new test row): cell 6 `return { toJSON: function() { return undefined; } };` must render exactly `Out: undefined` with a numeric prompt (`[n]`, not `[!]`, not stuck `[*]` — this cell hangs the unfixed build, no timeout/retry workaround added); cell 7 `var c = {}; c.self = c; console.table(c); return 'AFTER-TABLE';` must fail with `[!]`, an error line, output NOT containing `AFTER-TABLE` (throw propagates), and the cumulative error-log expectation is now exactly `errBefore + 4` (cells 3, 4, 5, 7 — recounted, not loosened). Both cells are legacy-faithful, so S3-05 stays pre-green on the negative control (verified, §7). |
 | Stability: test-only wait widening (flake class, no assertion change) | `tests/helpers.js` — `waitForApp`; `tests/phase2b-js-isolation.spec.js` — `waitPromptLeaveRunning` | The first post-fix `--repeat-each=5` run showed 5 Firefox rows timing out: `waitForApp`'s fixed 30 s selector wait (5 rows) and the S3-05 prompt poll (1 row, prompt still `[ ]` after 30 s under a saturated event loop) — the documented QA-P2A-04 CDN boot-budget flake class (page.goto already allows 60 s; identical phase1-persistence timeouts occur on the unchanged Phase 1 code under maximum parallel load). Remedy per the Phase 2 handoff ("test-only wait increase; do not change the assertion"): `waitForApp` 30 s → 60 s (matches the goto budget) and the prompt poll 30 s → 60 s. Pure wait widening; every assertion intact. After the widening: stability 230/230 and a fresh full matrix 362/362 **(figures for the earlier 46-test spec, QA-P2B-03; the current 66-test spec's figures are in §6)**. |
 
@@ -41,8 +41,8 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
 
 | Finding | File / function | Change |
 | --- | --- | --- |
-| QA-P2B-01 (Medium): self-navigation egress channel — hardening | `scripts/notebook-studio.html` — `ensureJsRunner()` | Added `frame.setAttribute('referrerpolicy', 'no-referrer')` before `appendChild` (the only frame-attribute change). The runner frame's single disclosed outbound navigation can no longer carry the app URL/local path in a `Referer` header. Runtime-verified by S3-16 on all four browser×origin combos: the harness records the hit with an EMPTY `Referer`; a plumbing diagnostic (temporary, uncommitted, deleted) confirmed the harness DOES record the Referer (`http://127.0.0.1:…/scripts/notebook-studio.html`) when no policy suppresses it — the assertion is not vacuous. **The meta-tag contingency was NOT needed: the iframe `referrerpolicy` attribute alone suppresses the header on both Chromium and Firefox.** |
-| QA-P2B-01: disclosure | `docs/security/Notebook_Studio_Trust_Model.md`; this record §2/§8/§9 | The blanket "network egress is blocked" wording is replaced by the accurate enumeration (fetch/XHR/WebSocket/EventSource/beacon/image/import()/external scripts/workers/iframes are CSP-blocked) plus the precise self-navigation disclosure: "A JS cell can navigate its own sandbox frame, which issues at most one outbound request per realm before the load counter marks the runner dead (no flood, no host execution). The request can carry only data the cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no CSP-only fix exists." Handoff §14 records the same. |
+| QA-P2B-01 (Medium): self-navigation egress channel — hardening | `scripts/notebook-studio.html` — `ensureJsRunner()` | Added `frame.setAttribute('referrerpolicy', 'no-referrer')` before `appendChild` (the only frame-attribute change). EVERY outbound navigation the frame makes (a cell can navigate the frame more than once when a non-document-replacing response leaves the realm alive — QA-P2B-08) can no longer carry the app URL/local path in a `Referer` header. Runtime-verified by S3-16 on all four browser×origin combos: the harness records the hit with an EMPTY `Referer`; a plumbing diagnostic (temporary, uncommitted, deleted) confirmed the harness DOES record the Referer (`http://127.0.0.1:…/scripts/notebook-studio.html`) when no policy suppresses it — the assertion is not vacuous. **The meta-tag contingency was NOT needed: the iframe `referrerpolicy` attribute alone suppresses the header on both Chromium and Firefox.** |
+| QA-P2B-01: disclosure | `docs/security/Notebook_Studio_Trust_Model.md`; this record §2/§8/§9 | The blanket "network egress is blocked" wording is replaced by the accurate enumeration (fetch/XHR/WebSocket/EventSource/beacon/image/import()/external scripts/workers/iframes are CSP-blocked) plus the precise self-navigation disclosure: "A JS cell can navigate its own sandbox frame. When the navigation replaces the frame document (the normal case for a real target) it issues one outbound request per realm and the load counter then marks the runner dead. A response that does not replace the document (e.g. 204) still issues the request but leaves the realm alive, so the request can be repeated by a later run — one request per navigation attempt, each requiring an explicit user Run. The request can carry only data the cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no CSP-only fix exists." Handoff §14 records the same. |
 | QA-P2B-01: residual-boundary test | `tests/phase2b-js-isolation.spec.js` — S3-16 (new, per-origin loop) | Navigates the sandbox frame to the harness `/__egress?nav=1` and asserts the exact boundary: run rejected with `JavaScript sandbox was terminated; reload the page` (asserted BEFORE any long poll, so the byte-exact legacy control fails fast via its `parent === window → 'HOST-REALM'` guard, non-destructively), no `Out:`, prompt `[!]`, `window.__navRun` undefined, EXACTLY one harness hit (`expect.poll` then `toBe(1)`), the hit's `Referer` empty, the second run gives the same terminated error with NO additional hit, and exactly one runner frame remains. This row documents the disclosed residual boundary; it is not an endorsement of the channel. Harness note: the `/__egress?nav=1` variant returns a navigable 200 HTML document (a 204 never replaces the frame document, so no `load` event — and therefore no realm-death detection — could fire on a 204); S3-04's plain `/__egress` probes keep their 204 semantics, unchanged. |
 | QA-P2B-02 (Low): floating async error text restored | `scripts/notebook-studio.html` — frame `postRuntimeError(kind, message)` + host `handleJsRunnerPortMessage` | The frame now posts `{channel, type:'runtime-error', kind:'error'\|'rejection', message}` (`'error'` from the window error listener, `'rejection'` from `unhandledrejection`). The host logs `logError('System', 'Unhandled Promise: ' + msg, '')` for `kind === 'rejection'` and `logError('System', msg, '')` otherwise (bounded as before; backward-compatible when `kind` is absent). The legacy `Unhandled Promise: ` prefix is restored; the legacy `filename:lineno` snippet is NOT carried (the sandbox document is `about:srcdoc`; host line numbers would be meaningless) — documented here and in handoff §14. |
 | QA-P2B-02: regression row | `tests/phase2b-js-isolation.spec.js` — S3-17 (new, per-origin loop) | Two cells whose floating errors surface asynchronously (`setTimeout(throw new Error('float-sync'), 0)` / `setTimeout(Promise.reject(new Error('float-reject')), 0)`): each run returns its `Out:` immediately, then the error log is polled: contains `float-sync` and NOT `Unhandled Promise: float-sync`; contains `Unhandled Promise: float-reject`. `trackErrors(page, origin, ['float-sync', 'float-reject'])` — a row-scoped allowance for the two deliberate floating-error console lines this row's own cells produce (the legacy app surfaces them identically), never a broad allowlist. Legacy-faithful: pre-green on the `36865c9` control (verified §7). |
@@ -50,6 +50,45 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
 | QA-P2B-04 (Low): S3-12 static-guard strengthening | `tests/phase2b-js-isolation.spec.js` — S3-12 (no new row) | Now asserts: exactly ONE `new Function(` call form in the whole app and its index inside the `buildJsRunnerSrcdoc` slice; no `eval(` call form anywhere; no string-form `setTimeout('…')`/`setInterval('…')` (regex `set(?:Timeout|Interval)\s*\(\s*['"]`); the COMPLETE CSP meta policy string (not just fragments). Existing checks kept. Comments that mention the words without call parens do not trip the call-form assertions. |
 | QA-P2B-07 (Low): host-side mid-run detach — documentation only | this record §9; trust model residuals | Documented: "a host-side detach of the runner during an in-flight run leaves that run pending until reload; it is not reachable from cell code (opaque origin) and is a lifecycle/timeout item for Phase 3." No code change. |
 | QA-P2B-05/06 (informational) | this record §6.1/§9 | No code change. QA-P2B-05: the stability flake is environmental (CDN stall under parallel load; QA measured the identical class on unchanged Phase 1 code); per-attempt results recorded in §6.1. QA-P2B-06: sandbox runtime errors drive O(messages) host-side error-log DOM work with the row count capped at 50 (`MAX_LOG_ENTRIES`) — pre-existing, identical on the pre-P2-B app, a Phase 3 availability item. |
+
+### 1.3 Post-QA wording correction (source: QA re-verification of `c6b1936`, QA-P2B-08, December 2, 2026)
+
+**Finding (QA-P2B-08, Low).** The disclosure sentence shared by handoff §14, the trust model and
+this record — "issues at most one outbound request per realm before the load counter marks the
+runner dead (no flood, no host execution)" — is exact only for a navigation whose response REPLACES
+the frame document (2xx/3xx — the realistic case, and the one S3-16's 200 target exercises). A
+response that ABORTS the navigation (204/205/abort) still issues the request but does not replace
+the document and fires no `load`, so the realm stays alive and a later cell can navigate again —
+one request per navigation attempt (QA observed 2 hits across two cells on both browsers, with an
+empty Referer on each).
+
+**Wording change.** The disclosure was replaced everywhere by the committing-vs-non-committing
+distinction (verbatim, this batch):
+
+> "A JS cell can navigate its own sandbox frame. When the navigation replaces the frame document
+> (the normal case for a real target) it issues one outbound request per realm and the load counter
+> then marks the runner dead. A response that does not replace the document (e.g. 204) still issues
+> the request but leaves the realm alive, so the request can be repeated by a later run — one
+> request per navigation attempt, each requiring an explicit user Run. The request can carry only
+> data the cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/
+> storage/cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to`
+> is not implemented, so no CSP-only fix exists."
+
+Locations: handoff §14 (QA-P2B-01 block, plus the S3-16 row description now says "COMMITTING
+case"), trust model "P2-B (N01)" paragraph and §4 residual bullet, this record §1.2 (disclosure row
+and the hardening row's "single disclosed outbound navigation" → "EVERY outbound navigation the
+frame makes" — the `referrerpolicy` applies to each), §2 item 3, §5 S3-16 line, §8, §9, and the
+cycle log's QA-remediation entry (corrected in place). No security statement was weakened: opaque
+origin, no host DOM/storage/cookies/app globals, no host execution and no CSP-only fix are all
+kept; only the over-broad request-count bound was replaced. No claim of a fix was added — this
+remains a disclosed residual.
+
+**Scope of the change: documentation and test wording only.** The application is byte-identical
+(blob still `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`) and no test assertion changed — S3-16
+remains valid because it exercises the COMMITTING (document-replacing 200) navigation, where "one
+request per realm" holds exactly; for non-committing responses (204/205/abort) the request can be
+repeated per explicit user Run. The S3-16 title/comment now name the committing case and point at
+QA-P2B-08; the `--list` total is unchanged (382 tests in 6 files).
 
 ## 2. Explicit compatibility changes (handoff §7, all documented)
 
@@ -59,11 +98,14 @@ work). Fixed by capturing the static empty-state element once (`varInspectorEmpt
    sandbox object; it persists across runs and notebooks in the session and resets on reload.
 3. Subresource network access from JS cells is blocked by CSP: `fetch`, XHR, WebSocket,
    `EventSource`, `sendBeacon`, `import()`, images/fonts/media, workers, external scripts and
-   iframes all fail. **Disclosed exception (QA-P2B-01): a cell can navigate its own sandbox frame,
-   which issues at most one outbound request per realm before the runner fails closed** — the
-   request carries only cell-owned data, `referrerpolicy=no-referrer` suppresses the Referer, and
-   `navigate-to` is unimplemented so no CSP-only fix exists. Stricter than before for every
-   enumerated mechanism.
+   iframes all fail. **Disclosed exception (QA-P2B-01): a cell can navigate its own sandbox frame.
+   When the navigation replaces the frame document (the normal case for a real target) it issues
+   one outbound request per realm and the runner then fails closed; a response that does not
+   replace the document (e.g. 204) still issues the request but leaves the realm alive, so the
+   request can be repeated by a later run — one request per navigation attempt, each requiring an
+   explicit user Run** — the request carries only cell-owned data, `referrerpolicy=no-referrer`
+   suppresses the Referer, and `navigate-to` is unimplemented so no CSP-only fix exists. Stricter
+   than before for every enumerated mechanism.
 4. Modal dialogs (`alert`/`confirm`/`prompt`), popups (`window.open`), downloads and top-level
    navigation are unavailable (sandbox without those permissions).
 5. `document` inside a cell is the sandbox document, not the app document; elements created there
@@ -136,9 +178,12 @@ IIFE stays closed (no new `window.*` hooks). Untouched: `notebook_studio_remedia
     `nbVars` keys render exactly 500 real inspector rows plus the single synthetic truncated row
     (`…` / `truncated` / `variable snapshot truncated`), with a refresh re-rendering exactly 501
     rows (no freeze).
-  - **S3-16** (QA-P2B-01) — the disclosed self-navigation residual boundary: one harness hit per
+  - **S3-16** (QA-P2B-01) — the disclosed self-navigation residual boundary, for the COMMITTING
+    case (a document-replacing navigation to the harness 200 target): one harness hit per
     realm, empty `Referer`, fail-closed death, sticky dead state, no additional hit on a second
-    run, exactly one runner frame. Boundary documentation, not an endorsement.
+    run, exactly one runner frame. (A non-committing response — 204/205/abort — issues the request
+    without replacing the document, leaving the realm alive; QA-P2B-08.) Boundary documentation,
+    not an endorsement.
   - **S3-17** (QA-P2B-02) — floating async errors keep the legacy error-log text (`Unhandled
     Promise: ` prefix for rejections; no prefix for plain errors; snippet not carried).
 - `trackErrors(...).expectNone()` at the end of every page test. The ONLY `extraAllow` entries are
@@ -271,22 +316,29 @@ S3-04 passed on BOTH browsers and BOTH origins with the harness egress counter a
 the loopback harness — the CSP meta tag IS enforced for subresource loads inside the sandboxed
 `srcdoc` document on Chromium and Firefox. **No `blob:` runner fallback was needed**; the required
 CSP stays as specified. **The CSP does NOT cover the runner document's own navigation — that is the
-disclosed self-navigation residual (QA-P2B-01), bounded and tested by S3-16**: one outbound request
-per realm, empty `Referer` (`referrerpolicy=no-referrer`), fail-closed death, no flood, no host
-execution. Note (documented, not a weakness of the fix): Chromium's `sendBeacon` returns `true`
+disclosed self-navigation residual (QA-P2B-01), bounded and tested by S3-16**: for a
+document-replacing navigation (the S3-16 200 target), one outbound request per realm and then
+fail-closed death; a non-document-replacing response (204/205/abort) issues the request but leaves
+the realm alive (one request per navigation attempt — QA-P2B-08); every request carries an empty
+`Referer` (`referrerpolicy=no-referrer`) and no host execution ever happens. Note (documented, not
+a weakness of the fix): Chromium's `sendBeacon` returns `true`
 when the beacon is merely queued and then blocks the actual dispatch on the CSP violation, so the
 authoritative zero-delivery criterion is the harness hit counter (the row's cell waits 150 ms so a
 delivered beacon would have been counted).
 
 ## 9. Residuals (not silently claimed)
 
-- **Self-navigation egress (QA-P2B-01, disclosed and bounded)**: a JS cell can navigate its own
-  sandbox frame, which issues at most one outbound request per realm before the load counter marks
-  the runner dead (no flood, no host execution). The request can carry only data the cell created
-  or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app
-  globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
-  so no CSP-only fix exists. Every enumerated subresource mechanism (fetch/XHR/WebSocket/
-  EventSource/beacon/image/import()/external scripts/workers/iframes) is CSP-blocked (S3-04).
+- **Self-navigation egress (QA-P2B-01, disclosed and bounded)**: A JS cell can navigate its own
+  sandbox frame. When the navigation replaces the frame document (the normal case for a real
+  target) it issues one outbound request per realm and the load counter then marks the runner
+  dead. A response that does not replace the document (e.g. 204) still issues the request but
+  leaves the realm alive, so the request can be repeated by a later run — one request per
+  navigation attempt, each requiring an explicit user Run. The request can carry only data the
+  cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/
+  cookies/app globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not
+  implemented, so no CSP-only fix exists. Every enumerated subresource mechanism (fetch/XHR/
+  WebSocket/EventSource/beacon/image/import()/external scripts/workers/iframes) is CSP-blocked
+  (S3-04).
 - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
 - The runner realm is shared with user code; user code can interfere with its own protocol
   messages. It cannot reach the host.

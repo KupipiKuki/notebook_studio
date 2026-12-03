@@ -882,11 +882,15 @@ for (const origin of ORIGINS) {
     // ---------------------------------------------------------------
     // S3-16 (QA-P2B-01, beyond the handoff minimum): the DISCLOSED
     // residual egress boundary — a JS cell can navigate its own sandbox
-    // frame, which issues at most ONE outbound request per realm before
-    // the load counter marks the runner dead. This row documents the
-    // boundary and its bounds; it is not an endorsement of the channel.
+    // frame. This row documents the COMMITTING case (a document-replacing
+    // navigation, here the harness 200 target): one outbound request per
+    // realm, then the load counter marks the runner dead. A NON-COMMITTING
+    // response (204/205/abort) issues the request WITHOUT replacing the
+    // document and leaves the realm alive, so the request can be repeated
+    // by a later run — see QA-P2B-08. This row is boundary documentation,
+    // not an endorsement of the channel.
     // ---------------------------------------------------------------
-    test('S3-16 QA-P2B-01: self-navigation is the one disclosed egress path (one request per realm, no Referer, fail-closed)', async ({ page }) => {
+    test('S3-16 QA-P2B-01: self-navigation is the one disclosed egress path (committing navigation: one request per realm, no Referer, fail-closed)', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
       h.resetEgressHits();
       const navUrl = egressBase + '/__egress?nav=1';

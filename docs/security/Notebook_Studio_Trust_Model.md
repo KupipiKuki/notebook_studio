@@ -16,11 +16,14 @@ long-lived, opaque-origin runner iframe (`sandbox="allow-scripts"` — same-orig
 `referrerpolicy="no-referrer"` — QA-P2B-01 hardening) whose static bootstrap document carries the
 CSP meta tag `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'`. Subresource egress —
 `fetch`, XHR, WebSocket, `EventSource`, `sendBeacon`, image/`import()`/external scripts/workers/
-iframes — is blocked by the CSP; **the one disclosed exception is self-navigation: a JS cell can
-navigate its own sandbox frame, which issues at most one outbound request per realm before the load
-counter marks the runner dead (no flood, no host execution). The request can carry only data the
-cell created or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/
-app globals; `referrerpolicy=no-referrer` suppresses the Referer (verified: the harness records the
+iframes — is blocked by the CSP; **the one disclosed exception is self-navigation: A JS cell can
+navigate its own sandbox frame. When the navigation replaces the frame document (the normal case
+for a real target) it issues one outbound request per realm and the load counter then marks the
+runner dead. A response that does not replace the document (e.g. 204) still issues the request but
+leaves the realm alive, so the request can be repeated by a later run — one request per navigation
+attempt, each requiring an explicit user Run. The request can carry only data the cell created or
+the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals;
+`referrerpolicy=no-referrer` suppresses the Referer (verified: the harness records the
 Referer when a policy does not suppress it, and records none from the runner frame on both
 browsers). `navigate-to` is not implemented, so no CSP-only fix exists.** The host and the frame
 communicate over a private `MessageChannel` port: the frame posts a one-time `hello` to
@@ -115,12 +118,15 @@ Rules:
 - ~~P2-A does **not** isolate JavaScript execution; that is P2-B.~~ **Closed by P2-B**: JavaScript
   execution is isolated in an opaque-origin sandboxed runner realm with a private MessagePort and a
   restrictive CSP. Residual limits (each disclosed, none reachable from cell code to host data):
-  - **Self-navigation egress (QA-P2B-01, disclosed)**: a JS cell can navigate its own sandbox frame,
-    which issues at most one outbound request per realm before the load counter marks the runner
-    dead (no flood, no host execution). The request can carry only data the cell created or the user
-    placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app globals;
-    `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented, so no
-    CSP-only fix exists. Every other egress mechanism (fetch/XHR/WebSocket/EventSource/beacon/
+  - **Self-navigation egress (QA-P2B-01, disclosed)**: A JS cell can navigate its own sandbox
+    frame. When the navigation replaces the frame document (the normal case for a real target) it
+    issues one outbound request per realm and the load counter then marks the runner dead. A
+    response that does not replace the document (e.g. 204) still issues the request but leaves the
+    realm alive, so the request can be repeated by a later run — one request per navigation
+    attempt, each requiring an explicit user Run. The request can carry only data the cell created
+    or the user placed in `nbVars`; the opaque origin cannot read host DOM/storage/cookies/app
+    globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
+    so no CSP-only fix exists. Every other egress mechanism (fetch/XHR/WebSocket/EventSource/beacon/
     image/import()/external scripts/workers/iframes) is CSP-blocked.
   - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
   - The runner realm is shared with user code; user code can interfere with its own protocol
