@@ -323,3 +323,128 @@ Stop and report (do not improvise) if:
   rewrite earlier sections.
 - QA owns `docs/audit/Notebook_Studio_Phase3_QAQC.md`; the independent auditor owns
   `docs/audit/Notebook_Studio_Phase3_Auditor_Decision.md`. The coder does not create or edit them.
+
+---
+
+## 13. P3-B addendum — one serialized Pyodide queue, unambiguous per-run sinks, inspector sequence (N06/N07)
+
+Status: **binding addendum for batch P3-B**, dated December 3, 2026, written on `wp/phase1` after
+P3-A (implementation `bdf1d13`, QA remediation `a4ea19e`, independent QA report `a07db62`, independent
+auditor decision `5b9e7a5`: P3-A APPROVED WITH FINDINGS, Gate G3 not declared). It adds batch P3-B
+detail to §3/§11 without rewriting earlier sections. Governing plan: §6 bullets 2 and 4 (concurrent
+Python must not misattribute output; inspector/installer must not race runs). Gate G3 remains
+undeclared.
+
+### 13.1 Gaps addressed
+
+| Gap | Current behavior | Required outcome |
+| --- | --- | --- |
+| G3-03 | `activeOutputSink` is one global slot; two concurrent Python runs overwrite it and stdout/stderr can be cross-routed or dropped | only one Pyodide operation owns the sink at a time |
+| G3-14 | `updateVariableInspector` calls `runPythonAsync` fire-and-forget; an older snapshot can render after a newer one and can interleave with a run | inspector work is queued and stale snapshots are discarded |
+| G3-15 | `installPyPackage` loads/imports/installs micropip with no coordination | installer work is queued with runs and the inspector |
+| G3-18 (partial) | a loader failure is logged by the loader and surfaced by the run, with no sink assigned | failure leaves no sink and no partial ownership |
+
+### 13.2 Design
+
+**A. One queue for every Pyodide operation.** Add a single promise chain and a helper:
+
+```js
+let pyodideQueue = Promise.resolve();
+function runPyodideExclusive(task) {
+  const result = pyodideQueue.then(task, task); // a failed op must not wedge the queue
+  pyodideQueue = result.then(function() {}, function() {});
+  return result;
+}
+```
+
+- `executePython` runs its **whole** sequence inside one task: `getPyodide()`, optional
+  `loadPackage('matplotlib')` + AGG bootstrap, the user code, and `captureMatplotlibFigures`.
+  `captureMatplotlibFigures` must **not** call `runPyodideExclusive` (nested queue = deadlock).
+- `updateVariableInspector` runs its `PY_INTROSPECT_SNIPPET` call inside one task.
+- `installPyPackage` runs `getPyodide()` + `loadPackage('micropip')` + `pyimport` + `install`
+  inside one task.
+- `getPyodide()` keeps its own cached promise and its failure reset (`pyodideLoadingPromise = null`);
+  the queue must not cache or mask a loader rejection.
+
+**B. Sink ownership is unambiguous.** Inside the run task only:
+`activeOutputSink = ctx` immediately before execution and `activeOutputSink = null` in `finally`.
+Because operations are serialized, no other task can replace the sink mid-run. A loader rejection
+happens before the assignment, so no sink survives. The inspector and installer never assign a
+sink; with no active run their stdout/stderr callbacks see `null` and drop the text.
+
+**C. Inspector snapshot sequence.** Add a monotonic `inspectorSeq`. `updateVariableInspector`
+captures `mySeq = ++inspectorSeq` before awaiting the queued snapshot; after the await it returns
+without rendering when `mySeq !== inspectorSeq`, when the drawer is closed, or when the body element
+is gone. A newer refresh therefore always wins, and a late older snapshot cannot overwrite it.
+
+**D. Persistent state and contracts unchanged.** No new cell/workspace field, storage key, schema
+version, export, Studio Bus, worker, dependency, or build step. `runCell` remains the only execution
+entry point; P3-A's generation/identity guard is unchanged.
+
+**E. Non-goals.** No real Python cancellation or hard timeout (P3-E documents the limit); no worker
+migration; no per-notebook namespace; no change to Python/JS/SQL output formatting.
+
+### 13.3 Tests — S4-07..S4-11 (new spec `tests/phase3-b-pyodide-queue.spec.js`)
+
+All rows: both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. They use a labeled,
+queue-aware Pyodide **API-boundary double** added to `tests/helpers.js` in a backward-compatible
+way (the existing `installPyodideDouble` stays). The double records `START/END` markers and per-code
+timestamps on `window`, emits deterministic stdout markers, can delay per code tag, can throw on
+demand, and answers the introspection snippet with a configurable variable set.
+
+| Row | Scenario | Assertions |
+| --- | --- | --- |
+| S4-07 | two Python cells started back-to-back (A delayed 700 ms, B 150 ms) | double log is `START A, END A, START B, END B` (no interleave); cell A output exactly `A-STDOUT` + `Out: A-RESULT`; cell B exactly `B-STDOUT` + `Out: B-RESULT`; prompts `[1]` then `[2]`; no page error |
+| S4-08 | inspector refresh while a slow Python cell runs | the run's output contains only its own stdout/result, never the inspector marker; the inspector eventually shows the snapshot variable; no error |
+| S4-09 | two cells relying on the shared `__main__` namespace (`x = 41` then `print(x + 1)`) started back-to-back | B runs after A (double log order); B prints exactly `42`; prompts `[1]`, `[2]`; no `NameError` |
+| S4-10 | first loader call rejects, second succeeds | first run is `[!]` with the loader error and no stdout; second run renders only its own output and count; no stale sink text (regression lock; may be pre-green) |
+| S4-11 | two inspector refreshes with delayed snapshots (older 600 ms, newer 50 ms) | after settle the inspector shows only the newer variable set; the older snapshot never renders; row count exact |
+
+Mid-run interactions use locator clicks and poll-based waits. The negative control is the byte-exact
+P3-A app (`2c130ab9264c6435bb6a6bbec12960d636d62e7e`, extracted to `%TEMP%`, hash-verified with
+`git hash-object --no-filters`, run via `NB_APP_PATH`); S4-07/S4-08/S4-09/S4-11 must fail there for
+the concurrency/sink/sequence reasons, S4-10 may pass and is explained as a lock.
+
+### 13.4 Evidence and definition of done (P3-B)
+
+```text
+npx playwright test tests/phase3-b-pyodide-queue.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-determinism.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-b-pyodide-queue.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list
+npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+```
+
+DoD: S4-07..S4-11 green on all four combinations; negative control classified (with any pre-green
+row explained and, if possible, strengthened); P2-A/P2-B/P3-A regressions green; full matrix green;
+stability green or environment-only retries recorded; rollback 2/2; app identity recorded;
+implementation record appended; one cycle-log section; QA then auditor decide P3-B. G3 is not
+declared by the coder or QA.
+
+### 13.5 Stop conditions (P3-B)
+
+- a change would require a worker, a new dependency, or persisting anything new;
+- the JS runner or P2-A/P2-B boundaries would have to change;
+- a test can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
+- the queue would deadlock (nested `runPyodideExclusive`) or mask a loader failure;
+- real Pyodide throughput makes a row exceed the 120 s budget (report; local `test.setTimeout` only).
+
+### 13.6 Incorporation of the P3-A audit findings (AUD-P3A-01, AUD-P3A-02)
+
+- **AUD-P3A-01 (switch away and back before a run settles can commit):** the handoff §4.3 guard is
+  identity-based, and that is intentional. Policy for P3-B: a run that is pending across a
+  switch-away-and-back may commit only if the same notebook, cell object, live instance and source
+  are current again at completion (the existing guard); the output then still belongs to that cell.
+  P3-B does not change the guard. P3-D adds the switch-epoch/stress coverage (including the
+  switch-back ordering) and decides whether a stricter epoch is required for lifecycle guarantees.
+- **AUD-P3A-02 (stale runs can leave execution side effects):** P3-B serializes Python execution and
+  makes output attribution unambiguous, but it cannot un-run Python code that already executed.
+  Shared `__main__` state, sql.js state and the JS sandbox `nbVars` remain app-wide by design; the
+  inspector reports live state. The Pyodide queue removes the *concurrent* sink/race class only.
+  SQL scope/reset and non-cancellable Python are documented in P3-E; no per-notebook isolation is
+  claimed.
