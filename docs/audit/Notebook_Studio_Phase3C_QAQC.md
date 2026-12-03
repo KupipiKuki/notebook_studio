@@ -645,3 +645,84 @@ HEAD `6c62816924cae9d1e30c9e8027cbdd89784d08fe`; `origin/wp/phase1`
 clean; `NB_APP_PATH` unset; `git diff --check` clean. Nothing pushed, merged, reset, cleaned, stashed
 or switched. The only repository addition in this pass is this addendum; app, tests, handoff,
 record, cycle log, prior reports and rollback fixture are unmodified.
+
+---
+
+## 18. Addendum - AUD-P3C-01/02 closure (`e5c1b2a`, December 3, 2026)
+
+**P3-C QA verdict remains PASS.** The auditor's AUD-P3C-01 and AUD-P3C-02 are closed from QA's
+side. The application is still byte-identical; the changes are a test assertion and documentation
+precision. Gate G3 remains undeclared.
+
+### 18.1 Commit, scope and identity
+
+`e5c1b2a` ("Phase 3 P3-C auditor remediation: Error Log count assertion and wording
+(AUD-P3C-01/02)") changes only the P3-C spec, record and cycle log (22 insertions / 4 deletions).
+`git diff 97d8753..HEAD -- scripts/notebook-studio.html` is empty.
+
+The app is byte-identical: blob `1ac6fd30a37f003dc9231433c1147ec84534436d`, SHA-256
+`5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8`, 205,218 bytes, 5,152 CRLF
+pairs, 5,153 lines. Control copy unchanged (`cbccf97a...`, 196,406 LF bytes); rollback fixture
+unchanged (`d0dddc01...`); `NB_APP_PATH` unset; tree clean; `git diff --check` exit 0.
+
+S4-18 now captures `h.errorCount(page)` before run-all and asserts `errBefore + 3` after the
+JSON/YAML/Markdown failures. `errorCount` reads the status error total from `#statusErrorText`. No
+`.skip`, `.only`, `test.fixme`, retry or `waitForTimeout` was added; the spec has seven rows and 48
+`expect` calls.
+
+### 18.2 Evidence (fresh, `--workers=4`)
+
+| Check | Result |
+| --- | --- |
+| S4-18 on fixed app | **4/4 passed** (5.0 s) |
+| Double-log mutant, S4-18 | **4/4 failed** — `Expected: 3`, `Received: 4` |
+| Fixed P3-C matrix | **28/28 passed** (32.1 s) |
+| Negative control, byte-exact pre-P3-C app | **28/28 failed**; S4-17 4/4 at the Stop label, S4-19 4/4 at the active `defaultPrevented` assertion, the other 20 at the summary toast |
+| Stability, `--repeat-each=5` | attempt 1: 139/140 (S4-13 `ERR_SOCKET_NOT_CONNECTED` at `expectNone`, behavior passed); attempt 2: **140/140 passed** (4.7 min) |
+| Rollback | **2/2 passed** (11.2 s) |
+| `--list` | **462 tests in 9 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (162,038 chars) / OK / clean |
+
+The full 462-test matrix was not repeated in this focused pass. The app blob is unchanged, the prior
+independent full run was 462/462, and the only test delta is S4-18. The coder's 462/462 claim is
+consistent with that prior run. The stability attempt-1 socket error is the already-documented
+QA-P3C-02 environment class; it is recorded, not counted as a pass.
+
+### 18.3 AUD-P3C-01 - CLOSED
+
+The auditor's surviving double-log mutant re-added the pre-P3-C executor
+`logError('JSON', message, code.slice(0, 100));` while leaving `commitRun`'s call in place. I rebuilt
+the same mutant independently from the unchanged app (adding exactly that call to `executeJson`);
+`git hash-object --no-filters` returns `80748e7d85af916947b0121df0f1267c41380302`, matching the
+auditor's mutant f. It renders the error once, suppresses the duplicate visible line, but logs twice.
+`logError` coalesces the identical consecutive JSON entry into `count = 2`, so the status total moves
+by 4 rather than 6 (JSON 2 + YAML 1 + Markdown 1). S4-18 now fails **4/4** at the Error Log assertion
+with `Expected: 3 / Received: 4`; the candidate passes 4/4. This locks the one-call-per-failure claim
+at the count level while keeping the existing visible-line assertion.
+
+### 18.4 AUD-P3C-02 - CLOSED
+
+Record section 3.3 now says explicitly that the **cell-output** error text is unchanged, while the
+Error Log entry carries the executor prefix (for example `JSON Parse Error: ...`) and the
+`MARKDOWN` source case; it names AUD-P3C-02 and states that the log text, not the cell output,
+changed. Record section 3.8 and the cycle log record the double-log mutant result (`4/4`,
+`Expected 3 / Received 4`, coalescing note). These statements match the source behavior and the
+independent run; no further documentation ambiguity was found.
+
+### 18.5 Amended status and Gate G3
+
+**P3-C QA verdict: PASS (unchanged).** QA-P3C-01/02/03 were closed in sections 16-17; AUD-P3C-01/02
+are closed here from QA's side. The application remains correct and byte-identical. No application
+change is requested.
+
+Gate G3 is still **not declared**. P3-C supplies the run-all policy evidence only; P3-D (50 render
+cycles/retention), P3-E (SQL scope/timeouts and Python/JS timeouts) and P3-F (static guards/docs)
+remain unimplemented and unverified.
+
+### 18.6 Repository state
+
+HEAD `e5c1b2a2a76e2b7d32d7c02f46f5a6f99b4e3b3a`; `origin/wp/phase1`
+`9b1e28cd159b90678c85aa166c7423e95d79dabf`; branch `wp/phase1`; app identity above; working tree
+clean; `NB_APP_PATH` unset; `git diff --check` clean. Nothing pushed, merged, reset, cleaned, stashed
+or switched. The only repository addition in this pass is this addendum; app, tests, handoff,
+record, cycle log, auditor decision, prior reports and rollback fixture are unmodified.
