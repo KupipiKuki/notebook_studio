@@ -556,3 +556,79 @@ export async function installPyodideDouble(page) {
     };
   }, TEST_PNG_B64);
 }
+
+// ---------------------------------------------------------------------------
+// API-boundary double (Pyodide runtime) for the P3-B queue rows. It records
+// START/END markers, delays per user-code tag, can throw when a shared name is
+// missing, can fail the first load, and answers the inspector snippet with a
+// configurable sequence of snapshots. Labeled double — the real runtime is not
+// downloaded; the cell is still run through the real button and asserted in the
+// real DOM.
+// ---------------------------------------------------------------------------
+export async function installPyodideQueueDouble(page, config) {
+  await page.addInitScript((cfg) => {
+    const log = [];
+    const state = {};
+    window.__pyQueueDouble = { log: log, state: state };
+    let loadCount = 0;
+
+    function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
+    function mark(ev, tag, extra) {
+      log.push(Object.assign({ ev: ev, tag: tag, t: Date.now() }, extra || {}));
+    }
+
+    window.loadPyodide = function(opts) {
+      loadCount++;
+      if (cfg.failFirstLoad && loadCount === 1) {
+        return Promise.reject(new Error(cfg.failMessage || 'CDN load failed (double)'));
+      }
+      const stdout = opts && opts.stdout;
+      const stderr = opts && opts.stderr;
+      return Promise.resolve({
+        loadPackage: async function(name) { mark('loadPackage', String(name)); },
+        pyimport: function() {
+          return { install: async function(name) { mark('install', String(name)); } };
+        },
+        runPythonAsync: async function(code) {
+          const src = String(code);
+          // matplotlib AGG bootstrap + figure capture issued by the executor
+          if (src.indexOf('matplotlib.use') !== -1) return undefined;
+          if (src.indexOf('_plt.get_fignums') !== -1) return '[]';
+          // inspector introspection snippet
+          if (src.indexOf('_vars.append') !== -1) {
+            const snap = (cfg.snapshots && cfg.snapshots.length)
+              ? cfg.snapshots.shift()
+              : { vars: [] };
+            mark('INTROSPECT_START', String(snap.name || ''));
+            await sleep(snap.delay || 0);
+            if (snap.stdout && stdout) stdout(snap.stdout);
+            mark('INTROSPECT_END', String(snap.name || ''));
+            return JSON.stringify(snap.vars || []);
+          }
+          let run = null;
+          const runs = cfg.runs || [];
+          for (let i = 0; i < runs.length; i++) {
+            if (runs[i].match && src.indexOf(runs[i].match) !== -1) { run = runs[i]; break; }
+          }
+          const tag = run ? run.tag : 'unknown';
+          mark('START', tag);
+          await sleep(run && run.delay ? run.delay : 0);
+          if (run && run.throwIfMissing && !(run.throwIfMissing in state)) {
+            mark('END', tag, { threw: true });
+            throw new Error('NameError: name ' + run.throwIfMissing + ' is not defined');
+          }
+          if (run && run.set) state[run.set] = run.value;
+          if (run && run.stdout && stdout) stdout(run.stdout);
+          if (run && run.stderr && stderr) stderr(run.stderr);
+          mark('END', tag);
+          return run && run.result !== undefined ? run.result : undefined;
+        },
+      });
+    };
+  }, config || {});
+}
+
+/** Read the queue double's ordered START/END log. */
+export async function pyQueueLog(page) {
+  return page.evaluate(() => (window.__pyQueueDouble ? window.__pyQueueDouble.log : []));
+}

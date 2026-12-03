@@ -1719,6 +1719,19 @@
     return pyodideLoadingPromise;
   }
 
+  // P3-B (N06): every Pyodide operation (cell run, inspector snapshot, package
+  // install) is serialized through one promise chain. That makes the single
+  // activeOutputSink unambiguous: only the owning task can be executing, so
+  // stdout/stderr cannot be cross-routed. A failed task must not wedge the
+  // chain, so the next task is attached to both outcomes while the caller still
+  // receives the rejection.
+  let pyodideQueue = Promise.resolve();
+  function runPyodideExclusive(task) {
+    const result = pyodideQueue.then(task, task);
+    pyodideQueue = result.then(function() {}, function() {});
+    return result;
+  }
+
   let activeOutputSink = null; // N03: output-sink reference ({ append, add }) during a Python run
 
   function appendCellOutput(container, text, type) {
@@ -3245,29 +3258,32 @@
   }
 
   async function executePython(code, ctx) {
-    // AUD-P2A-04: the sink is registered only after the loader resolves — if
-    // getPyodide() rejects, no stale sink survives (the finally below always
-    // clears an assignment that actually happened).
-    const py = await getPyodide();
-    activeOutputSink = ctx;
-    try {
-      if (/matplotlib|plt\./.test(code)) {
-        await py.loadPackage('matplotlib');
-        await py.runPythonAsync('import matplotlib; matplotlib.use("AGG")');
+    // P3-B (N06): the whole Pyodide sequence for one cell run is one queued
+    // task. The loader is awaited before the sink is assigned, so a loader
+    // rejection (AUD-P2A-04) propagates with no sink left behind. Because the
+    // queue is serialized, no other operation can replace the sink mid-run.
+    await runPyodideExclusive(async function() {
+      const py = await getPyodide();
+      activeOutputSink = ctx;
+      try {
+        if (/matplotlib|plt\./.test(code)) {
+          await py.loadPackage('matplotlib');
+          await py.runPythonAsync('import matplotlib; matplotlib.use("AGG")');
+        }
+        const result = await py.runPythonAsync(code);
+        if (result !== undefined && result !== null) {
+          ctx.append('Out: ' + String(result), 'return');
+        }
+        const plotsJson = await captureMatplotlibFigures(py);
+        if (plotsJson && plotsJson.length) {
+          plotsJson.forEach(function(b64) {
+            ctx.add({ type: 'plot', src: 'data:image/png;base64,' + b64 });
+          });
+        }
+      } finally {
+        activeOutputSink = null;
       }
-      const result = await py.runPythonAsync(code);
-      if (result !== undefined && result !== null) {
-        ctx.append('Out: ' + String(result), 'return');
-      }
-      const plotsJson = await captureMatplotlibFigures(py);
-      if (plotsJson && plotsJson.length) {
-        plotsJson.forEach(function(b64) {
-          ctx.add({ type: 'plot', src: 'data:image/png;base64,' + b64 });
-        });
-      }
-    } finally {
-      activeOutputSink = null;
-    }
+    });
   }
 
   async function captureMatplotlibFigures(py) {
@@ -4202,6 +4218,9 @@
   // drawer). Capture the element once — it is static markup — and re-append it.
   const varInspectorEmptyEl = document.getElementById('varInspectorEmpty');
 
+  // P3-B (N06): monotonic sequence for inspector refreshes (newest wins).
+  let inspectorSeq = 0;
+
   async function updateVariableInspector() {
     const drawer = document.getElementById('varInspectorDrawer');
     if (!drawer || !drawer.classList.contains('open')) return;
@@ -4209,11 +4228,18 @@
     if (!body) return;
     const emptyEl = varInspectorEmptyEl;
 
+    // P3-B (N06): capture the sequence before any await. Only the newest
+    // refresh may render; an older snapshot that resolves later (or a closed
+    // drawer) is discarded instead of overwriting newer rows.
+    const mySeq = ++inspectorSeq;
+
     const vars = [];
 
     if (pyodideInstance) {
       try {
-        const res = await pyodideInstance.runPythonAsync(PY_INTROSPECT_SNIPPET);
+        const res = await runPyodideExclusive(function() {
+          return pyodideInstance.runPythonAsync(PY_INTROSPECT_SNIPPET);
+        });
         const pyVars = JSON.parse(String(res));
         pyVars.forEach(function(v) { vars.push(v); });
       } catch (err) {
@@ -4225,6 +4251,10 @@
     // host object (there is none). Refresh on demand; if the runner is not
     // booted or the port does not answer within 1 s, keep the last snapshot.
     await requestJsVarsSnapshot();
+
+    if (mySeq !== inspectorSeq) return;
+    if (!drawer.classList.contains('open')) return;
+    if (!body.isConnected) return;
     jsVarSnapshot.forEach(function(v) { vars.push(v); });
     if (jsVarSnapshotTruncated) {
       vars.push({ name: '…', lang: 'js', type: 'truncated', preview: 'variable snapshot truncated' });
@@ -4293,10 +4323,14 @@
     btnInstall.disabled = true;
     btnInstall.textContent = '⏳ Installing...';
     try {
-      const py = await getPyodide();
-      await py.loadPackage('micropip');
-      const micropip = py.pyimport('micropip');
-      await micropip.install(pkgName);
+      // P3-B (N06): installs share the one Pyodide queue, so a package load
+      // cannot interleave with a cell run or an inspector snapshot.
+      await runPyodideExclusive(async function() {
+        const py = await getPyodide();
+        await py.loadPackage('micropip');
+        const micropip = py.pyimport('micropip');
+        await micropip.install(pkgName);
+      });
       showToast('Package installed: ' + pkgName);
     } catch (err) {
       logError('Python', 'Package install failed for "' + pkgName + '": ' + err.message, '');

@@ -203,3 +203,109 @@ app blob is unchanged (`2c130ab9…`).
 Post-remediation evidence (same app blob): S4-01 4/4; matrix 28/28; negative control 28/28 failed;
 stability 140/140; full matrix 410/410; rollback 2/2; `--list` 410 tests in 7 files; inline syntax
 156,663 chars; spec parse and `git diff --check` clean.
+
+## 2. Batch P3-B — one serialized Pyodide queue, sink ownership, inspector sequence (N06/N07)
+
+Status: **P3-B implemented; independent QA/QC and auditor decision pending.** Binding addendum:
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §13 (committed `2613749`). P3-A is approved by
+the independent auditor (`5b9e7a5`); Gate G3 remains undeclared.
+
+### 2.1 Scope
+
+Plan §6 bullets 2 and 4: serialize every Pyodide operation so concurrent Python cannot misattribute
+output, and so the inspector and micropip installer cannot race a running cell. No new runtime,
+worker, dependency or persisted field. Rows S4-07…S4-11 are per the addendum; S4-12 is additive
+installer coverage (same queue, matching the addendum's stated installer scope).
+
+### 2.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `runPyodideExclusive` / `pyodideQueue` | One promise chain for every Pyodide operation. The next task is attached to both fulfilment and rejection, so a failed run/loader does not wedge the queue, while the caller still receives the rejection. |
+| `executePython` | The whole sequence (`getPyodide`, optional matplotlib load + AGG bootstrap, user code, figure capture) is one queued task. The sink is assigned only after the loader resolves and is cleared in `finally`; serialization makes the single global sink unambiguous. |
+| `updateVariableInspector` | Snapshot call is queued; a monotonic `inspectorSeq` is captured before any await and the render is skipped when a newer refresh started, the drawer closed, or the body is detached. |
+| `installPyPackage` | `getPyodide` + `loadPackage('micropip')` + `pyimport` + `install` are one queued task, so installs cannot interleave with runs or snapshots. |
+
+No change to `runCell`/`commitRun`, storage keys or `schemaVersion`, exports, Studio Bus, the P2-B
+runner, output formatting, or the P3-A generation/identity guard.
+
+### 2.3 Behavior notes
+
+- A second Python run waits for the first; its output is not interleaved. The shared `__main__`
+  namespace is therefore ordered (a later cell sees an earlier assignment once queued).
+- Redirected stdout/stderr always belong to the task that owns the sink. The inspector and installer
+  never assign a sink; with no active run their Python stdout is dropped.
+- A loader failure rejects before the sink is assigned; the next run starts clean.
+- Inspector refreshes are newest-wins; a late older snapshot cannot repaint the drawer, and closing
+  the drawer discards pending renders.
+- Side effects of code that already executed are not undone (shared `__main__`, sql.js, JS sandbox
+  state) — the queue removes the concurrent sink/race class only (audit AUD-P3A-02).
+- The P3-A identity policy for switch-away-and-back is unchanged (audit AUD-P3A-01; P3-D owns the
+  switch-epoch/stress decision).
+
+### 2.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P3-B (P3-A approved) | `2c130ab9264c6435bb6a6bbec12960d636d62e7e` | `EFF125B6D19DC549AD9C168473E3233A0C7A3EE21D8855EB41859C930799F285` | 199,845 | 5,024 | 5,025 |
+| P3-B candidate | `cbccf97a2c905f1416f4690f27a118935d64edd3` | `A0CFB4C6097A94F6E3BC46EE7DB34858BD9D620E4D7EB74D8AFB1079241031AF` | 201,464 | 5,058 | 5,059 |
+
+Negative-control app: the byte-exact P3-A file extracted from blob
+`2c130ab9264c6435bb6a6bbec12960d636d62e7e` to `%TEMP%\opencode\notebook-studio-pre-p3b.html`
+(`git hash-object --no-filters` verified; 194,821 UTF-8 bytes in LF form).
+
+### 2.5 Tests added (`tests/phase3-b-pyodide-queue.spec.js`)
+
+All rows: `file://` + loopback HTTP, Chromium + Firefox, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. They use the labeled
+`installPyodideQueueDouble` + `pyQueueLog` helpers (existing `installPyodideDouble` unchanged),
+which record ordered START/END markers and delay per code tag. The double is an API-boundary fixture
+only; every row drives the real Run/Refresh/Install buttons and asserts real DOM output.
+
+| Row | Assertion |
+| --- | --- |
+| S4-07 | Two overlapping Python runs serialize (`START A, END A, START B, END B`); each cell shows only its own stdout and `Out:`; prompts `[1]`, `[2]`. |
+| S4-08 | A refresh during a slow run cannot write its marker into the run's output; the inspector still refreshes. |
+| S4-09 | Shared-namespace ordering: the second cell sees the first cell's assignment (runs serialized) and prints `42`. |
+| S4-10 | A failed first loader leaves no sink; the second run renders only its own output at `[1]` (regression lock; pre-green). |
+| S4-11 | Only the newest inspector snapshot renders; the render log after the last completion is the barrier snapshot, never `OLDVAR` (MutationObserver + completion timestamps, no fixed sleep). |
+| S4-12 | Additive: a package install queued during a run cannot interleave (`START A, END A, loadPackage, install`), the run output stays pure, and the install toast appears. |
+
+### 2.6 Evidence (P3-B)
+
+| Check | Result |
+| --- | --- |
+| P3-B matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
+| Negative control, byte-exact P3-A app | **20 failed / 4 passed** — S4-07/08/09/11/12 fail on every combo; S4-10 passes on all four (documented regression lock) |
+| P3-A regression | **28/28 passed** |
+| P2-B regression | **66/66 passed** |
+| P2-A regression | **82/82 passed** |
+| Stability (`--repeat-each=5`, P3-B) | **120/120 passed** (60 per browser, 60 per origin) |
+| Full committed matrix | **434/434 passed** (217 per browser) |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **434 tests in 8 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 158,284 chars; spec parse OK; diff check clean) |
+
+#### 2.6.1 Test determinism hardening during the batch (no assertion weakened)
+
+- S4-07: the first stability attempt was 119/120; one Firefox run timed out in `waitForRuns` with
+  only one run logged, and a targeted 30-repeat run was clean. The row now waits for A's `[*]`
+  before clicking B (settling the prompt layout) and asserts B left `[ ]` (registration proof), so a
+  lost click fails immediately and clearly. The deliberate overlap is unchanged (A is delayed 700 ms).
+- S4-09: the second-run `[*]` observation could legitimately sample after B had already committed
+  (`[2]`); it now asserts B left `[ ]`. The ordering/output/count assertions are unchanged.
+- S4-08: added a completion-count guard (open + manual + post-commit auto = three snapshots), so a
+  lost refresh click cannot make the "run output is pure" assertion vacuously true.
+- S4-11: uses a MutationObserver render log plus snapshot completion timestamps to identify the
+  causally final render (no fixed sleep), instead of relying on final text alone.
+
+### 2.7 Residuals and limits (P3-B)
+
+- Python cannot be cancelled or hard-timed-out; a hung run blocks the queue behind it (P3-E).
+- A queued install can wait behind a long run; the button stays disabled (no cancellation).
+- Code that already executed keeps its side effects in the shared `__main__`/sql.js/JS sandbox
+  (AUD-P3A-02); the queue only removes the concurrent sink/race class.
+- Real Pyodide, matplotlib and micropip are not downloaded anywhere in this batch; rows use the
+  labeled double. Real-runtime behavior remains outside the verified matrix.
+- P3-A's identity-based switch-back policy is unchanged (AUD-P3A-01); P3-D owns the stress/epoch
+  decision.
