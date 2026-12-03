@@ -66,19 +66,23 @@ than hidden.
 
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
-| Pre-P3 baseline (`9b1e28c`) | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` | 192,430 | 4,872 | 4,547 |
+| Pre-P3 baseline (`9b1e28c`) | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` | 192,430 | 4,872 | 4,873 |
 | P3-A candidate | `2c130ab9264c6435bb6a6bbec12960d636d62e7e` | `EFF125B6D19DC549AD9C168473E3233A0C7A3EE21D8855EB41859C930799F285` | 199,845 | 5,024 | 5,025 |
 
 The pre-P3 negative-control file was extracted byte-exactly from the baseline blob (verified with
-`git hash-object --no-filters` = `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`, 187,558 LF bytes) to
-`%TEMP%\opencode\notebook-studio-pre-p3.html`.
+`git hash-object --no-filters` = `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`, 187,558 UTF-8 bytes in
+LF form, 4,872 LFs, no trailing newline) to `%TEMP%\opencode\notebook-studio-pre-p3.html`. Re-expanding
+it to CRLF reproduces the baseline working-tree identity exactly (192,430 bytes / SHA-256
+`A5CE0B98…`).
 
 ### 1.5 Tests added
 
 `tests/phase3-determinism.spec.js` — S4-01..S4-06, seven rows (S4-04 split into delete and clear),
 each on `file://` and loopback HTTP, Chromium and Firefox, fresh context, synthetic storage,
 `trackErrors(...).expectNone()`. S4-01 uses a forced real click for the deliberate same-cell overlap
-because the running button's pulse animation otherwise makes Playwright wait for stability.
+because the running button's pulse animation otherwise makes Playwright wait for stability; a second
+barrier cell returns only after both sandbox executions finished, so the count assertion cannot
+sample the gap between two pre-fix commits.
 
 #### 1.5.1 Determinism of the mid-run interactions (stability pass)
 
@@ -101,7 +105,7 @@ Fix (tests only, no assertion changed):
 
 | Row | Assertion |
 | --- | --- |
-| S4-01 | Same-cell re-run: only the newest generation's `SLOW` / `Out: SLOW-RESULT` and `[1]`. |
+| S4-01 | Same-cell re-run: only the newest generation's `SLOW` / `Out: SLOW-RESULT` and `[1]`; an ordered barrier cell returns only after both executions and commits `[2]`. |
 | S4-02 | Rerender mid-run via the between-cell adder: result lands once on the live cell, `[1]`. |
 | S4-03 | Tab switch mid-run: pending run discarded; nbB's cell untouched; switching back shows `[ ]` and no output. |
 | S4-04a | Delete the running cell: no output, and the next run gets `[1]` (no leaked count). |
@@ -117,8 +121,8 @@ Fix (tests only, no assertion changed):
 | Negative control, byte-exact pre-P3 app | **28/28 failed as required** (see §1.6.1) |
 | P2-B regression (`phase2b-js-isolation`) | **66/66 passed** (33 Chromium, 33 Firefox) |
 | P2-A regression (`phase2-security`, `phase2-qa-strengthening`) | **82/82 passed** (41 + 41) |
-| Full committed matrix | **410/410 passed** on attempt 3. Attempt 1: 401/410 (9 Firefox 60 s `waitForSelector` boot timeouts); attempt 2: 400/410 (10 of the same class). No assertion failure in either attempt; timeouts were never counted as passes. |
-| Stability (`--repeat-each=5`, P3-A) | **140/140 passed** (clean; no timeouts) |
+| Full committed matrix | **410/410 passed** on the final post-remediation spec (also 410/410 on the pre-remediation spec's third attempt). Earlier attempts: 401/410 (9 Firefox 60 s `waitForSelector` boot timeouts) and 400/410 (10 of the same class); no assertion failure in any attempt, and timeouts were never counted as passes. |
+| Stability (`--repeat-each=5`, P3-A) | **140/140** on the final post-remediation run (70 Chromium + 70 Firefox); the pre-remediation spec also reached 140/140 on its clean rerun. Attempt 1: 124/140, all Firefox — 10 QA-P2A-04 60 s boot timeouts and 6 QA-P2B-03 font-CDN `expectNone` noise; zero assertion/counter failures. |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **410 tests in 7 files** |
 | `node tests/check-inline-syntax.mjs` / spec parse / `git diff --check` | OK (inline script 156,663 chars; spec parse OK; diff check clean) |
@@ -130,8 +134,11 @@ tests/phase3-determinism.spec.js --project=chromium --project=firefox --reporter
 The helper printed the override banner in every worker, confirming every row targeted the pre-P3
 file (blob `df4aeb87…`, 187,558 LF bytes, extracted byte-exactly from `9b1e28c`).
 
-Result: **28/28 failed** — all seven rows failed on both browsers and both origins. Exact
-classification per row (identical across `file://`/HTTP and Chromium/Firefox):
+Result (post-remediation spec): **28/28 failed** — all seven rows failed on both browsers and both
+origins, with S4-01 failing 4/4 at `[1]` expected / `[2]` observed. The pre-remediation spec produced
+**27/28**: Chromium `file://` S4-01 sampled the gap between the two pre-fix commits and false-passed
+once (QA-P3A-01); the completion barrier in §1.9 removes that window. Exact classification per row
+(identical across `file://`/HTTP and Chromium/Firefox):
 
 | Row | Pre-fix failure | Observed symptom |
 | --- | --- | --- |
@@ -144,9 +151,9 @@ classification per row (identical across `file://`/HTTP and Chromium/Firefox):
 | S4-06 | duplicate id cross-write/count leak | nbB shows `[2]` instead of `[1]` |
 
 Every row is therefore non-vacuous. The control run did not modify the app file (it is a read-only
-copy in `%TEMP%`). After the fixture determinism change in §1.5.1 the control was re-run against the
-same byte-exact pre-P3 file: again **28/28 failed** with the identical per-row classification
-(counter leaks `[2]`, the edit case committing `[1]`, and the 60 s S4-02 prompt-poll timeout).
+copy in `%TEMP%`). After the S4-01 completion barrier (§1.9) the control was re-run against the same
+byte-exact pre-P3 file: **28/28 failed** with the identical per-row classification (counter leaks
+`[2]`, the edit case committing `[1]`, and the 60 s S4-02 prompt-poll timeout).
 
 ### 1.7 Residuals and limits (carried)
 
@@ -168,3 +175,31 @@ same byte-exact pre-P3 file: again **28/28 failed** with the identical per-row c
 The coder authored this record. Independent QA owns
 `docs/audit/Notebook_Studio_Phase3_QAQC.md`; the independent auditor owns
 `docs/audit/Notebook_Studio_Phase3_Auditor_Decision.md`. Neither report is created or edited here.
+
+### 1.9 QA remediation (QA-P3A-01, QA-P3A-02, QA-P3A-03)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase3_QAQC.md`) reviewed `bdf1d13` and returned
+**PASS WITH FINDINGS** with no application defect. This remediation is test/documentation only; the
+app blob is unchanged (`2c130ab9…`).
+
+- **QA-P3A-01 (Medium, test-side):** the pre-remediation S4-01 could false-pass the parallel
+  negative control. Pre-fix the first generation commits `[1]` before the second commits `[2]`, and
+  `waitPromptLeaveRunning` could return in that ~0.8 s window. QA observed 27/28 (Chromium `file://`
+  S4-01 passed; a targeted repeat failed 6/6). Fix: S4-01 now seeds a second barrier cell
+  (`TWO_RUNS_BARRIER`) that returns only after both sandbox executions have finished
+  (`nbVars.__p3aRuns` reaches 2); its result is posted after both run results, so the host has
+  processed both completions before the assertion reads the counter. The original assertions are
+  unchanged; the barrier cell additionally asserts the next count (`[2]`). Post-fix: S4-01 4/4,
+  matrix 28/28, control 28/28 failed.
+- **QA-P3A-02 (Low, docs):** the baseline line count is corrected to 4,873 (4,872 CRLF pairs plus the
+  unterminated final line); the LF-form size is 187,558 UTF-8 bytes, and re-expanding the blob to
+  CRLF reproduces the recorded 192,430 bytes / SHA-256 `A5CE0B98…`. The pre-remediation 27/28
+  control observation and the post-fix 28/28 are both recorded in §1.6.1.
+- **QA-P3A-03 (Informational):** the stability figure is recorded as attempt-level: attempt 1
+  124/140 (10 Firefox 60 s boot timeouts, 6 Firefox font-CDN `expectNone` noise, zero
+  assertion/counter failures); attempt 2 (pre-remediation) and the final post-remediation run were
+  both 140/140.
+
+Post-remediation evidence (same app blob): S4-01 4/4; matrix 28/28; negative control 28/28 failed;
+stability 140/140; full matrix 410/410; rollback 2/2; `--list` 410 tests in 7 files; inline syntax
+156,663 chars; spec parse and `git diff --check` clean.

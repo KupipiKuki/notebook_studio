@@ -26,6 +26,7 @@ const SLOW_MS = 4000;
 
 const SLOW = [
   'await new Promise(function(r) { setTimeout(r, ' + SLOW_MS + '); });',
+  'nbVars.__p3aRuns = (nbVars.__p3aRuns || 0) + 1;',
   'nbVars.__p3aDone = true;',
   "console.log('SLOW');",
   "return 'SLOW-RESULT';",
@@ -61,6 +62,17 @@ function release(returnExpr) {
     'return ' + returnExpr + ';',
   ].join('\n');
 }
+
+// Follow-up cell for the same-cell overlap: it returns only after both
+// overlapping executions have finished in the sandbox. The port delivers the
+// two run results before this cell's result, so the host has processed both
+// completions — and therefore any count bump — before the assertion reads it.
+const TWO_RUNS_BARRIER = [
+  'while ((nbVars.__p3aRuns || 0) < 2) {',
+  '  await new Promise(function(r) { setTimeout(r, 20); });',
+  '}',
+  "return 'BARRIER';",
+].join('\n');
 
 // --- Synthetic fixtures ------------------------------------------------------
 
@@ -143,7 +155,10 @@ for (const origin of ORIGINS) {
     // ---------------------------------------------------------------
     test('S4-01 N06: same-cell re-run commits only the newest generation', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
-      await openWorkspace(page, appUrl, workspace([cell('r1', 'javascript', SLOW)]));
+      await openWorkspace(page, appUrl, workspace([
+        cell('r1', 'javascript', SLOW),
+        cell('r2', 'javascript', TWO_RUNS_BARRIER),
+      ]));
 
       const prompt = cellPrompt(page, 0);
       await h.runCell(page, 0);
@@ -153,10 +168,16 @@ for (const origin of ORIGINS) {
       // Force keeps the deliberate same-cell overlap; the app still receives a
       // real click event on the real button.
       await cellCard(page, 0).locator('.cell-run-btn').click({ force: true });
-      await waitPromptLeaveRunning(prompt);
+
+      // The barrier returns only after both executions finished, and its result
+      // is posted after both run results, so the count cannot be sampled in the
+      // gap between two pre-fix commits.
+      await runCellAndWait(page, 1);
 
       expect(await prompt.textContent()).toBe('[1]');
       expect(await cellOutputLines(page, 0)).toEqual(['SLOW', 'Out: SLOW-RESULT']);
+      expect(await cellPrompt(page, 1).textContent()).toBe('[2]');
+      expect(await cellOutputLines(page, 1)).toEqual(['Out: BARRIER']);
       mon.expectNone();
     });
 
