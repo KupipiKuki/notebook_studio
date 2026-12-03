@@ -453,3 +453,112 @@ specified and are independently falsified where the suite is sensitive. QA-P3C-0
 line not asserted), QA-P3C-02 (CDN console-error evidence flake) and QA-P3C-03 (Stop affordance/idle
 key not asserted) are non-blocking test/evidence items; no application defect was found. Gate G3
 remains undeclared.
+
+---
+
+## 16. Addendum - QA-P3C-01/02/03 remediation re-verification (`583a63e`, December 3, 2026)
+
+**Amended verdict: PASS WITH FINDINGS.** QA-P3C-01 and QA-P3C-02 are closed by independent evidence.
+QA-P3C-03 is **partially closed**: the Stop label/title assertions are meaningful and catch a
+static-label regression, but the new idle Shift+F5 assertion checks only prompt text and still passes
+when the `&& runAllState` guard is removed from the keydown handler. The application remains
+byte-identical and has no defect; the remaining item is test sensitivity. Gate G3 remains
+undeclared.
+
+### 16.1 Commit, scope and identity
+
+`583a63e` ("Phase 3 P3-C QA remediation: single error line, Stop label, idle Shift+F5
+(QA-P3C-01/02/03)") changes only:
+
+- `tests/phase3-c-run-all.spec.js` (+16 lines, 9 new `expect` calls: S4-17 4, S4-18 3, S4-19 2);
+- `docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md` (§3.8 and status wording);
+- `docs/remediation/Notebook_Studio_Cycle_Log.md` (one remediation section).
+
+`git diff 17f48cf..583a63e -- scripts/notebook-studio.html` is empty; `git diff
+97d8753..583a63e -- scripts/notebook-studio.html` is empty. The app is byte-identical:
+blob `1ac6fd30a37f003dc9231433c1147ec84534436d`, SHA-256
+`5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8`, 205,218 bytes, 5,152 CRLF
+pairs, 5,153 lines. Control copy unchanged (`cbccf97a...`, 196,406 LF bytes); rollback fixture
+unchanged (`d0dddc01...`); `NB_APP_PATH` unset; tracked tree clean; `git diff --check` exit 0.
+
+The new assertions are at `tests/phase3-c-run-all.spec.js:195-203` (Stop label/title, then restore),
+`:241-243` (exactly one `.output-line.output-error` per failing JSON/YAML/Markdown cell) and
+`:267-269` (idle Shift+F5, prompts unchanged). No `.skip`, `.only`, `test.fixme`, retry or
+`waitForTimeout` was added; the spec still has seven rows and 45 `expect` calls.
+
+### 16.2 Evidence (fresh, `--workers=4`)
+
+| Check | Result |
+| --- | --- |
+| Fixed app P3-C matrix | **28/28 passed** (30.7 s): Chromium 14, Firefox 14; 14 `file`, 14 `http` |
+| Duplicate-append mutant, S4-18 | **4/4 failed** (`Expected: 1`, `Received: 2`) on Chromium/Firefox x `file`/`http` |
+| S4-17 on fixed app | **4/4 passed** |
+| Static-label mutant, S4-17 | **4/4 failed** (`Expected: "Stop"`, `Received: "Run All"`) |
+| S4-19 on fixed app | **4/4 passed** |
+| Idle-hijack mutant (guard removed), S4-19 | **4/4 passed** (survivor) |
+| Idle-toast mutant (unguarded keydown), S4-19 | **4/4 passed** (survivor) |
+| Negative control, byte-exact pre-P3-C app | **28/28 failed**; S4-17 4/4 fails earlier at the Stop label, the other 24 at the summary toast |
+| Stability, P3-C `--repeat-each=5` | **140/140 passed** (5.2 min) |
+| Rollback | **2/2 passed** |
+| `--list` | **462 tests in 9 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (162,038 chars) / OK / clean |
+
+The full 462-test matrix was **not repeated in this focused pass**. The application blob is
+unchanged and the prior full run in section 8 was 462/462; the only changed tests are the P3-C rows,
+now covered by 28/28 and 140/140. The coder's record claims 462/462; that claim is consistent with
+the prior independent run.
+
+### 16.3 QA-P3C-01 - CLOSED
+
+S4-18 now counts exactly one `.output-line.output-error` in each of the three failing cells in
+addition to the existing message text. My previously used duplicate-append mutant (blob
+`77b85d91d265e205f40d5fa5cd17175132472c82`, unchanged candidate with the `__rendered` guard
+removed) now fails **4/4** with the exact expected/observed counts `1 / 2`. The fixed candidate
+passes 4/4 with counts 1/1/1 (and the prior probe remains valid: candidate 1 line, mutant 2). This
+closes the missing "shows its error once" assertion.
+
+### 16.4 QA-P3C-02 - CLOSED
+
+The record section 3.8 and the cycle-log remediation section now name the finding, the CDN socket
+error class (`ERR_SOCKET_NOT_CONNECTED`/`ERR_CONNECTION_CLOSED`), the 27/28 attempt history with all
+behavioural assertions passing, and the rule that noise/timeouts are never counted as passes. That
+matches the finding's recommendation at the attempt/error-class level; the exact per-row history
+remains in sections 8-11 of this report. The fixed matrix was clean this pass (28/28) and stability
+was 140/140; no new flake is being counted as a pass. This closes the documentation/evidence
+finding.
+
+### 16.5 QA-P3C-03 - PARTIALLY CLOSED (idle assertion remains open; Informational)
+
+The Stop label/title half is closed. S4-17 passes 4/4 on the candidate and a static-label mutant
+(blob `2d49b1bcaaf0631171ef54ecb3d9addfd04fa3df`; `setRunAllButton` always leaves `Run All` and the
+original title) fails 4/4 with `Expected: "Stop" / Received: "Run All"`. The restore assertions
+also run after the summary.
+
+The idle half is **not** locked. S4-19 presses Shift+F5 after the cancelled batch and asserts only
+that the two prompts are unchanged. That is true even when the keydown handler no longer checks
+`runAllState`. A minimal mutant with `&& runAllState` removed (blob
+`bccbcc3237cdbc52687fea091cf29591570538b9`; no other change) passes S4-19 **4/4**. A direct probe on
+that mutant shows the idle synthetic keydown has `defaultPrevented: true` and dispatch returns
+false, while the candidate has `defaultPrevented: false`. A more explicit idle-toast mutant (blob
+`8607997e446fc30dcf635ff9917eaa3179b0bbf3`) also passes S4-19 4/4. The candidate's real idle
+Shift+F5 probe shows one page load, a surviving in-page marker, unchanged prompts/toast and
+`defaultPrevented: false`, so the app is correct; the test would not catch the guard removal that
+the original finding named ("started hijacking Shift+F5 outside a batch").
+
+**Recommendation (test-only):** in addition to the prompt assertions, dispatch a synthetic idle
+`keydown` and assert `defaultPrevented === false` (or assert that no idle toast appears), as
+originally suggested. The existing active-path assertions should remain. No application change is
+required.
+
+### 16.6 Record/cycle-log wording and repository state
+
+The record and cycle log accurately state the duplicate-mutant result (`4/4`, `Expected 1 /
+Received 2`), the attempt-level CDN noise and the label/restore assertions. Their "idle Shift+F5 is a
+no-op" wording matches the prompt-only assertion; it should not be read as proof of
+`defaultPrevented === false`, which the new test does not check.
+
+After this pass: HEAD `583a63e627e09289eb9597bdf6820aa6c5a89f0d`, `origin/wp/phase1`
+`9b1e28cd159b90678c85aa166c7423e95d79dabf`, branch `wp/phase1`; app identity above; working tree
+clean; nothing pushed, merged, reset, cleaned, stashed or switched. The only repository addition in
+this pass is this addendum; app, tests, handoff, record, cycle log, prior reports and rollback
+fixture are unmodified.
