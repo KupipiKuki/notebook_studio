@@ -1,0 +1,170 @@
+# Notebook Studio — Phase 3 implementation record
+
+Status: **P3-A implemented; independent QA/QC and auditor decision pending.** This record is
+append-only per batch. The binding specification is
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` (committed as `b3a6d79` on `wp/phase1`).
+
+Baseline for P3-A: `9b1e28c` (Phase 2 complete, Gate G2 declared). Governing plan:
+`notebook_studio_remediation_plan.md` §6 and Gate G3. This record does not modify the plan.
+
+## 1. Batch P3-A — per-cell identity and run generations (N06)
+
+### 1.1 Scope
+
+Plan §6 bullet 1: introduce per-cell run generations and stable notebook/cell identity checks;
+prevent old results from overwriting newer output after edits, switches, rerenders or deletes.
+The handoff §4 design is implemented as specified; no P3-B..P3-F behavior is claimed here.
+
+### 1.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `createCell` | Adds transient `__runGen`, `__runState`, `__runNotebookId`, `__runSource`. `toPersistedCell` still copies an allowlist, so none of these fields reach storage or exports. |
+| `promptTextFor` | New helper deriving `[*]` / `[!]` / `[n]` / `[ ]` from transient state, so a rerender cannot resurrect an old count over a running/failed cell. |
+| `createOutputContext` | Optional `isLive` ownership predicate. Blocks are still collected, but a run that no longer owns the cell cannot paint into it. Exposes `outputEl` so `commitRun` can distinguish a real rerender from the normal case. |
+| `runCell` | Allocates a monotonic per-cell generation, records notebook/source, sets durable running state, captures the outcome instead of writing unconditionally, and returns `{ ok, stale, reason, error }`. |
+| `commitRun` | New commit gate: drops superseded, view-changed (notebook/instance/cell membership) and edited-source completions; increments the global counter only for a committed current success; writes failure as durable `[!]`; replays blocks into the live output element after a mid-run rerender; saves/refreshes the inspector only for a committed current run. |
+| `renderCells` | Explicit teardown of the previous render (CodeMirror `off('change')` + wrapper removal) before clearing; durable running/failed prompt and button state; no stale time badge while running; restores `outputModel` only when the cell is not running. |
+| Cell Clear Output | Invalidates any in-flight run (`__runGen++`, state null), clears output/count/badge/running class; the global counter is unchanged. |
+| Clear All Outputs | Same invalidation for every cell in the active notebook. |
+
+No change to output formatting, Markdown sanitization, HTML/CSS preview builders, exports, storage
+keys/schema, Studio Bus, or the single P2-B JS runner frame.
+
+### 1.3 Behavior and compatibility notes
+
+- A run that is re-run, edited, switched away from, deleted or cleared is stale. It writes no
+  output, prompt, count, error-log entry, save or inspector refresh. If the live cell is still the
+  same instance (the edit case), output painted before ownership was lost is cleared at settle time.
+- `[*]` and `[!]` now survive a rerender; a failed cell no longer displays its previous `[n]`.
+- The global execution counter advances only for a committed current success. A discarded run
+  consumes no count; per-cell Run ignores `runCell`'s return value, while run-all will consume it in
+  P3-C.
+- A structural rerender during a run keeps the run alive and replays the committed blocks into the
+  new output element (the cell object and source are unchanged).
+- Clear Output/All invalidates in-flight runs instead of letting them repopulate cleared cells.
+- `lastExecutionTime` remains a transient legacy field; Clear still clears the visible badge without
+  rewriting that field.
+
+#### 1.3.1 Pre-QA regression found by the required P2-A/P2-B matrix (fixed)
+
+The first post-change regression run (P2-B 62/66, P2-A 62/82, full 386/410) failed every row that
+asserts a **live HTML preview iframe** (`.html-preview-frame` count 0; output showed the restore
+placeholder text "HTML preview not restored"). Root cause: `commitRun`'s rerender detection compared
+`currentInst.outputEl !== ctx.outputEl`, but `createOutputContext` did not expose `outputEl`, so the
+comparison was always true and every committed run replayed its blocks through
+`renderOutputBlocks(..., false)` — where the `html` block type renders the not-restored placeholder.
+All other block types ignore `live`, and the P3-A rows use JavaScript cells, so neither the new spec
+nor the JS assertions could catch it.
+
+Fix: expose the captured element as `ctx.outputEl` (one field on the internal context object); no
+other behavior change. The replay now runs only when a structural rerender really replaced the
+output host. The full evidence chain is re-run after the fix; the regression is recorded here rather
+than hidden.
+
+### 1.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P3 baseline (`9b1e28c`) | `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63` | `A5CE0B98AB56A94A2B7F3218B91CB3EBFCC42D1F9EB7627BA2DB47F9FB772225` | 192,430 | 4,872 | 4,547 |
+| P3-A candidate | `2c130ab9264c6435bb6a6bbec12960d636d62e7e` | `EFF125B6D19DC549AD9C168473E3233A0C7A3EE21D8855EB41859C930799F285` | 199,845 | 5,024 | 5,025 |
+
+The pre-P3 negative-control file was extracted byte-exactly from the baseline blob (verified with
+`git hash-object --no-filters` = `df4aeb870b9f6d2ca022d9f9ae83cf7a48280d63`, 187,558 LF bytes) to
+`%TEMP%\opencode\notebook-studio-pre-p3.html`.
+
+### 1.5 Tests added
+
+`tests/phase3-determinism.spec.js` — S4-01..S4-06, seven rows (S4-04 split into delete and clear),
+each on `file://` and loopback HTTP, Chromium and Firefox, fresh context, synthetic storage,
+`trackErrors(...).expectNone()`. S4-01 uses a forced real click for the deliberate same-cell overlap
+because the running button's pulse animation otherwise makes Playwright wait for stability.
+
+#### 1.5.1 Determinism of the mid-run interactions (stability pass)
+
+The first stability attempt (`--repeat-each=5`) produced two Firefox failures where a counter read
+`[2]` instead of `[1]`. Diagnosis: with an 800 ms slow cell, a switch/delete/clear issued under
+parallel load could arrive *after* the run had legitimately completed, so the run correctly
+committed, consumed `[1]`, and the follow-up run became `[2]`. The app was right; the fixture
+assumed the interaction always beat the clock.
+
+Fix (tests only, no assertion changed):
+
+- S4-03/S4-04a/S4-04b/S4-06 use a **release-gated** cell (`GATED`): it stays pending until a
+  follow-up cell sets `nbVars.__p3aRelease`, then records `nbVars.__p3aDone` and returns. The
+  follow-up cell (`release(...)`) sets the flag, waits for `__p3aDone`, and only then returns, so
+  the host processes the stale completion strictly before the follow-up result — deterministic
+  ordering with no fixed sleeps and no counter change.
+- S4-01/S4-02/S4-05, which must overlap a run with no follow-up, use a 4 s cell instead of 800 ms;
+  the interaction is still issued immediately after the `[*]` poll, now with a wide margin inside
+  the 120 s budget.
+
+| Row | Assertion |
+| --- | --- |
+| S4-01 | Same-cell re-run: only the newest generation's `SLOW` / `Out: SLOW-RESULT` and `[1]`. |
+| S4-02 | Rerender mid-run via the between-cell adder: result lands once on the live cell, `[1]`. |
+| S4-03 | Tab switch mid-run: pending run discarded; nbB's cell untouched; switching back shows `[ ]` and no output. |
+| S4-04a | Delete the running cell: no output, and the next run gets `[1]` (no leaked count). |
+| S4-04b | Clear Output mid-run: no repopulation; the ordered follow-up run gets `[1]`. |
+| S4-05 | Edit mid-run: stale `OLD` discarded (`[ ]`), then the edited cell commits `NEW` / `[1]`. |
+| S4-06 | Duplicate `dup` ids across notebooks: pending nbA run cannot write nbB or consume its count; nbB gets `[1]`, nbA later `[2]`. |
+
+### 1.6 Evidence (P3-A)
+
+| Check | Result |
+| --- | --- |
+| P3-A matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox) |
+| Negative control, byte-exact pre-P3 app | **28/28 failed as required** (see §1.6.1) |
+| P2-B regression (`phase2b-js-isolation`) | **66/66 passed** (33 Chromium, 33 Firefox) |
+| P2-A regression (`phase2-security`, `phase2-qa-strengthening`) | **82/82 passed** (41 + 41) |
+| Full committed matrix | **410/410 passed** on attempt 3. Attempt 1: 401/410 (9 Firefox 60 s `waitForSelector` boot timeouts); attempt 2: 400/410 (10 of the same class). No assertion failure in either attempt; timeouts were never counted as passes. |
+| Stability (`--repeat-each=5`, P3-A) | **140/140 passed** (clean; no timeouts) |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **410 tests in 7 files** |
+| `node tests/check-inline-syntax.mjs` / spec parse / `git diff --check` | OK (inline script 156,663 chars; spec parse OK; diff check clean) |
+
+#### 1.6.1 Negative control (required, §8 of the handoff)
+
+Command: `NB_APP_PATH=%TEMP%\opencode\notebook-studio-pre-p3.html npx playwright test
+tests/phase3-determinism.spec.js --project=chromium --project=firefox --reporter=list`.
+The helper printed the override banner in every worker, confirming every row targeted the pre-P3
+file (blob `df4aeb87…`, 187,558 LF bytes, extracted byte-exactly from `9b1e28c`).
+
+Result: **28/28 failed** — all seven rows failed on both browsers and both origins. Exact
+classification per row (identical across `file://`/HTTP and Chromium/Firefox):
+
+| Row | Pre-fix failure | Observed symptom |
+| --- | --- | --- |
+| S4-01 | both generations commit | prompt `[2]`, duplicate output/count |
+| S4-02 | result lost with the detached DOM | re-rendered prompt stays `[ ]`; 60 s prompt poll times out (no fixed sleep added) |
+| S4-03 | stale run leaks a counter increment | nbB release run shows `[2]` instead of `[1]` |
+| S4-04a | deleted run still consumes a count | remaining cell shows `[2]` instead of `[1]` |
+| S4-04b | cleared run still consumes a count | follow-up cell shows `[2]` instead of `[1]` |
+| S4-05 | stale result commits under edited source | prompt `[1]` with `OLD` output |
+| S4-06 | duplicate id cross-write/count leak | nbB shows `[2]` instead of `[1]` |
+
+Every row is therefore non-vacuous. The control run did not modify the app file (it is a read-only
+copy in `%TEMP%`). After the fixture determinism change in §1.5.1 the control was re-run against the
+same byte-exact pre-P3 file: again **28/28 failed** with the identical per-row classification
+(counter leaks `[2]`, the edit case committing `[1]`, and the 60 s S4-02 prompt-poll timeout).
+
+### 1.7 Residuals and limits (carried)
+
+- P3-B (Pyodide serialization/stream attribution/inspector), P3-C (run-all policy/keyboard),
+  P3-D (full lifecycle/retention measurement), P3-E (SQL scope/timeouts) and P3-F (static
+  guards/docs package) remain unimplemented.
+- Python stdout/stderr still uses one global sink; concurrent Python attribution is not claimed.
+- Run-all still iterates the live array and reports unconditional success until P3-C.
+- No execution timeout/cancellation yet; Python/SQL output remains unbounded.
+- P3-F static-guard candidate: pin the live-HTML-preview commit path (the §1.3.1 regression) so a
+  future change to the commit/replay logic cannot silently degrade previews to the restore
+  placeholder. The P2-A/P2-B HTML rows are the current guard; P3-D/P3-F will re-measure preview
+  iframe churn.
+- WebKit, real Pyodide/matplotlib, real sql.js edges, native pickers and true CDN-outage behavior
+  remain outside the verified matrix, as recorded for Phase 2.
+
+### 1.8 Report authorship
+
+The coder authored this record. Independent QA owns
+`docs/audit/Notebook_Studio_Phase3_QAQC.md`; the independent auditor owns
+`docs/audit/Notebook_Studio_Phase3_Auditor_Decision.md`. Neither report is created or edited here.

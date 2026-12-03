@@ -1775,18 +1775,29 @@
    * Streaming/structured output collector for one Run. Producers push blocks
    * they build from their own data; every block is rendered immediately.
    */
-  function createOutputContext(outputEl, inst) {
+  function createOutputContext(outputEl, inst, isLive) {
     const blocks = [];
+    // P3-A (N06): a superseded/edited/view-changed run still collects its
+    // blocks, but must never paint them into a cell it no longer owns. The
+    // guard is evaluated at every write because the run can outlive its
+    // ownership (re-run, edit, switch, delete, clear).
+    const canRender = function() {
+      if (typeof isLive !== 'function') return true;
+      try { return isLive() === true; } catch (e) { return false; }
+    };
     return {
       blocks: blocks,
+      // The element this context streams into. commitRun compares it with the
+      // live instance to detect a rerender that replaced the output host.
+      outputEl: outputEl,
       append: function(text, tone) {
         const block = { type: 'line', text: String(text), tone: validTone(tone) };
         blocks.push(block);
-        renderOutputBlock(outputEl, block, inst, true);
+        if (canRender()) renderOutputBlock(outputEl, block, inst, true);
       },
       add: function(block) {
         blocks.push(block);
-        renderOutputBlock(outputEl, block, inst, true);
+        if (canRender()) renderOutputBlock(outputEl, block, inst, true);
       }
     };
   }
@@ -2095,8 +2106,25 @@
       outputModel: null,
       executionCount: null,
       lastExecutionTime: null,
-      isEditingMd: false
+      isEditingMd: false,
+      // Phase 3 P3-A: transient run attribution state. toPersistedCell copies
+      // an allowlist, so none of these fields reach storage or exports.
+      __runGen: 0,
+      __runState: null,
+      __runNotebookId: null,
+      __runSource: null
     };
+  }
+
+  /**
+   * P3-A (N06): derive the visible prompt from durable transient state so a
+   * rerender cannot resurrect a previous count over a running/failed cell.
+   */
+  function promptTextFor(cell) {
+    if (!cell) return '[ ]';
+    if (cell.__runState === 'running') return '[*]';
+    if (cell.__runState === 'failed') return '[!]';
+    return cell.executionCount ? '[' + cell.executionCount + ']' : '[ ]';
   }
 
   /**
@@ -2755,6 +2783,21 @@
   // --------------------------------------------------------------------------
   function renderCells() {
     const container = document.getElementById('cellsList');
+
+    // P3-A (N06): explicit teardown of the previous render before its host DOM
+    // is discarded. The instance map is the only owner of each CodeMirror
+    // instance; detach its wrapper and change handler so a rerender cannot
+    // retain editors or their listeners. In-flight runs keep their own
+    // references and are discarded by the generation/identity guard.
+    cellInstances.forEach(function(inst) {
+      if (!inst || !inst.editor) return;
+      try {
+        if (inst.changeHandler) inst.editor.off('change', inst.changeHandler);
+        const wrapper = inst.editor.getWrapperElement();
+        if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+      } catch (e) { /* teardown must never block a render */ }
+    });
+
     container.innerHTML = '';
     cellInstances.clear();
 
@@ -2765,12 +2808,17 @@
       const cellCard = document.createElement('div');
       cellCard.className = 'notebook-cell';
       cellCard.dataset.cellId = cell.id;
+      cellCard.dataset.runState = cell.__runState === 'running'
+        ? 'running'
+        : (cell.__runState === 'failed' ? 'failed' : 'idle');
 
       const header = document.createElement('div');
       header.className = 'cell-header';
 
-      const promptText = cell.executionCount ? '[' + cell.executionCount + ']' : '[ ]';
-      const timeBadgeText = cell.lastExecutionTime !== null ? cell.lastExecutionTime + 'ms' : '';
+      const promptText = promptTextFor(cell);
+      const timeBadgeText = cell.__runState === 'running'
+        ? ''
+        : (cell.lastExecutionTime !== null ? cell.lastExecutionTime + 'ms' : '');
 
       // P2-B (N01): JS cells carry a visible sandbox badge and an
       // isolated-run tooltip. No confirmation dialog — clicking Run (or Run
@@ -2845,16 +2893,18 @@
         }
       });
 
-      cm.on('change', function() {
+      const changeHandler = function() {
         recordChange();
-      });
+      };
+      cm.on('change', changeHandler);
 
       cellInstances.set(cell.id, {
         editor: cm,
         card: cellCard,
         outputEl: outputBox,
         headerEl: header,
-        cellData: cell
+        cellData: cell,
+        changeHandler: changeHandler
       });
 
       // N03: typed output restore — rebuild the output from the transient
@@ -2866,6 +2916,7 @@
       }
 
       const runBtn = header.querySelector('.cell-run-btn');
+      if (cell.__runState === 'running') runBtn.classList.add('running');
       runBtn.onclick = function() { runCell(cell.id); };
 
       const langSelect = header.querySelector('.cell-lang-select');
@@ -2907,11 +2958,18 @@
           } else if (action === 'copy') {
             navigator.clipboard.writeText(cm.getValue()).then(function() { showToast('Cell code copied to clipboard'); });
           } else if (action === 'clear-output') {
+            // P3-A (N06): invalidate any in-flight run for this cell before
+            // clearing; a late completion must not repopulate the output.
+            cell.__runGen = (cell.__runGen || 0) + 1;
+            cell.__runState = null;
             outputBox.innerHTML = '';
             cell.outputModel = null;
             cell.executionCount = null;
             header.querySelector('.cell-prompt').textContent = '[ ]';
             header.querySelector('.cell-time-badge').textContent = '';
+            const clearRunBtn = header.querySelector('.cell-run-btn');
+            if (clearRunBtn) clearRunBtn.classList.remove('running');
+            cellCard.dataset.runState = 'idle';
             recordChange();
           } else if (action === 'delete') {
             deleteCell(cell.id);
@@ -3032,27 +3090,49 @@
   // --------------------------------------------------------------------------
   async function runCell(cellId) {
     const inst = cellInstances.get(cellId);
-    if (!inst) return;
+    if (!inst) return { ok: false, stale: false, reason: 'no-instance' };
 
-    const editor = inst.editor;
-    const outputEl = inst.outputEl;
-    const headerEl = inst.headerEl;
     const cellData = inst.cellData;
-
+    const editor = inst.editor;
     const code = editor.getValue();
     const lang = cellData.language;
+    const nb = getActiveNotebook();
+    const notebookId = nb ? nb.id : null;
 
-    const runBtn = headerEl.querySelector('.cell-run-btn');
-    const promptEl = headerEl.querySelector('.cell-prompt');
-    const timeBadgeEl = headerEl.querySelector('.cell-time-badge');
+    // P3-A (N06): every run owns a monotonic generation for its cell. Only the
+    // newest generation may commit a result; older completions are dropped.
+    const myGen = (cellData.__runGen || 0) + 1;
+    cellData.__runGen = myGen;
+    cellData.__runNotebookId = notebookId;
+    cellData.__runSource = code;
+    cellData.__runState = 'running';
+    cellData.outputModel = null;
+
+    const runBtn = inst.headerEl.querySelector('.cell-run-btn');
+    const promptEl = inst.headerEl.querySelector('.cell-prompt');
+    const timeBadgeEl = inst.headerEl.querySelector('.cell-time-badge');
 
     runBtn.classList.add('running');
     promptEl.textContent = '[*]';
-    outputEl.innerHTML = '';
+    timeBadgeEl.textContent = '';
+    inst.card.dataset.runState = 'running';
+    inst.outputEl.innerHTML = '';
 
-    const ctx = createOutputContext(outputEl, inst);
+    // Ownership guard for every streamed write: generation, notebook, live
+    // instance identity and unchanged source must all still hold.
+    const isLive = function() {
+      if (cellData.__runGen !== myGen) return false;
+      const active = getActiveNotebook();
+      if (!active || active.id !== notebookId) return false;
+      const live = cellInstances.get(cellData.id);
+      if (!live || live.cellData !== cellData) return false;
+      if (live.editor && live.editor.getValue() !== code) return false;
+      return true;
+    };
+    const ctx = createOutputContext(inst.outputEl, inst, isLive);
 
     const startTime = performance.now();
+    let error = null;
 
     try {
       if (lang === 'python') {
@@ -3072,31 +3152,96 @@
       } else if (lang === 'sql') {
         await executeSql(code, ctx);
       }
+    } catch (err) {
+      error = err;
+    }
 
-      const elapsed = Math.round(performance.now() - startTime);
+    return commitRun(cellData, myGen, notebookId, ctx, code, lang, startTime, error);
+  }
+
+  /**
+   * P3-A (N06): commit a completed run only if it still owns the cell.
+   *
+   * A run is stale when a newer generation started, when the cell no longer
+   * belongs to the notebook that started the run, when the rendered instance
+   * changed (rerender/switch/delete), or when the source was edited while the
+   * run was pending. Stale completions write nothing: no output, prompt,
+   * counter, error log, save or inspector refresh.
+   */
+  function commitRun(cellData, myGen, notebookId, ctx, sourceAtStart, lang, startTime, error) {
+    if (cellData.__runGen !== myGen) {
+      return { ok: false, stale: true, reason: 'superseded' };
+    }
+
+    const nb = getActiveNotebook();
+    const currentInst = cellInstances.get(cellData.id);
+    const sameNotebook = !!nb && nb.id === notebookId;
+    const stillPresent = sameNotebook && nb.cells.indexOf(cellData) !== -1;
+    const sameInstance = !!currentInst && currentInst.cellData === cellData;
+    const currentSource = currentInst && currentInst.editor
+      ? currentInst.editor.getValue()
+      : (cellData.content || '');
+
+    if (!stillPresent || !sameInstance || currentSource !== sourceAtStart) {
+      cellData.__runState = null;
+      // Only touch the UI when the live instance is this very cell object. A
+      // duplicate id in another notebook resolves to a different instance and
+      // must never be repainted by this run.
+      if (sameInstance) {
+        // Output painted before the run lost ownership (e.g. the source was
+        // edited mid-run) must not survive under the new state.
+        currentInst.outputEl.innerHTML = '';
+        const staleBtn = currentInst.headerEl.querySelector('.cell-run-btn');
+        if (staleBtn) staleBtn.classList.remove('running');
+        currentInst.card.dataset.runState = 'idle';
+        const stalePrompt = currentInst.headerEl.querySelector('.cell-prompt');
+        if (stalePrompt) stalePrompt.textContent = promptTextFor(cellData);
+      }
+      return {
+        ok: false,
+        stale: true,
+        reason: (!stillPresent || !sameInstance) ? 'view-changed' : 'edited'
+      };
+    }
+
+    const elapsed = Math.round(performance.now() - startTime);
+    const runBtn = currentInst.headerEl.querySelector('.cell-run-btn');
+    const promptEl = currentInst.headerEl.querySelector('.cell-prompt');
+    const timeBadgeEl = currentInst.headerEl.querySelector('.cell-time-badge');
+
+    if (error) {
+      const errorMsg = error && error.message ? error.message : String(error);
+      cellData.__runState = 'failed';
+      timeBadgeEl.textContent = elapsed + 'ms';
+      promptEl.textContent = '[!]';
+      ctx.append(errorMsg, 'error');
+      cellData.outputModel = { blocks: ctx.blocks };
+      logError(lang.toUpperCase(), errorMsg, sourceAtStart.slice(0, 100));
+    } else {
       cellExecCounter++;
       cellData.executionCount = cellExecCounter;
       cellData.lastExecutionTime = elapsed;
+      cellData.__runState = null;
       // N03: transient structured render record — never serialized to
       // storage/exports (toPersistedCell drops it).
       cellData.outputModel = { blocks: ctx.blocks };
-
       promptEl.textContent = '[' + cellExecCounter + ']';
       timeBadgeEl.textContent = elapsed + 'ms';
-    } catch (err) {
-      const elapsed = Math.round(performance.now() - startTime);
-      timeBadgeEl.textContent = elapsed + 'ms';
-      promptEl.textContent = '[!]';
-
-      const errorMsg = err && err.message ? err.message : String(err);
-      ctx.append(errorMsg, 'error');
-      cellData.outputModel = { blocks: ctx.blocks };
-      logError(lang.toUpperCase(), errorMsg, code.slice(0, 100));
-    } finally {
-      runBtn.classList.remove('running');
-      saveState();
-      updateVariableInspector();
     }
+
+    if (runBtn) runBtn.classList.remove('running');
+    currentInst.card.dataset.runState = error ? 'failed' : 'idle';
+
+    // A structural rerender during the run replaced the output element; replay
+    // the committed blocks into the live element instead of losing them.
+    if (currentInst.outputEl !== ctx.outputEl) {
+      renderOutputBlocks(currentInst.outputEl, ctx.blocks, currentInst, false);
+    }
+
+    saveState();
+    updateVariableInspector();
+
+    return { ok: !error, stale: false, error: error || null };
   }
 
   async function executePython(code, ctx) {
@@ -3758,11 +3903,18 @@
     const nb = getActiveNotebook();
     if (!nb) return;
     nb.cells.forEach(function(cell) {
+      // P3-A (N06): invalidate every in-flight run in this notebook before
+      // clearing, so no completion can repopulate a cleared cell.
+      cell.__runGen = (cell.__runGen || 0) + 1;
+      cell.__runState = null;
       const inst = cellInstances.get(cell.id);
       if (inst) {
         inst.outputEl.innerHTML = '';
         inst.headerEl.querySelector('.cell-prompt').textContent = '[ ]';
         inst.headerEl.querySelector('.cell-time-badge').textContent = '';
+        const clearBtn = inst.headerEl.querySelector('.cell-run-btn');
+        if (clearBtn) clearBtn.classList.remove('running');
+        inst.card.dataset.runState = 'idle';
       }
       cell.outputModel = null;
       cell.executionCount = null;
