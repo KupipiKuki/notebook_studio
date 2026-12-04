@@ -366,3 +366,98 @@ evidence exist. This report is a P4-B decision, not a Gate G4 declaration.
   modified; nothing was pushed, merged, reset, cleaned, stashed or switched.
 
 **P4-B: PASS (approved with non-blocking findings AUD-P4B-01..04). Gate G4: NOT DECLARED.**
+
+---
+
+## Addendum (2026-12-04) — AUD-P4B-01/03 closure on `e7b1383`
+
+**Amended P4-B decision: PASS. Gate G4: NOT DECLARED.** The coder remediated the two actionable
+findings from §7. I reviewed commit `e7b1383743e42e7d96c8a73c19d5059728e9ca8d` ("Phase 4 P4-B auditor
+remediation: CSS preview and broader schema negatives (AUD-P4B-01/03)") on top of `8167247` (this
+decision), `8a0d00c`, `004b07f` and the P4-B implementation. `git show --stat e7b1383` changes exactly
+three files: the P4-B spec, the implementation record and the cycle log. `git diff 004b07f..HEAD --
+scripts/notebook-studio.html` is empty; the app is still blob
+`6b8e5258fe28398a9a8d2ed15d7e38d642e2e6b2`, SHA-256
+`CCA99E921A69EB7265F877C917F2100C160BCE2C29368124377AA2F50F1ED520`, 225,932 bytes / 5,632 CRLF /
+5,633 lines. The working tree was clean at the start and end.
+
+### A1. Remediation diff review
+
+`tests/phase4-b-jupyter.spec.js` gains exactly 16 lines:
+
+- **AUD-P4B-01:** S5-08 now includes a fifth CSS-language cell
+  (`cell('cs', 'css', '.p4b { color: rgb(1, 2, 3); }')`), runs it, expects prompt `[5]`, and asserts
+  that both the HTML cell and the CSS cell produce the explicit
+  `HTML/CSS preview omitted from .ipynb export (not portable)` note. A CSS-only branch drop can no
+  longer pass.
+- **AUD-P4B-03:** S5-07 adds a code cell without `outputs`, a code cell with a bogus `output_type`, a
+  notebook whose `metadata.language_info` lacks `name`, and a notebook with `nbformat` deleted, in
+  addition to the existing inherited-key extras. Each must produce at least one schema error.
+
+The record’s new §2.12 and the cycle-log entry accurately describe the closure and keep AUD-P4B-02
+(failed-run count) and AUD-P4B-04 (comparative round trip) as noted informational items. No app,
+prior test, fixture, handoff, QA report, prior audit report or implementation code changed.
+
+### A2. Independently reproduced closure evidence
+
+| Check | Result |
+| --- | --- |
+| Targeted S5-07 + S5-08 | **8/8 passed** (S5-07 4/4, S5-08 4/4; 4 Chromium, 4 Firefox; 4 `file`, 4 `http`) |
+| P4-B matrix | **28/28** (14 Chromium, 14 Firefox; 14 `file`, 14 `http`) |
+| Negative control (`0286321...`, byte-exact P4-A app) | **28/28 failed** — every row fails on every combination; 0 passed |
+| Rollback | **2/2** |
+| Test list | **584 tests in 14 files** |
+| Inline syntax / spec/helper parse / diff check | **OK (182,734 chars)** / **OK** / **clean** |
+| App identity after all work | blobs/SHA/bytes/CRLF/lines unchanged from §1 |
+
+The first targeted S5-07/S5-08 attempt hit transient `ERR_NAME_NOT_RESOLVED`/Google-Fonts console
+noise in all eight `trackErrors` checks; the clean rerun was 8/8, and no assertion failed. This is the
+same external-CDN boot noise recorded in the original report, not a test-logic failure.
+
+### A3. Mutant verification
+
+| Mutant | Change | Result |
+| --- | --- | --- |
+| CSS-only branch drop | `block.type === 'html' || block.type === 'css'` → `html` only | **S5-08 fails 4/4** — the CSS note is now pinned |
+| Validator own-property revert | temp helper uses `key in props` / `key in value` | New S5-07 fixtures still include the `toString` extras; the reverted helper accepts those candidates (0 errors), so S5-07 would fail. New negatives for missing `nbformat`, code-without-outputs, bad `output_type` and missing `language_info.name` reject correctly in the committed helper. |
+
+The app blob was re-verified as `6b8e525...` after the mutant; no repository application or test file
+was edited by this review.
+
+### A4. Full-matrix note
+
+The remediation is test-only and the app is unchanged. I attempted the full 584-test matrix twice at
+`--workers=4`; each attempt was **583/584** with only S5-09 failing outside its assertions:
+
+- 583/584 — Chromium `S5-09` download-artifact `ENOENT`;
+- 583/584 — Firefox `S5-09` 60 s CodeMirror boot timeout.
+
+All 27 other P4-B rows and every other suite were green in those attempts. S5-09 run in isolation was
+**4/4 passed**. I do not count the flaked attempts as passes. The last clean full-matrix figure remains
+**584/584** at `--workers=4` from the `8167247` audit on the identical app blob; the only committed
+change since then is this 16-line test addition plus two documentation files.
+
+### A5. Findings status
+
+- **AUD-P4B-01 (Low, CSS coverage): CLOSED.** S5-08 now pins both HTML and CSS notes; the CSS-only
+  branch-drop mutant fails 4/4, and the app’s current output remains correct.
+- **AUD-P4B-03 (Informational, negative-set breadth): CLOSED.** S5-07 now includes missing
+  `nbformat`, code without outputs, bad `output_type` and missing `language_info.name`; the committed
+  helper rejects all of them, and the inherited-key candidates still catch the `in`-check revert.
+- **AUD-P4B-02 (Informational, failed-run count): remains documented.** The failed-run Jupyter
+  count/output semantic is unchanged and remains a P4-E action; it is schema-valid and non-blocking.
+- **AUD-P4B-04 (Informational, comparative round trip): remains documented.** S5-11 is still
+  comparative; S5-08 independently pins the normal output mapping. No action is required for P4-B.
+
+The QA closure remains valid (QA-P4B-01..09 closed; QA-P4B-10 noted as safe documented behavior). No
+new application defect or regression was found.
+
+### A6. Amended decision
+
+**P4-B: PASS (amended; AUD-P4B-01 and AUD-P4B-03 CLOSED; AUD-P4B-02 and AUD-P4B-04 remain
+Informational and documented). Gate G4: NOT DECLARED.** P4-C, P4-D, P4-E and P4-F remain; this
+addendum amends the P4-B decision only and is not a Gate G4 declaration.
+
+**Commit:** the only repository change in this amendment is this decision document, committed alone as
+`Audit (independent, amendment): Phase 4 P4-B AUD-P4B-01/03 closed`. No push, merge, reset, clean,
+stash or switch.
