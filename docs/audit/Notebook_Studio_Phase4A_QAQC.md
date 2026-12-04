@@ -7,7 +7,8 @@ repair row (S5-04b)") on top of `7c8fa35` (P4-A) and `34e355d` (Phase 4 handoff)
 `b2883f5` (Phase 3 complete, Gate G3 declared). The working tree was clean at the start and end of
 the review; the only repository change made by this review is this report.
 
-**P4-A QA/QC verdict: PASS WITH FINDINGS.**
+**P4-A QA/QC verdict: PASS (amended 2026-12-04; originally PASS WITH FINDINGS).** The four original
+findings are retained in §9 as historical record and are closed in the 2026-12-04 addendum.
 
 The P4-A application change is confined to the authorized document-format/export/import areas, the
 exported `.nb` and JSON documents share one versioned builder, legacy imports still work, unknown
@@ -303,6 +304,124 @@ implemented. The declaration belongs to the independent auditor with exact scope
   prior-report or fixture file was modified; nothing was pushed, merged, reset, cleaned, stashed or
   switched.
 
-**Verdict: PASS WITH FINDINGS (non-blocking).** The four findings are coverage/documentation gaps,
-not application defects. P4-A is suitable to proceed to the independent auditor; Gate G4 remains
+**Verdict: PASS (amended 2026-12-04).** The original review returned PASS WITH FINDINGS; all four
+findings are retained in §9 and closed in the addendum below. P4-A is suitable to proceed to the
+independent auditor; Gate G4 remains undeclared and P4-B..P4-F remain to be implemented.
+
+---
+
+## Addendum (2026-12-04) - QA-P4A-01..04 closure on `2648694`
+
+**Closure status: QA-P4A-01 CLOSED, QA-P4A-02 CLOSED, QA-P4A-03 CLOSED, QA-P4A-04 CLOSED.
+Amended P4-A QA/QC verdict: PASS.** The findings in §9 are retained unchanged as the historical
+record; this addendum closes them on the remediated build.
+
+### A1. Reviewed remediation and identity
+
+- HEAD `264869481640df860edfd133854edd53460bb632` ("Phase 4 P4-A QA remediation: activeId collision
+  remap, storage proof, repair assertions (QA-P4A-01..04)") on top of `4936c74` (this report),
+  `1e17eea` (the build this review originally examined), `7c8fa35` and `34e355d`.
+- `git show --stat 2648694` changes exactly five files: `scripts/notebook-studio.html`,
+  `tests/phase4-a-format.spec.js`, the Phase 4 handoff, the implementation record and the cycle log.
+  It does not touch any audit report.
+- `git diff 4936c74..HEAD -- docs/audit` is empty: no prior report was modified.
+- `git diff 1e17eea..HEAD -- scripts/notebook-studio.html` is exactly the `idRemap` block (7 added
+  lines at 4677-4692); no other application change.
+- Final app identity: blob `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88`, SHA-256
+  `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF`, **213,241** bytes,
+  **5,338** CRLF pairs, **5,339** lines. The originally reviewed build was blob `9587dafb...`,
+  SHA-256 `52FB3015...`, 212,909 bytes / 5,331 CRLF / 5,332 lines.
+- Pre-P4-A control blob `511778be...` re-verified before the control run. The repository blob was
+  re-verified as `0286321...` after all mutant work; the working tree was clean before this report.
+
+### A2. Finding-by-finding closure
+
+**QA-P4A-01 (Low - byte-identical storage proof): CLOSED.** S5-05 now polls until the edited source
+(contains `6000`) has autosaved, captures `np_notebook_state` as `storageBefore`, runs the JSON and
+HTML exports, and asserts `storageAfter === storageBefore` (spec lines 361-386). An independent
+mutant that writes `localStorage` inside `exportJson` fails S5-05 on all four combinations
+(32 passed / 4 failed), so the assertion is non-vacuous. The handoff's byte-identical promise is now
+actually enforced.
+
+**QA-P4A-02 (Low - repair assertions): CLOSED.** S5-02 captures `err2Before` after page load and
+asserts the error count is unchanged after the clean round trip (spec 166 and 176, "no repair
+notes"). S5-04b now asserts exactly `errBefore + 1` (spec 304). The independent no-collision-dedupe
+mutant fails S5-04b 4/4 (and S5-04c 4/4): 28 passed / 8 failed. The "exactly one entry" and
+"no repair" contracts are now enforced.
+
+**QA-P4A-03 (Informational - `__runState` wording): CLOSED (documentation).** Implementation record
+§1.3 and §1.9 now state that exports read the committed output model, never the live output DOM, and
+that the builder reads transient `cell.__runState` only to withhold a running cell's
+`executionCount` per Addendum A (record lines 39-43 and 126-128). Handoff §5.1's broad "never read
+`__runState`" sentence is unchanged, but Addendum A and the record are the controlling
+clarification; no behavior changed.
+
+**QA-P4A-04 (Informational - activeId collision): CLOSED.** `applyImportedNotebooks` now records
+`idRemap[collided] = nb.id` (app line 4682) and remaps `result.activeId` before resolving the active
+notebook (app lines 4689-4692). New S5-04c imports `{activeId:'w2', notebooks:[w2, other]}` into an
+open `w2`; the repaired tab `imported-w2.nb` stays active and its exported id is not `w2` (spec
+312-333). An independent mutant that removes only the
+`if (result.activeId && idRemap[result.activeId])` block fails S5-04c on all four combinations
+(32 passed / 4 failed). The repaired notebook no longer falls back to the last imported tab.
+
+### A3. Evidence (independently reproduced)
+
+| Check | Result |
+| --- | --- |
+| P4-A matrix | **36/36** (18 Chromium, 18 Firefox; 18 `file`, 18 `http`) |
+| Targeted rows | S5-02 **4/4**, S5-04b **4/4**, S5-04c **4/4**, S5-05 **4/4** |
+| Negative control (pre-P4 app) | **20 failed / 16 passed** |
+| P1 import + persistence | **232/232** (116/116; 116/116) |
+| P2-A | **82/82** (41/41; 40 `file`, 40 `http`, 2 static) |
+| P3-F | **6/6** |
+| Full matrix `--workers=4` | **556/556** (278/278; 272 `file`, 272 `http`, 12 static) in 6.3 min |
+| Stability `--repeat-each=5` | **180/180** (90/90; 90/90) |
+| Rollback | **2/2** |
+| `--list` | **556 tests in 13 files** |
+| Inline syntax | **OK (170,052 chars)** |
+| Spec parse / `git diff --check` | **OK / clean** |
+
+Negative-control classification (all four browser/origin combinations): S5-01 FAIL 4/4, S5-02 PASS
+4/4, S5-03a PASS 4/4, S5-03b PASS 4/4, S5-04 FAIL 4/4, S5-04b FAIL 4/4, S5-04c FAIL 4/4, S5-05 FAIL
+4/4, S5-06 PASS 4/4. S5-04c is a new non-vacuous discriminator: the pre-P4 app preserves `id: w2`
+instead of remapping it.
+
+Independent mutant evidence (temp copies only, `NB_APP_PATH`, both browsers/all origins; repository
+blob `0286321...` re-verified afterwards):
+
+| Mutant | Change | Failed rows | Result |
+| --- | --- | --- | --- |
+| Remap removal | Delete the `if (result.activeId && idRemap[result.activeId])` block | S5-04c 4/4 | Caught: 32 passed / 4 failed |
+| No collision dedupe | `if (existingIds.has(nb.id))` -> `if (false)` | S5-04b 4/4 and S5-04c 4/4 | Caught: 28 passed / 8 failed |
+| Storage write on export | `exportJson` appends a byte to `np_notebook_state` | S5-05 4/4 | Caught: 32 passed / 4 failed |
+
+No mutant survived. The three remediation assertions are all falsifiable by an independent change.
+
+### A4. Residuals (unchanged)
+
+- Live-app identity is still scheduled for the P4-F S5-29 guard; S4-33 pins the frozen Phase 3
+  identity. The final P4-A identity is recorded above and in the implementation record.
+- A running cell still exports no output and a null count (Addendum A); the previous committed
+  output is not retained separately.
+- Unknown/missing import languages still default to `python`; `.ipynb`, Markdown and HTML fidelity
+  remain P4-B/P4-C/P4-E, and the Studio Bus v2 key remains P4-D.
+- Handoff §5.1 retains its broad "never read `__runState`" sentence; the record now documents the
+  Addendum-A exception. This is a wording residual, not a behavior defect.
+
+### A5. Gate G4
+
+Gate G4 remains **not declared**. This addendum closes the P4-A QA findings only; P4-B..P4-F remain
+unimplemented, and the declaration belongs to the independent auditor.
+
+### A6. Repository state and deliverable
+
+- HEAD `2648694...`; final app blob `0286321...`, SHA-256 `E0D6B02D...`, 213,241 bytes / 5,338 CRLF /
+  5,339 lines, re-verified after all runs and mutants.
+- Working tree clean before the addendum; the only change made by this review is this report,
+  committed alone with the message `QA/QC (independent): Phase 4 P4-A QA-P4A-01..04 closure`.
+- No app, test, handoff, record, cycle-log, prior-report or fixture file was modified; nothing was
+  pushed, merged, reset, cleaned, stashed or switched.
+
+**Amended verdict: PASS.** All four findings are closed with independent evidence and mutants; the
+P4-A document-format/JSON round-trip package is suitable for the independent auditor. Gate G4 remains
 undeclared and P4-B..P4-F remain to be implemented.
