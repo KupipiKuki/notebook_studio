@@ -2959,10 +2959,13 @@
         renderOutputBlocks(outputBox, cell.outputModel.blocks, cellInstances.get(cell.id), false);
       }
 
-      // P3-D (G3-26): honour the Markdown editing state across rerenders. A
-      // successfully rendered Markdown cell keeps its editor hidden unless the
-      // user double-clicked the rendered view to edit.
-      if (cell.language === 'markdown' && cell.outputModel && cell.isEditingMd !== true) {
+      // P3-D (G3-26): honour the Markdown editing state across rerenders. Only a
+      // successfully rendered Markdown output (a markdown block) may hide the
+      // editor; a failed/empty output keeps the editor visible so the user can
+      // still fix it (AUD-P3D-01).
+      const hasMarkdownOutput = cell.outputModel && Array.isArray(cell.outputModel.blocks) &&
+        cell.outputModel.blocks.some(function(block) { return block && block.type === 'markdown'; });
+      if (cell.language === 'markdown' && hasMarkdownOutput && cell.isEditingMd !== true) {
         const editorWrap = cellCard.querySelector('.cell-editor-wrap');
         if (editorWrap) editorWrap.style.display = 'none';
       }

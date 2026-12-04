@@ -4,9 +4,9 @@
 // the byte-exact P3-C app for the negative control.
 //
 // Harness instrumentation only (no app hooks): EventTarget listener and
-// BroadcastChannel counters are installed before boot; CodeMirror
-// fromTextArea/toTextArea are wrapped after boot so cycle-created/disposed
-// editors are counted. 50 cycles are real UI operations.
+// BroadcastChannel counters are installed before boot; a property hook wraps
+// CodeMirror on first read and tracks every editor plus its on/off change
+// handlers. 50 cycles are real UI operations.
 
 import { test, expect } from '@playwright/test';
 import * as h from './helpers.js';
@@ -243,6 +243,28 @@ for (const origin of ORIGINS) {
 
       await runAndWait(page, 0);
       await expect(cellCard(page, 0).locator('.cell-editor-wrap')).toHaveCSS('display', 'none');
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S4-25b (AUD-P3D-01): a failed Markdown output has no rendered view to
+    // double-click, so a rerender must keep the editor visible.
+    // ---------------------------------------------------------------
+    test('S4-25b G3-26: failed Markdown output keeps the editor visible', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, workspace([
+        cell('m', 'markdown', '# failing'),
+      ]));
+
+      await page.evaluate(() => { window.DOMPurify = undefined; });
+      await runAndWait(page, 0);
+      await expect(cellCard(page, 0).locator('.cell-prompt')).toHaveText('[!]');
+      await expect(cellCard(page, 0).locator('.markdown-rendered-view')).toHaveCount(0);
+      await expect(cellCard(page, 0).locator('.cell-editor-wrap')).toHaveCSS('display', 'block');
+
+      await addCellBelow(page, 'javascript');
+      await expect(cellCard(page, 0).locator('.cell-editor-wrap')).toHaveCSS('display', 'block');
+      await expect(cellCard(page, 0).locator('.markdown-rendered-view')).toHaveCount(0);
       mon.expectNone();
     });
   });

@@ -531,7 +531,7 @@ single runner frame/BroadcastChannel, or successful output formatting.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P3-D (P3-C approved) | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
-| P3-D candidate | `408e111399ee7709903c1a80013f4a22540bfe49` | `9531B48F168D6F9DA3B8D3F9D6716919FAAE5C98701FFABC4709217D9B244F99` | 206,703 | 5,192 | 5,193 |
+| P3-D candidate | `43b84e3a53026fa7c7b598312a590eae3b2038a0` | `7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1` | 206,967 | 5,195 | 5,196 |
 
 Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…` to
 `%TEMP%\opencode\notebook-studio-pre-p3d.html` (`git hash-object --no-filters` verified).
@@ -540,8 +540,8 @@ Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…`
 
 Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
 `trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. Harness instrumentation
-only: init-script listener/BroadcastChannel counters, post-boot CodeMirror constructor/`toTextArea`
-counters, and DOM frame counts. 50 cycles are real UI operations (adder, action buttons, tabs).
+only: init-script listener/BroadcastChannel counters, a pre-boot CodeMirror constructor/`on`/`off`
+hook, and DOM frame counts. 50 cycles are real UI operations (adder, action buttons, tabs).
 
 | Row | Assertion |
 | --- | --- |
@@ -551,23 +551,24 @@ counters, and DOM frame counts. 50 cycles are real UI operations (adder, action 
 | S4-23 | 50 tab switches plus add/delete cycles: exactly one runner frame and one BroadcastChannel. |
 | S4-24 | Deleting a cell disconnects the old editors' wrappers and detaches their change handlers; one live editor remains and the remaining cell still accepts edits. |
 | S4-25 | Markdown editor hidden after render and after rerenders; dblclick shows it; another rerender keeps it shown; a re-run hides it. |
+| S4-25b | A failed Markdown output (no rendered view) keeps the editor visible across a rerender (AUD-P3D-01). |
 
 ### 4.6 Evidence (P3-D)
 
 | Check | Result |
 | --- | --- |
-| P3-D matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
-| Negative control, byte-exact P3-C app | **4 failed / 20 passed** — S4-25 fails on every combo; S4-20/21/22/23/24 are pre-green bounds/locks (P3-A already detached handlers/removed wrappers; the iframe/frame/channel invariants already hold) |
+| P3-D matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox; 14 file, 14 http) |
+| Negative control, byte-exact P3-C app | **4 failed / 24 passed** — S4-25 fails on every combo; S4-25b is pre-green (the P3-C app never hides the editor); S4-20/21/22/23/24 are pre-green bounds/locks |
 | P3-A regression | **28/28 passed** |
 | P3-B regression | **24/24 passed** |
 | P3-C regression | **28/28 passed** |
 | P2-B regression | **66/66 passed** |
 | P2-A regression | **82/82 passed** |
-| Stability (`--repeat-each=5`, P3-D) | **120/120 passed** |
-| Full committed matrix | **486/486 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P3-D) | **140/140 passed** |
+| Full committed matrix | **490/490 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
-| `npx playwright test --list` | **486 tests in 10 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,523 chars; spec parse OK; diff check clean) |
+| `npx playwright test --list` | **490 tests in 10 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,787 chars; spec parse OK; diff check clean) |
 
 ### 4.7 Residuals and limits (P3-D)
 
@@ -575,8 +576,9 @@ counters, and DOM frame counts. 50 cycles are real UI operations (adder, action 
 - The explicit wrapper-removal line is defensive: `renderCells` also clears the container, which
   disconnects every wrapper, so a mutant removing only that line survives; reference nulling is
   code-reviewed and not directly observable.
-- S4-21/S4-22/S4-23 are bounds/locks (the P3-C app already satisfies them); S4-20/S4-24/S4-25 are
-  the disposal/visibility discriminators.
+- S4-20/S4-21/S4-22/S4-23/S4-24 are bounds/locks (P3-A already detached handlers/removed
+  wrappers and the iframe/frame/channel invariants hold); S4-25 (Markdown visibility) is the
+  observable discriminator over the pre-P3-D app.
 - No granular/diff render was added (not required for the bound).
 - WebKit, real Pyodide/matplotlib and real sql.js remain outside the matrix.
 - G3 still requires P3-E (SQL/timeouts) and P3-F (static guards/docs).
@@ -613,3 +615,23 @@ handlers); removing the Markdown hide is caught (S4-25); making `disposeOutput` 
 container, which disconnects every wrapper — that line is defensive and the container clear is the
 effective removal (documented residual). Removing only the reference nulling is likewise not
 observable.
+
+### 4.9 Auditor remediation (AUD-P3D-01, AUD-P3D-02)
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase3D_Auditor_Decision.md`, `343d04c`)
+approved P3-D with two findings.
+
+- **AUD-P3D-01 (Low, application edge):** the Markdown-hide condition fired for any `outputModel`,
+  including a failed/empty output that has no `.markdown-rendered-view`, leaving the cell with no
+  visible editor. Fix: hide the editor only when the output model contains a `markdown` block.
+  S4-25b asserts a failed Markdown output keeps the editor visible across a rerender; the
+  over-broad-hide mutant fails S4-25b **4/4**.
+- **AUD-P3D-02 (Informational, docs):** corrected the G3-21/S4-20/S4-24 wording in the handoff,
+  record §4.5/§4.7 and the spec header; the historical cycle-log P3-D entry's
+  `toTextArea`/post-boot wording is superseded by the QA-remediation entry.
+
+Post-auditor-remediation evidence (final app blob `43b84e3a…`; prior builds were `fb6a3610…` and
+`408e1113…`): matrix **28/28**; control **4 failed / 24 passed** (S4-25 only; S4-25b is pre-green
+because the P3-C app never hides the editor); stability **140/140**; full matrix **490/490** at
+`--workers=4`; rollback **2/2**; `--list` **490 in 10 files**; inline syntax **163,787 chars**;
+spec parse and `git diff --check` clean.

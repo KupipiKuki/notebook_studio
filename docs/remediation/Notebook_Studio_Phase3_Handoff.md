@@ -585,7 +585,7 @@ listeners/instances must not grow unboundedly across 50 render cycles). G3 remai
 
 | Gap | Current behavior | Required outcome |
 | --- | --- | --- |
-| G3-21 | P3-A detaches the CodeMirror change handler and wrapper, but never calls `toTextArea()` and keeps instance references | full disposal: handler off, `toTextArea`, wrapper removal, refs nulled |
+| G3-21 | P3-A detaches the CodeMirror change handler and wrapper, but never calls `toTextArea()` and keeps instance references | full disposal: handler off, wrapper removal, refs nulled (CodeMirror 5 has no usable `toTextArea` for div-created editors) |
 | G3-22 | preview iframes are dropped by `innerHTML=''`; no explicit frame-document teardown and no count bound | explicit preview teardown on clear/rerender; 50-cycle iframe bound asserted |
 | G3-23 | runner iframe and BroadcastChannel are process-lifetime by design | measured, not removed: exactly one of each across 50 cycles/tab switches |
 | G3-26 | a rerender re-shows the Markdown editor even after a successful render | transient editing visibility honoured across rerenders |
