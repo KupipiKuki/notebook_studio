@@ -393,8 +393,8 @@ not an app API.
 | Row | Assertion |
 | --- | --- |
 | S5-13 | A cell containing a ``` run gets a 4-backtick fence and exact content; an inline 5-run gets a 6-backtick fence and exact content. |
-| S5-14 | A Markdown cell (inline backticks, HTML-looking text, trailing spaces) is emitted verbatim with no fence added. |
-| S5-15 | Canonical languages appear as the info strings for python/javascript/sql/yaml/json; fences are 3 for simple content; info strings match `[a-z0-9_+.-]`. |
+| S5-14 | A Markdown cell (inline backticks, HTML-looking text, trailing spaces, Unicode and trailing newlines) is emitted byte-exactly with no fence added. |
+| S5-15 | Canonical languages appear as the info strings for python/javascript/sql/yaml/json; fences are 3 for simple content; info strings match `[a-z0-9_+.-]`. The real language control is then driven to a synthetic `Weird Lang` option (→ `weirdlang`) and to the empty value the DOM resolves for a non-option string (→ `text`), so removing `normalizeFenceLanguage` fails. |
 | S5-16 | Full fixture (5-run line, trailing newline, empty cell, blank line, Unicode, SQL, Markdown): every code cell extracts exactly and markdown appears verbatim. |
 
 ### 3.6 Evidence (P4-C)
@@ -402,7 +402,7 @@ not an app API.
 | Check | Result |
 | --- | --- |
 | P4-C matrix, Chromium + Firefox, file + http | **16/16 passed** (8 Chromium, 8 Firefox; 8 file, 8 http) |
-| Negative control, byte-exact P4-B app | **8 failed / 8 passed** — S5-13 and S5-16 fail on every combination (fixed 3-backtick fence truncates/exposes runs); S5-14/S5-15 pass as documented locks (markdown verbatim, canonical languages) |
+| Negative control, byte-exact P4-B app | **12 failed / 4 passed** — S5-13, S5-15 and S5-16 fail on every combination (fixed 3-backtick fence truncates/exposes runs; no info-string normalization); S5-14 passes as a documented lock (markdown was already verbatim). The pre-remediation control run was 8 failed / 8 passed because S5-15 only used canonical languages; the strengthened row is the non-vacuous discriminator. |
 | P1 import + persistence regression | **232/232 passed** |
 | P2-A regression | **82/82 passed** |
 | P3-F static guards | **6/6 passed** |
@@ -419,3 +419,29 @@ not an app API.
 - `.md` import does not reconstruct cells; Markdown remains a lossy interchange format.
 - CodeMirror normalizes CRLF to LF; no CRLF-preservation claim is made.
 - The fence/info rules are for exported Markdown only; HTML/Jupyter are unchanged in this batch.
+- The S5-15 non-canonical/empty probes drive the real language `<select>`; they exercise the export
+  path, not a user-reachable language choice (load/import normalize to canonical languages). This is
+  deliberate defense-in-depth coverage of the helper, documented in handoff Addendum D.
+- The test-side fence reader does not skip fenced code blocks embedded inside Markdown cells
+  (QA-P4C-03); fixtures avoid that shape and the reader is not part of the app.
+
+### 3.8 QA remediation (QA-P4C-01..03)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase4C_QAQC.md`, `361a904`) returned **PASS WITH
+FINDINGS**.
+
+- **QA-P4C-01 (Low, test strength) — CLOSED:** S5-15 now drives the real language control to a
+  synthetic `Weird Lang` option (asserting `weirdlang`) and to the empty value the DOM resolves for a
+  non-option string (asserting `text`). Removing `normalizeFenceLanguage` now fails; the P4-B control
+  fails S5-15 4/4. Handoff Addendum D pins the exact normalization rule. Independent mutant check: an
+  app copy that emits `cell.language` instead of the normalized value fails S5-15 2/2 on Chromium
+  (both origins); the repository blob stayed `4991bdc5…`.
+- **QA-P4C-02 (Informational, coverage) — CLOSED:** S5-14 now uses Unicode, trailing spaces and
+  trailing newlines and asserts the whole document byte-exactly
+  (`header + source + newline`), not only `startsWith`.
+- **QA-P4C-03 (Informational, test-side reader) — NOTED:** the extractor carries an explicit
+  limitation comment; fixtures avoid embedded fenced Markdown blocks.
+
+Post-remediation evidence (application unchanged, blob `4991bdc5…`): P4-C matrix 16/16; control
+**12 failed / 4 passed**; stability **80/80**; full matrix **600/600** at `--workers=4`; rollback
+**2/2**; `--list` **600 in 15 files**; inline **184,029**; spec parse and `git diff --check` clean.

@@ -44,7 +44,15 @@ async function exportMarkdown(page) {
 
 const BACKTICK = String.fromCharCode(96);
 
-/** Minimal fenced-block reader for the exported document (test-only). */
+/**
+ * Minimal fenced-block reader for the exported document (test-only).
+ *
+ * LIMITATION (QA-P4C-03, test-side only): any line of 3+ backticks followed
+ * by an allowed info string is treated as an opening fence. A Markdown *cell*
+ * that itself embeds a fenced code block would therefore be misread, so the
+ * fixtures deliberately avoid fenced Markdown content. This reader is not part
+ * of the app and never influences production behavior.
+ */
 function extractFencedBlocks(md) {
   const lines = String(md).split('\n');
   const blocks = [];
@@ -106,14 +114,16 @@ for (const origin of ORIGINS) {
     // ---------------------------------------------------------------
     test('S5-14 N13: Markdown source is verbatim', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
+      // QA-P4C-02: Unicode, trailing spaces and trailing newlines are part of
+      // the byte-exact fixture (not just ASCII prose).
       const source = '# Title\n\nText with ' + BACKTICK + 'inline' + BACKTICK +
-        ' and <div> and trailing spaces  \nend';
+        ' and <div> and trailing spaces  \nUnicode \u{1F600} caf\u00e9\n\n';
       await openWorkspace(page, appUrl, workspace([
         cell('m1', 'markdown', source),
       ]));
       const md = (await exportMarkdown(page)).bytes;
-      expect(md.startsWith('# phase4c.nb\n\n' + source + '\n\n')).toBe(true);
-      expect(md).toContain(source);
+      // Exactly header + verbatim source + the structural blank line.
+      expect(md).toBe('# phase4c.nb\n\n' + source + '\n\n');
       expect(extractFencedBlocks(md)).toHaveLength(0);
       mon.expectNone();
     });
@@ -137,11 +147,43 @@ for (const origin of ORIGINS) {
         expect(b.language).toMatch(/^[a-z0-9_+.-]*$/);
         expect(b.fenceLength).toBe(3);
       });
+
+      // QA-P4C-01: load/import normalize unknown languages to python, so a
+      // canonical-only fixture cannot prove normalizeFenceLanguage is
+      // load-bearing (removing it survived 16/16). Drive the real language
+      // control to a non-canonical value instead: a synthetic option with a
+      // space and capitals must be lowercased and stripped to 'weirdlang'
+      // (an info string may not contain spaces). This exercises the same
+      // model path the export uses; no app hook is involved.
+      await page.evaluate(() => {
+        const sel = document.querySelector('.notebook-cell .cell-lang-select');
+        sel.add(new Option('weird', 'Weird Lang'));
+        sel.value = 'Weird Lang';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const weird = extractFencedBlocks((await exportMarkdown(page)).bytes);
+      expect(weird.map((b) => b.language)).toEqual(
+        ['weirdlang', 'javascript', 'sql', 'yaml', 'json']);
+      weird.forEach((b) => expect(b.language).not.toMatch(/[\s`]/));
+
+      // An empty language has no select option, so the DOM resolves the value
+      // to ''; the app accepts that as a code cell and the info string must
+      // fall back to 'text' (removing the normalizer would emit an empty
+      // info string here).
+      await page.evaluate(() => {
+        const sel = document.querySelector('.notebook-cell .cell-lang-select');
+        sel.value = '';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const emptyLang = extractFencedBlocks((await exportMarkdown(page)).bytes);
+      expect(emptyLang.map((b) => b.language)).toEqual(
+        ['text', 'javascript', 'sql', 'yaml', 'json']);
       mon.expectNone();
     });
 
     // ---------------------------------------------------------------
-    // S5-16: full exact-text fixture (backticks, CRLF, empty, Unicode).
+    // S5-16: full exact-text fixture (backtick runs, trailing newline,
+    // empty cell, blank lines, Unicode, SQL) plus a Markdown cell.
     // ---------------------------------------------------------------
     test('S5-16 N13: code text round-trips exactly', async ({ page }) => {
       const mon = h.trackErrors(page, origin);

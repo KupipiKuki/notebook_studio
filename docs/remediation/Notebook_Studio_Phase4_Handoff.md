@@ -721,3 +721,19 @@ The live editor (CodeMirror) normalizes CRLF line endings to LF, and every expor
 editor text. S5-16 therefore verifies exactness on the editor's LF text (backtick runs, blank lines,
 trailing newline, Unicode) and the record documents CRLF normalization as existing input behavior.
 No CRLF-preservation claim is made for the Markdown (or any other) export.
+
+## 20. Addendum D — P4-C fence info-string rule, pinned (2026-12-03)
+
+`normalizeFenceLanguage` is exactly: trim, lowercase, delete every character outside
+`[a-z0-9_+.-]`, and return `text` **only if the result is empty**. "Unknown → text" in §3.3 is
+therefore precise only for values that sanitize to empty; a non-empty unrecognized value keeps its
+sanitized characters (for example `Weird Lang` → `weirdlang`). The cell model normally holds a
+canonical language because storage and `.ipynb` import normalize, so the helper is defense in depth.
+To keep it load-bearing and testable, S5-15 drives the real language `<select>` to (a) a synthetic
+non-canonical option (`Weird Lang`) and (b) the empty value the DOM resolves for a non-option string,
+asserting `weirdlang` and `text` respectively. No app test hook is used.
+
+The strengthened S5-15 also changes the **control classification** for P4-C: the byte-exact P4-B app
+now fails S5-13, S5-15 and S5-16 (S5-14 remains a verbatim-markdown lock), i.e. 12 failed / 4 passed
+across Chromium + Firefox and `file://` + HTTP. This is expected and desirable: the row is now a
+non-vacuous discriminator for the info-string normalizer rather than a canonical-language lock.
