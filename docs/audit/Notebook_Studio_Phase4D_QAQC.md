@@ -531,3 +531,185 @@ git commit -m 'QA/QC (independent): Phase 4 P4-D Studio Bus report'
 No app, test, tool, handoff, record, protocol, cycle-log, prior-report or
 fixture file was modified. Nothing was pushed, merged, reset, cleaned, stashed
 or switched.
+
+---
+
+## 14. Addendum (2026-12-04) - QA-P4D-01..04/06 closure on `15da726`
+
+**Status: QA-P4D-01, QA-P4D-02, QA-P4D-03, QA-P4D-04 and QA-P4D-06 are
+CLOSED; QA-P4D-05 remains an informational environmental note. The P4-D verdict
+is amended to PASS.** The historical findings in section 10 are retained
+unchanged. Gate G4 is still not declared: P4-E and P4-F remain.
+
+The remediation commit was reviewed independently, from the app bytes and the
+test bytes, not from the record. All evidence below was produced on the final
+build after the commit; no assertion was accepted from the record.
+
+### A1. Submission and identity
+
+| Item | Value |
+| --- | --- |
+| Remediation commit | `15da726176679b60f15b81283c465a95a84dbf1c` ("Phase 4 P4-D QA remediation: winner-only ack, real-ack/pruning/oversize coverage (QA-P4D-01..06)") |
+| Parent | `806bf32` (this report); previous app `ad933a5` / blob `fffd580f` |
+| Final app blob | `8fe4e8e4514c6712019001b5fae00ceb8d778ed2` |
+| Final app SHA-256 (CRLF) | `3D2AF717CB5155D2450AD1B360C66F7D6CB1C755B5CCA8A6A69388376BDE88D2` |
+| Bytes / CRLF / lines | **238,242 / 5,945 / 5,946** |
+| Commit file set | app, P4-D spec, and four docs (cycle log, protocol, handoff, record). This QA report was **not** touched by `15da726`. |
+| App diff vs reviewed build | `git diff 806bf32..15da726 -- scripts/notebook-studio.html`: **2 hunks, +10 / -4**, both in the ack authority only. |
+| Repo blob after all tests/mutants | Re-verified `8fe4e8e...` / `3D2AF7...`; working tree clean. |
+
+### A2. Change under review
+
+- **App (ack authority only).** In `deliverBusMessage`'s early processed path,
+  the queue is read first and the re-ack is now conditional on a durable queue
+  entry still existing (`if (queued) ackBusMessage(message)`). In
+  `confirmBusDelivery`'s processed branch, the re-ack was removed entirely
+  ("this tab lost the race and the winner already acked"). The claim/settle,
+  processed marking, insertion, queue removal and recovery logic are unchanged.
+- **Tests.** S5-17 now drives the real language control to `text` and asserts
+  `markdown`, then sends past the cap and asserts 10 entries with the oldest
+  dropped. S5-21 seeds one expired and one fresh **foreign-target** entry and
+  asserts only the expired one is pruned on read, then seeds an inbound
+  100,001-character message and asserts it is removed, logged
+  (`Rejected oversized transfer over-1`) and not inserted. S5-22 captures the
+  app's **real** ack, asserts its exact key set
+  (`id,receiverApp,schemaVersion,timestamp,type`, no `targetApp`) and feeds that
+  ack to the v1 receiver guard, which inserts nothing.
+- **Docs.** Protocol 2.1 is labeled a condensed excerpt; protocol Addendum B and
+  handoff Addendum E document the transient `claims` bucket; record 4.9 records
+  the closure and final identity. The one-new-key and unchanged channel/queue
+  claims still hold.
+
+### A3. QA-P4D-01 (duplicate ack) - CLOSED
+
+- Final build, S5-19 stress **Chromium, both origins, `--repeat-each=40`:
+  80/80 passed** (55.3 s). This reproduces the coder's figure and is the
+  direct replacement for the previously failing 78/80 run.
+- Independent mutant (c): restoring the `ackBusMessage` call in the
+  `confirmBusDelivery` processed branch (on a byte-copy of the final app) gives
+  **39 passed / 1 failed in 40** Chromium `@file` runs. The failure is the
+  original assertion: `Expected length: 1`, `Received length: 2`, two
+  `{id:"two-tabs-1", type:"ack"}` broadcasts. The insert assertion had already
+  passed, so the mutant reproduces the duplicate ack without a duplicate
+  insert. This proves the removed line was the cause and that the new
+  winner-only ack path is load-bearing.
+- No duplicate-ack failure was observed in the final build's 80-run stress,
+  the 24-test matrix, the 120-run stability series or the 624-test full matrix.
+
+### A4. QA-P4D-02 (real ack shape) - CLOSED
+
+- S5-22 now observes the app's emitted ack (the probe's captured ack for the v1
+  message) rather than a hand-built literal. It asserts the exact key set and
+  that `targetApp` is undefined, then runs the v1 guard over that real object
+  and asserts zero insertions.
+- Independent mutant (a): adding `targetApp: 'notepad'` to `ackBusMessage` on a
+  byte-copy of the final app makes **S5-22 fail 4/4** (Chromium/Firefox x
+  file/http). The failure is the key-set assertion (extra `targetApp`) and the
+  v1 guard would insert; the regression is now caught.
+
+### A5. QA-P4D-03 (read-time pruning) - CLOSED
+
+- S5-21's new context seeds
+  `[foreign-expired (targetApp:'notepad', expiresAt:now-1s), foreign-fresh
+  (targetApp:'notepad')]`. The notebook app never handles the foreign target,
+  so only the read-time prune can remove the expired entry. It asserts
+  `remaining == ['foreign-fresh']` and one cell (no delivery).
+- Independent mutant (b): removing only the `readTransferQueue` expired-entry
+  filter/write-back (leaving the receive-time `expiresAt` check intact) makes
+  **S5-21 fail 4/4**. The failure is at the new line-422 assertion with
+  `Received` containing `"foreign-expired"` and `"foreign-fresh"` where only
+  `"foreign-fresh"` was expected. This distinguishes read-time pruning from the
+  receive-time expiry check, which the old row could not do.
+
+### A6. QA-P4D-06 (coverage) - CLOSED
+
+The three concrete gaps are now asserted and independently shown to be
+load-bearing on byte-copies of the final app:
+
+| Added assertion | Mutant | Result |
+| --- | --- | --- |
+| `text` language transfers as `markdown` (S5-17) | `normalizeBusLanguage` fallback changed from `markdown` to `python` | S5-17 **4/4 failed** (`Expected: "markdown"`, `Received: "python"`) |
+| 10-item queue cap, oldest dropped (S5-17) | `slice(-BUS_QUEUE_LIMIT)` changed to `slice(-100)` | S5-17 **4/4 failed** (`Expected length: 10`, `Received length: 11`) |
+| Inbound oversized removed/logged/not inserted (S5-21) | inbound `content.length > BUS_MAX_CONTENT_CHARS` block removed | S5-21 **4/4 failed** (`Expected: 1`, `Received: 2`) |
+
+The exact 3 s timeout value and the full alias enumeration
+(`md`, `py/python3`, `node/nodejs`, `yml/yaml`, `html/css/json/sql`, missing/
+unknown) remain unasserted; these are minor informational coverage notes, not
+observed defects, and the concrete QA-P4D-06 gaps are closed.
+
+### A7. QA-P4D-04 (documentation) - CLOSED
+
+- Protocol section 2.1 now says "Condensed excerpt (comments and formatting
+  omitted; the peers below are quoted verbatim)"; the Markdown and Notepad
+  excerpts remain verbatim and were re-checked against the pinned files.
+- Protocol Addendum B and handoff Addendum E document the transient `claims`
+  bucket and its 5 s prune alongside the 7-day `processed`/`acks` buckets.
+- Record 4.2/4.9 and the docs agree that `gemini_studio_bus_state_v2` is the
+  only new key and the channel/queue key are unchanged. The wording finding is
+  closed.
+
+### A8. QA-P4D-05 (external font/network noise) - REMAINS NOTED
+
+This is not an application finding and no code change was expected. During this
+re-verification the first targeted-row attempt failed four Chromium rows only on
+`net::ERR_NAME_NOT_RESOLVED` resource console errors; the clean rerun was
+16/16. The single stability and full-matrix runs were clean (120/120 and
+624/624), but the dependency on external CDNs remains an environmental
+fragility. QA-P4D-05 stays in the report as an informational note.
+
+### A9. Re-verification evidence (final build)
+
+| Check | Result |
+| --- | --- |
+| S5-17/S5-19/S5-21/S5-22, both browsers x both origins | **16/16 passed** (after one DNS-noise retry) |
+| S5-19 stress, Chromium, file + http, `--repeat-each=40` | **80/80 passed** |
+| P4-D matrix, 4 workers | **24/24 passed** |
+| Negative control, byte-exact P4-C blob `4991bdc5` (hash re-verified) | **24/24 failed**; every row 4/4 |
+| Stability `--repeat-each=5`, 4 workers | **120/120 passed** |
+| Full committed matrix, 4 workers | **624/624 passed** |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **624 tests in 16 files** |
+| Inline script syntax | **OK, 195,044 chars** |
+| Spec/probe parse; `git diff --check` | **OK / clean** |
+| Real pinned-Notepad peer probe | **exit 0**; 3 -> 4 tabs, focus stays 4, exact content, sender `Queued for NOTEPAD (not yet acknowledged)`, queue `[]`; pinned blob `5c30b632...` / SHA-256 `CD5B49DF...` unchanged |
+
+### A10. Independent mutant summary (final call)
+
+| Mutant | Expected discriminator | Observed |
+| --- | --- | --- |
+| (a) ack carries `targetApp:'notepad'` | S5-22 real-ack key set | **4/4 failed** |
+| (b) remove read-time pruning only | S5-21 foreign-entry prune | **4/4 failed** |
+| (c) restore processed-branch re-ack | S5-19 duplicate ack | **1 failed / 39 passed** (Chromium @file, 40 runs); two acks, one insert |
+| extra: text fallback -> `python` | S5-17 text->markdown | **4/4 failed** |
+| extra: queue cap 100 | S5-17 10-item cap | **4/4 failed** |
+| extra: remove inbound oversize check | S5-21 oversize rejection | **4/4 failed** |
+
+All mutants were built in TEMP copies; the repository app blob stayed
+`8fe4e8e...` / `3D2AF7...` and the tree stayed clean after the series.
+
+### A11. Amended verdict
+
+**P4-D QA/QC verdict: PASS.** All actionable findings are closed with independent
+evidence: the duplicate ack is gone at 80/80 and its reintroduction is caught;
+the real ack shape and the read-time prune are now discriminating and their
+mutants fail 4/4; the text/cap/oversize assertions are load-bearing; and the
+documentation matches the implementation. The full matrix is 624/624, stability
+is 120/120, the control is 24/24 failed, and the pinned peer probe is unchanged.
+QA-P4D-05 remains an environmental note only.
+
+**Gate G4 is still not declared by this report.** P4-E (failure UX / HTML
+reopen) and P4-F (static guards / final package) remain; the gate decision
+belongs to the independent auditor.
+
+### A12. Committed artifact
+
+Only this report is modified by this addendum:
+
+```text
+git add docs/audit/Notebook_Studio_Phase4D_QAQC.md
+git commit -m 'QA/QC (independent): Phase 4 P4-D QA-P4D-01..06 closure'
+```
+
+No app, test, tool, handoff, record, protocol, cycle-log, prior-report or
+fixture file was modified. Nothing was pushed, merged, reset, cleaned, stashed
+or switched.
