@@ -1661,6 +1661,10 @@
   // --------------------------------------------------------------------------
   let pyodideInstance = null;
   let pyodideLoadingPromise = null;
+  // P3-E: bound the loader wait; a timed-out loader clears its promise so a
+  // retry can start a fresh load (the underlying load may still land later).
+  const PYODIDE_LOAD_TIMEOUT_MS = 30000;
+  const PYODIDE_LOAD_TIMEOUT_ERROR = 'Pyodide load timed out; reload the page';
 
   async function getPyodide() {
     if (pyodideInstance) return pyodideInstance;
@@ -1673,47 +1677,67 @@
     banner.classList.add('show');
     bannerText.textContent = 'Downloading Python 3.12 WebAssembly Runtime (~12MB)...';
 
-    pyodideLoadingPromise = new Promise(async function(resolve, reject) {
-      try {
-        if (typeof loadPyodide === 'undefined') {
-          await new Promise(function(res, rej) {
-            const script = document.createElement('script');
-            script.src = 'https://cdn.jsdelivr.net/pyodide/v0.25.1/full/pyodide.js';
-            script.onload = res;
-            script.onerror = function() { rej(new Error('Failed to load Pyodide script from CDN')); };
-            document.head.appendChild(script);
-          });
-        }
-
-        bannerText.textContent = 'Compiling WebAssembly modules...';
-        pyodideInstance = await loadPyodide({
-          stdout: function(text) {
-            if (activeOutputSink) {
-              activeOutputSink.append(text, 'stdout');
-            }
-          },
-          stderr: function(text) {
-            if (activeOutputSink) {
-              activeOutputSink.append(text, 'stderr');
-            }
-          }
-        });
-
+    pyodideLoadingPromise = new Promise(function(resolve, reject) {
+      let settled = false;
+      const timer = setTimeout(function() {
+        if (settled) return;
+        settled = true;
         banner.classList.remove('show');
         if (statusPython) {
-          statusPython.innerHTML = '<span style="color:var(--success);">🐍 Python: Ready (Wasm 3.12)</span>';
+          statusPython.innerHTML = '<span style="color:var(--danger);">🐍 Python: Load timed out</span>';
         }
-        showToast('Python WebAssembly engine ready!');
-        resolve(pyodideInstance);
-      } catch (err) {
-        banner.classList.remove('show');
-        if (statusPython) {
-          statusPython.innerHTML = '<span style="color:var(--danger);">🐍 Python: Failed to load</span>';
-        }
-        logError('Python', 'Failed to load Pyodide: ' + err.message);
+        logError('Python', PYODIDE_LOAD_TIMEOUT_ERROR);
         pyodideLoadingPromise = null;
-        reject(err);
-      }
+        reject(new Error(PYODIDE_LOAD_TIMEOUT_ERROR));
+      }, PYODIDE_LOAD_TIMEOUT_MS);
+      (async function() {
+        try {
+          if (typeof loadPyodide === 'undefined') {
+            await new Promise(function(res, rej) {
+              const script = document.createElement('script');
+              script.src = 'https://cdn.jsdelivr.net/pyodide/v0.25.1/full/pyodide.js';
+              script.onload = res;
+              script.onerror = function() { rej(new Error('Failed to load Pyodide script from CDN')); };
+              document.head.appendChild(script);
+            });
+          }
+
+          bannerText.textContent = 'Compiling WebAssembly modules...';
+          pyodideInstance = await loadPyodide({
+            stdout: function(text) {
+              if (activeOutputSink) {
+                activeOutputSink.append(text, 'stdout');
+              }
+            },
+            stderr: function(text) {
+              if (activeOutputSink) {
+                activeOutputSink.append(text, 'stderr');
+              }
+            }
+          });
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+
+          banner.classList.remove('show');
+          if (statusPython) {
+            statusPython.innerHTML = '<span style="color:var(--success);">🐍 Python: Ready (Wasm 3.12)</span>';
+          }
+          showToast('Python WebAssembly engine ready!');
+          resolve(pyodideInstance);
+        } catch (err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          banner.classList.remove('show');
+          if (statusPython) {
+            statusPython.innerHTML = '<span style="color:var(--danger);">🐍 Python: Failed to load</span>';
+          }
+          logError('Python', 'Failed to load Pyodide: ' + err.message);
+          pyodideLoadingPromise = null;
+          reject(err);
+        }
+      })();
     });
 
     return pyodideLoadingPromise;
@@ -3391,6 +3415,8 @@
     }
   }
 
+  const SQL_ROW_LIMIT = 500;
+
   async function executeSql(code, ctx) {
     const db = await initSqlJsEngine();
     const results = db.exec(code);
@@ -3399,14 +3425,32 @@
       return;
     }
     results.forEach(function(result) {
+      const values = Array.isArray(result.values) ? result.values : [];
+      const shown = values.slice(0, SQL_ROW_LIMIT);
       ctx.add({
         type: 'table',
         columns: (result.columns || []).map(function(col) { return col === null || col === undefined ? '' : String(col); }),
-        rows: (result.values || []).map(function(row) {
+        rows: shown.map(function(row) {
           return (row || []).map(function(val) { return val === null ? 'NULL' : String(val); });
         })
       });
+      if (values.length > SQL_ROW_LIMIT) {
+        // P3-E: the query executes fully; only the rendered rows are bounded.
+        ctx.append('… ' + (values.length - SQL_ROW_LIMIT) + ' more rows not shown (limit ' + SQL_ROW_LIMIT + ')', 'stdout');
+      }
     });
+  }
+
+  /**
+   * P3-E: the sql.js database is app-wide (shared by every notebook/cell) and
+   * persists until reload or this reset. Reset closes it and drops the cached
+   * init promise so the next SQL run starts from a fresh empty database.
+   */
+  function resetSqlDatabase() {
+    try { if (sqlJsDb) sqlJsDb.close(); } catch (e) {}
+    sqlJsDb = null;
+    sqlJsInitPromise = null;
+    showToast('SQL database reset');
   }
 
   // --------------------------------------------------------------------------
@@ -3426,6 +3470,11 @@
   const JS_SANDBOX_UNAVAILABLE_ERROR = 'JavaScript sandbox is unavailable';
   const JS_SANDBOX_INVALID_ERROR = 'JavaScript sandbox returned an invalid result';
   const JS_TRUNCATION_NOTE = '… output truncated (sandbox limit) …';
+  // P3-E: a host-side timeout closes the pending/never-settling run vectors.
+  // A synchronous infinite loop blocks the shared renderer thread and cannot be
+  // interrupted without a worker; that limit is documented, not claimed.
+  const JS_RUN_TIMEOUT_MS = 10000;
+  const JS_RUN_TIMEOUT_ERROR = 'JavaScript execution timed out; reload the page';
 
   let jsRunnerFrame = null;
   let jsRunnerPort = null;
@@ -3605,17 +3654,17 @@
       '</body></html>';
   }
 
-  function markJsRunnerDead() {
+  function markJsRunnerDead(reason) {
     if (jsRunnerDead) return;
     jsRunnerDead = true;
     try { if (jsRunnerPort) jsRunnerPort.close(); } catch (e) {}
     jsRunnerPort = null;
-    const err = new Error(JS_SANDBOX_DEAD_ERROR);
+    const err = new Error(reason || JS_SANDBOX_DEAD_ERROR);
     jsPendingRuns.forEach(function(rec) { rec.reject(err); });
     jsPendingRuns.clear();
     jsPendingVars.forEach(function(done) { done(); });
     jsPendingVars.clear();
-    logError('System', JS_SANDBOX_DEAD_ERROR, '');
+    logError('System', err.message, '');
   }
 
   /** Idempotent boot: one frame, one port, one promise. Never retried. */
@@ -3818,12 +3867,36 @@
     }
     const id = 'jsrun-' + (++jsRunSeq) + '-' + Date.now().toString(36);
     return await new Promise(function(resolve, reject) {
-      jsPendingRuns.set(id, { resolve: resolve, reject: reject });
+      let settled = false;
+      const timer = setTimeout(function() {
+        if (settled) return;
+        settled = true;
+        jsPendingRuns.delete(id);
+        // Fail closed: the pending run is abandoned with the timeout error and
+        // the realm is marked dead, so later runs are rejected until reload.
+        try { reject(new Error(JS_RUN_TIMEOUT_ERROR)); } catch (e) {}
+        markJsRunnerDead(JS_RUN_TIMEOUT_ERROR);
+      }, JS_RUN_TIMEOUT_MS);
+      const record = {
+        resolve: function(value) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: function(err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      };
+      jsPendingRuns.set(id, record);
       try {
         jsRunnerPort.postMessage({ channel: JS_RUNNER_CHANNEL, type: 'run', id: id, code: String(code) });
       } catch (err) {
         jsPendingRuns.delete(id);
-        reject(new Error(JS_SANDBOX_UNAVAILABLE_ERROR));
+        record.reject(new Error(JS_SANDBOX_UNAVAILABLE_ERROR));
       }
     });
   }
@@ -4990,6 +5063,7 @@
     { title: 'Save Notebook', category: 'File', shortcut: 'Ctrl+S', action: function() { saveNotebookNativeOrFallback(false); } },
     { title: 'Save Notebook As…', category: 'File', action: function() { saveNotebookNativeOrFallback(true); } },
     { title: 'Run All Cells', category: 'Run', shortcut: 'Shift+F5', action: function() { document.getElementById('btnRunAll').click(); } },
+    { title: 'Reset SQL Database', category: 'Run', action: function() { resetSqlDatabase(); } },
     { title: 'Clear All Outputs', category: 'Run', action: function() { document.getElementById('btnClearAllOutputs').click(); } },
     { title: 'Toggle Variable Inspector', category: 'View', action: function() { toggleVarInspector(); } },
     { title: 'Add Python Cell', category: 'Insert', action: function() { addCellBelow((getActiveNotebook().cells.slice(-1)[0] || {}).id, 'python'); } },

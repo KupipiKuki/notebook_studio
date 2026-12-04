@@ -635,3 +635,97 @@ Post-auditor-remediation evidence (final app blob `43b84e3a…`; prior builds we
 because the P3-C app never hides the editor); stability **140/140**; full matrix **490/490** at
 `--workers=4`; rollback **2/2**; `--list` **490 in 10 files**; inline syntax **163,787 chars**;
 spec parse and `git diff --check` clean.
+
+## 5. Batch P3-E — SQL scope/reset/row cap, runtime timeouts, documented limits (N19)
+
+Status: **P3-E implemented; independent QA/QC and auditor decision pending.** Binding addendum:
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §16 (committed `5d98caa`). P3-A/B/C are
+approved; P3-D is approved with findings (`343d04c`) with its remediation committed (`7bbcf12`) and
+awaiting the auditor amendment. Gate G3 remains undeclared.
+
+### 5.1 Scope
+
+Plan §6 bullets 6 and 7: document the app-wide sql.js scope, add a reset command and a render row
+cap; bound the JS pending-run and Pyodide loader waits; document what cannot be cancelled. Rows
+S4-26…S4-30 (S4-20…S4-25b are P3-D).
+
+### 5.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `SQL_ROW_LIMIT` / `executeSql` | Each result renders at most 500 rows; when truncated, append `… N more rows not shown (limit 500)`; the query still executes fully (`db.exec` stays synchronous). |
+| `resetSqlDatabase` + palette | Closes the shared DB (`close()`), nulls `sqlJsDb`/`sqlJsInitPromise`, toasts `SQL database reset`; added as the **Reset SQL Database** command in the Run category. |
+| `JS_RUN_TIMEOUT_MS` / `runInJsSandbox` / `markJsRunnerDead(reason)` | Host timer per run (10 s). On timeout: remove the pending entry, reject with `JavaScript execution timed out; reload the page`, and mark the realm dead so later runs get `JavaScript sandbox was terminated; reload the page` until reload. The single frame is not recreated. |
+| `PYODIDE_LOAD_TIMEOUT_MS` / `getPyodide` | Loader wait bounded at 30 s; on timeout hide the banner, log once, clear `pyodideLoadingPromise` (retry possible), reject with `Pyodide load timed out; reload the page`. A late load success may still set the instance. |
+
+No new persisted field, storage key, schema, export, Studio Bus, worker, dependency or test hook.
+P3-A/B/C/D semantics and successful output formatting are unchanged; the SQL cap only truncates
+rendered rows with a note.
+
+### 5.3 Behavior notes
+
+- SQL is one app-wide database shared by every notebook/cell; schema persists until reload or the
+  palette reset. `db.exec` is synchronous and cannot be interrupted; only rendering is capped.
+- A never-settling JS run no longer stays `[*]` forever: it fails with a timeout and the sandbox is
+  marked dead fail-closed. A **synchronous** infinite loop blocks the shared renderer thread, so the
+  timer cannot fire — documented as a limit (a worker would be required).
+- A hanging Pyodide loader fails after 30 s and the next run can retry cleanly (no sink is assigned
+  by the loader). A late loader success may make a subsequent run work.
+- A pending Python cell is not cancellable: it keeps `[*]` and blocks later Pyodide work through the
+  P3-B queue, but JS cells still run; reload clears the transient state. No hard Python/SQL timeout
+  is claimed.
+
+### 5.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P3-E (P3-D approved) | `43b84e3a53026fa7c7b598312a590eae3b2038a0` | `7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1` | 206,967 | 5,195 | 5,196 |
+| P3-E candidate | `e65a6cc6b22c76dbf66ed1653b799cf4a6688202` | `11340BA739B8DA9D43A7A6878EE699EBDE65AA848DF5775AFE046F1AFA35C3F3` | 210,152 | 5,269 | 5,270 |
+
+Negative-control app: the byte-exact P3-D file extracted from blob `43b84e3a…` to
+`%TEMP%\opencode\notebook-studio-pre-p3e.html` (`git hash-object --no-filters` verified).
+
+### 5.5 Tests added (`tests/phase3-e-runtime-limits.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`. SQL uses the labeled sql.js double extended with
+`scope`/`rows` and `close()` (backward compatible); the Pyodide double gained `hangFirstLoad`/`hang`.
+Timeout rows use Playwright's page clock to fast-forward host timers (no 30 s waits, no fixed
+sleeps).
+
+| Row | Assertion |
+| --- | --- |
+| S4-26 | nbB sees nbA's table (app-wide scope); the palette reset closes the DB (`closed=1`); the next select is `[!]` `no such table`. The execution prompt is `[2]` because the counter is app-global. |
+| S4-27 | 600 rows render exactly 500 table rows plus `… 100 more rows not shown (limit 500)`. |
+| S4-28 | A never-settling JS run times out (`[!]`, exact message) with one runner frame; the next run is `[!]` terminated (fail-closed). |
+| S4-29 | A hanging first Pyodide load times out (`[!]`, exact message); the retry loads and renders its own output at `[1]`. |
+| S4-30 | A pending Python run stays `[*]` (non-cancellable), a JS cell still commits, and reload shows `[ ]` (no persistence). |
+
+### 5.6 Evidence (P3-E)
+
+| Check | Result |
+| --- | --- |
+| P3-E matrix, Chromium + Firefox, file + http | **20/20 passed** (10 Chromium, 10 Firefox; 10 file, 10 http) |
+| Negative control, byte-exact P3-D app | **16 failed / 4 passed** — S4-26/27/28/29 fail on every combo; S4-30 is the documented lock |
+| P3-A regression | **28/28 passed** |
+| P3-B regression | **24/24 passed** |
+| P3-C regression | **28/28 passed** |
+| P3-D regression | **28/28 passed** |
+| P2-B regression | **66/66 passed** |
+| P2-A regression | **82/82 passed** |
+| Stability (`--repeat-each=5`, P3-E) | **100/100 passed** |
+| Full committed matrix | **510/510 passed** at `--workers=4` |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **510 tests in 11 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 166,968 chars; spec parse OK; diff check clean) |
+
+### 5.7 Residuals and limits (P3-E)
+
+- No Python hard timeout or cancellation; a pending Python op blocks later Pyodide work (P3-B queue)
+  but JS cells stay responsive.
+- A synchronous JS infinite loop blocks the shared renderer thread and cannot be interrupted without
+  a worker; only pending/never-settling runs are closed by the host timeout.
+- `db.exec` is synchronous and cannot be interrupted; the row cap bounds only rendered rows.
+- Real sql.js is not exercised in the committed matrix (labeled double); real Pyodide/matplotlib,
+  WebKit and native pickers remain outside.
+- G3 still requires P3-F (static guards/docs) and the final audit.

@@ -492,22 +492,40 @@ export const AUTOSAVE_WAIT_MS = 950;
 // without the CDN. It does not replace real UI interaction — the cell is run
 // with the real run button and asserted through the real DOM.
 // ---------------------------------------------------------------------------
-export async function installSqlDouble(page) {
+export async function installSqlDouble(page, config) {
+  const cfg = config || {};
   await page.route('**/sql-wasm.js', (route) => route.fulfill({
     status: 200,
     contentType: 'application/javascript; charset=utf-8',
     body: `
-// API-boundary double (sql.js engine) — labeled per Phase 2 rules.
-window.__sqlDouble = { queries: [] };
+// API-boundary double (sql.js engine) — labeled per Phase 2/P3-E rules.
+window.__sqlDouble = {
+  queries: [], closed: 0, state: { hasTable: false },
+  scope: ${cfg.scope ? 'true' : 'false'}, rows: ${JSON.stringify(cfg.rows || null)}
+};
 window.initSqlJs = function() {
   return Promise.resolve({
     Database: function() {
       this.exec = function(sql) {
-        window.__sqlDouble.queries.push(String(sql));
-        return [{
-          columns: ['id', 'name'],
-          values: [[1, 'alpha'], [2, null]]
-        }];
+        var src = String(sql);
+        window.__sqlDouble.queries.push(src);
+        if (window.__sqlDouble.scope) {
+          if (/CREATE\\s+TABLE/i.test(src)) window.__sqlDouble.state.hasTable = true;
+          if (/DROP/i.test(src)) window.__sqlDouble.state.hasTable = false;
+          if (/SELECT/i.test(src)) {
+            if (!window.__sqlDouble.state.hasTable) throw new Error('no such table: t');
+            return [{ columns: ['v'], values: [[1]] }];
+          }
+          return [];
+        }
+        if (window.__sqlDouble.rows) {
+          return [{ columns: ['n'], values: window.__sqlDouble.rows }];
+        }
+        return [{ columns: ['id', 'name'], values: [[1, 'alpha'], [2, null]] }];
+      };
+      this.close = function() {
+        window.__sqlDouble.state.hasTable = false;
+        window.__sqlDouble.closed++;
       };
     }
   });
@@ -579,6 +597,9 @@ export async function installPyodideQueueDouble(page, config) {
 
     window.loadPyodide = function(opts) {
       loadCount++;
+      if (cfg.hangFirstLoad && loadCount === 1) {
+        return new Promise(function() {});
+      }
       if (cfg.failFirstLoad && loadCount === 1) {
         return Promise.reject(new Error(cfg.failMessage || 'CDN load failed (double)'));
       }
@@ -612,6 +633,7 @@ export async function installPyodideQueueDouble(page, config) {
           }
           const tag = run ? run.tag : 'unknown';
           mark('START', tag);
+          if (run && run.hang) return new Promise(function() {});
           await sleep(run && run.delay ? run.delay : 0);
           if (run && run.throwIfMissing && !(run.throwIfMissing in state)) {
             mark('END', tag, { threw: true });
