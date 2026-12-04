@@ -17,7 +17,8 @@ and both origins, the byte-exact pre-P4-B control fails all 28 combinations, the
 committed matrix is 584/584, and no hostile content executes in the current application.
 The seven original findings (QA-P4B-01..07) are closed by the remediation review in section
 13; the two residuals QA-P4B-08/09 are closed by section 14, and QA-P4B-10 is informational
-and noted there. No open finding blocks the P4-B format/output/language evidence.
+and noted there. The auditor's AUD-P4B-01/03 are closed by section 15; AUD-P4B-02/04 remain
+noted. No open finding blocks the P4-B format/output/language evidence.
 
 **Gate G4 is not declared by this report.** P4-B contributes Jupyter format, schema
 validation, output-preservation and language/polyglot evidence only. P4-C..P4-F remain
@@ -740,6 +741,98 @@ current code and test diff. No prior audit report was modified.
 informational and noted. QA-P4B-01..07 remain closed as recorded in section 13. Gate G4 is
 still not declared; P4-B contributes only the Jupyter format/validation/output/language
 evidence, and P4-C..P4-F remain.
+
+This addendum modifies only `docs/audit/Notebook_Studio_Phase4B_QAQC.md`. No app, test,
+fixture, handoff, record, cycle-log or prior audit file was changed; nothing was pushed,
+merged, reset, cleaned, stashed or switched.
+
+---
+
+## 15. Addendum 2026-12-04 - AUD-P4B-01/03 closure
+
+### 15.1 Submission and identity
+
+Review of `e7b1383` ("Phase 4 P4-B auditor remediation: CSS preview and broader schema
+negatives (AUD-P4B-01/03)") on top of `8167247` (the auditor decision) and `8a0d00c`. The
+app is unchanged:
+
+| Item | Value |
+| --- | --- |
+| HEAD | `e7b1383743e42e7d96c8a73c19d5059728e9ca8d` |
+| App git blob | `6b8e5258fe28398a9a8d2ed15d7e38d642e2e6b2` |
+| App SHA-256 (CRLF working tree) | `CCA99E921A69EB7265F877C917F2100C160BCE2C29368124377AA2F50F1ED520` |
+| `git diff 004b07f..HEAD -- scripts/notebook-studio.html` | empty |
+| `git show --stat e7b1383` | 3 files: P4-B spec, implementation record, cycle log; no app |
+| Prior audit reports changed | none; `git diff 8a0d00c..HEAD -- docs/audit` adds only the auditor decision |
+
+The spec change adds a CSS cell plus its note assertion to S5-08 and adds missing
+`nbformat`, code-without-outputs, bad `output_type`, missing `language_info.name` and
+inherited-key fixtures to S5-07. No production behaviour changed.
+
+### 15.2 Evidence
+
+| Check | Result |
+| --- | --- |
+| P4-B matrix | **28/28 passed** (14 Chromium, 14 Firefox; 14 `file`, 14 `http`) |
+| S5-07 | **4/4** |
+| S5-08 (CSS + HTML note) | **4/4** |
+| Negative control (`0286321b...`) | **0/28 passed, 28/28 failed** |
+| Full matrix | **584/584 clean in the grouped suites on this identical app** (232 + 82 + 6 + 36 + 28 + 66 + 132 + 2); a clean single-run 584/584 exists on the earlier `975febf0` |
+| Stability | prior **140/140** on this identical app (`6b8e5258...`) |
+| Rollback | **2/2** current |
+| `--list` | **584 tests in 14 files** |
+| Inline syntax | **OK (182,734 chars)** |
+| Spec/helper parse / `git diff --check` | **OK / clean** |
+
+One P4-B rerun was 21/28 because Chromium collected `net::ERR_NAME_NOT_RESOLVED` console
+errors from the CDN; the immediate clean rerun was **28/28**. This is environmental, not an
+assertion or app failure.
+
+### 15.3 AUD-P4B-01 closure: CSS preview branch
+
+Independent mutant: from a `%TEMP%` copy of the final app, change only the export branch
+
+```js
+} else if (block.type === 'html' || block.type === 'css') {
+```
+
+to `} else if (block.type === 'html') {`, so the CSS preview emits no note. S5-08 then failed
+**4/4** (Chromium file/http, Firefox file/http) at line 228:
+
+```
+Expected: {"kind":"text","text":"HTML/CSS preview omitted from .ipynb export (not portable)"}
+Received: []
+```
+
+The repository app blob was re-verified afterwards (`6b8e5258...` / `CCA99E92...`).
+**AUD-P4B-01 is CLOSED from QA's side.**
+
+### 15.4 AUD-P4B-03 confirmation: broader schema negatives
+
+Direct helper checks on the new S5-07 fixtures all reject:
+
+| Fixture | Validator result |
+| --- | --- |
+| missing `nbformat` | `missing required "nbformat"` |
+| code cell without `outputs` | cell `oneOf` matched 0 |
+| bad `output_type` | output/cell `oneOf` matched 0 |
+| `language_info` missing `name` | `missing required "name"` |
+
+The inherited-key fixtures remain in S5-07; the earlier reverted-`in` validator mutant
+(S5-07 4/4 fail) is unchanged by this commit because the helper was not modified.
+**AUD-P4B-03 is CLOSED as a coverage item**; AUD-P4B-02 (failed-run semantics) and
+AUD-P4B-04 (comparative round trip) remain documented notes for P4-E/coverage.
+
+### 15.5 Record and verdict
+
+Record §2.12 matches the diff: S5-08 runs and validates a CSS cell and asserts both HTML and
+CSS notes; S5-07 adds the four schema negatives; AUD-P4B-01/03 are recorded closed and
+AUD-P4B-02/04 noted. No prior audit report was modified.
+
+**P4-B QA/QC verdict remains PASS.** The application is unchanged, the CSS-only branch-drop
+mutant is now caught 4/4, the new schema negatives are non-vacuous, and no P4-B assertion
+regressed. Gate G4 remains undeclared; P4-B contributes only the Jupyter
+format/validation/output/language evidence, and P4-C..P4-F remain.
 
 This addendum modifies only `docs/audit/Notebook_Studio_Phase4B_QAQC.md`. No app, test,
 fixture, handoff, record, cycle-log or prior audit file was changed; nothing was pushed,
