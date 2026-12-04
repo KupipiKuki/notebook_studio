@@ -23,7 +23,8 @@ closed by the remediation review in section 14: QA-P4C-01 and QA-P4C-02 are clos
 and QA-P4C-03 is closed as a documented test-side limitation. On the remediated spec
 the byte-exact pre-P4-C control fails 12 of 16 combinations (S5-13/S5-15/S5-16) and
 passes the four S5-14 verbatim-markdown combinations; the old 8/8 control figure is
-retained as the pre-remediation history in section 7.
+retained as the pre-remediation history in section 7. The auditor's AUD-P4C-01 is
+closed in section 15; AUD-P4C-02 remains the documented test-reader limitation.
 
 **Gate G4 is not declared by this report.** P4-C contributes the adaptive-fence,
 exact-code-text and verbatim-Markdown evidence only. P4-D (Studio Bus v2), P4-E
@@ -557,3 +558,95 @@ Residual R-P4C-01 (the punctuation class is not fully locked by the synthetic va
 informational and does not reopen the original finding. **Gate G4 remains NOT
 DECLARED**; P4-D..P4-F remain unimplemented. The only repository change in this
 re-review is the appended addendum and the amended verdict in this report.
+
+---
+
+## 15. Addendum (2026-12-04) - AUD-P4C-01 closure on `e2b36cc`
+
+**Status: AUD-P4C-01 CLOSED; AUD-P4C-02 remains Informational (test-side reader).
+P4-C verdict remains PASS.** This addendum is my own focused re-verification of the
+auditor remediation commit; it does not rely on the record's claims.
+
+### B1. Submission and identity
+
+- **HEAD:** `e2b36ccd88a2461290327bb0695b0e60a5640451` ("Phase 4 P4-C auditor
+  remediation: punctuation probe closes AUD-P4C-01") on top of `d82835c` (auditor
+  decision), `21d54c4`, my closure report `9b2e4c5` and `ca280b3`.
+- **Files changed by `e2b36cc`:** four - the P4-C spec (+14), the handoff (+4/-2),
+  the implementation record (+22/-6) and the cycle log (+4). No app, fixture or prior
+  report change.
+- **App diff `ca280b3..HEAD -- scripts/notebook-studio.html`:** empty. Blob
+  `4991bdc5844e6858b0eb875545e517f6e01d699d`; SHA-256
+  `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D`.
+  Re-verified after both mutants.
+- **Prior reports:** `git log 9b2e4c5..HEAD -- docs/audit/Notebook_Studio_Phase4C_QAQC.md`
+  is empty; the coder did not modify this QA report or any earlier report.
+
+### B2. Change under review
+
+S5-15 keeps the canonical assertions and the two earlier probes (`Weird Lang` ->
+`weirdlang`, empty -> `text`), then adds a synthetic `C++ (legacy)` option on the real
+language `<select>` and expects `c++legacy`. The implementation is unchanged:
+`String(language || '').trim().toLowerCase().replace(/[^a-z0-9_+.-]/g, '')` keeps
+`+`, deletes space/parentheses, and would return `text` only for an empty result.
+
+### B3. Independent mutant evidence
+
+Both mutants were `%TEMP%\opencode\p4c-mutants-aud\*.html` copies, run through the
+full 16-test P4-C spec via `NB_APP_PATH`; the repository blob was re-verified after
+each.
+
+| Mutant | Observed | Rows that failed |
+| --- | --- | --- |
+| lowercase + whitespace strip only (punctuation survives; would emit `c++(legacy)`) | 12 passed / 4 failed | S5-15 4/4: Chromium file/http, Firefox file/http |
+| allowed class without `+` (would emit `clegacy`) | 12 passed / 4 failed | S5-15 4/4: Chromium file/http, Firefox file/http |
+
+An additional mutant that removes only `.` from the allowed class still passes
+**16/16**: no fake language in S5-15 contains a literal period. This is recorded as
+**R-P4C-02 (Informational)** below. It does not weaken the closure of the reported
+gap: the whitespace-only-strip mutant that motivated AUD-P4C-01 is now caught, and the
+allowed `+` deletion is caught too.
+
+### B4. Re-verification evidence
+
+| Check | Command | Result |
+| --- | --- | --- |
+| S5-15 focused | `npx playwright test tests/phase4-c-markdown.spec.js -g "S5-15" --workers=4` | **4/4 passed** on the clean rerun |
+| P4-C matrix | `npx playwright test tests/phase4-c-markdown.spec.js --workers=4` | **16/16 passed** (8 Chromium, 8 Firefox; 8 file, 8 http; each row 4/4) |
+| Negative control | same spec with the byte-exact P4-B app via `NB_APP_PATH` | **12 failed / 4 passed**; S5-13/S5-15/S5-16 fail on all four combinations, S5-14 passes 4/4 |
+| Full matrix | `npx playwright test --workers=4` | **600/600 passed** in 6.5 min |
+| Stability | `npx playwright test tests/phase4-c-markdown.spec.js --repeat-each=5 --workers=4` | **80/80 passed** in 52 s |
+| Test list | `npx playwright test --list` | **600 tests in 15 files** |
+| Inline syntax | `node tests/check-inline-syntax.mjs` | **OK (184,029 chars)** |
+| Spec parse / whitespace | `node --check` on the P4-C spec; `git diff --check ca280b3..HEAD` | **OK / clean** |
+
+Environmental note: the first focused S5-15 attempt was 0/4 because the app's
+Google-Fonts requests failed with `ERR_NAME_NOT_RESOLVED` / CORS console errors at the
+final `mon.expectNone()`; all punctuation assertions had already passed. The immediate
+rerun at the same `--workers=4` was 4/4 in 14 s. This is the known CDN boot/egress
+noise class, not a P4-C behavior failure.
+
+### B5. Documentation consistency and residuals
+
+- Handoff Addendum D now records the third probe (`C++ (legacy)` -> `c++legacy`) and
+  says it pins the allowed `+`/`.` and the deletion of spaces and parentheses. The
+  implementation matches; the **`.` part is not actually exercised** by the probe,
+  which is R-P4C-02 (wording overstatement plus a narrow coverage gap, informational).
+- Record sections 3.5, 3.8 and 3.9 describe the same probe, the closed residual and
+  the unchanged **12 failed / 4 passed** control; my runs match those counts. The
+  cycle-log entry's "S5-15 targeted 8/8 Chromium" is consistent with a Chromium-only
+  targeted run; my independent run was 4/4 across both browsers and both origins.
+- **AUD-P4C-02 remains Informational**: the test-side extractor still cannot
+  distinguish a fenced block inside a Markdown cell; it carries the limitation comment
+  from QA-P4C-03, and fixtures avoid that shape. The app emits Markdown verbatim and
+  is unaffected.
+- **R-P4C-02 (Informational, new):** the literal `.` (and `-`/`_`) allowed characters
+  are not directly exercised; a mutant that drops `.` from the class survives 16/16.
+  The app code is correct. A future synthetic value such as `foo.bar` would pin it.
+  This does not reopen AUD-P4C-01, whose actionable gap (punctuation-deletion /
+  whitespace-only strip) is now caught.
+- No app, test, handoff, record, cycle log, auditor decision, fixture or prior report
+  was modified by this re-review; only this report addendum and the verdict sentence.
+
+**Amended status: AUD-P4C-01 CLOSED; AUD-P4C-02 Informational; P4-C verdict PASS;
+Gate G4 NOT DECLARED.**
