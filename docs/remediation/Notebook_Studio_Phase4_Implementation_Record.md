@@ -219,7 +219,7 @@ or the Studio Bus.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P4-B (P4-A final) | `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88` | `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF` | 213,241 | 5,338 | 5,339 |
-| P4-B candidate | `ea5e788920e55f055e2e7c13af5ea34cd91b932a` | `02BA394B1CF4DA347347ADCFB9BC6102DB6420D2EAB81045D6AB2D58ADF6E20D` | 224,879 | 5,615 | 5,616 |
+| P4-B candidate | `975febf024b698228ee5119c5e536c3f08d4e6ac` | `C25876FB0584EBD618BE5F72580DCE9D6D13A655343A0872F3D0DF9EB5AF74F0` | 225,453 | 5,625 | 5,626 |
 
 Negative-control app: the byte-exact P4-A file extracted from blob `0286321b…` to
 `%TEMP%\opencode\notebook-studio-pre-p4b.html` (`git hash-object --no-filters` verified; 207,903 bytes
@@ -229,16 +229,18 @@ in LF form).
 
 Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
 `trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed sleeps. Pyodide/SQL use the labeled
-API-boundary doubles; schema validation is offline against the vendored file.
+API-boundary doubles; schema validation is offline against the vendored file. Rows S5-07…S5-12 plus
+the additive S5-08b mid-run snapshot row.
 
 | Row | Assertion |
 | --- | --- |
 | S5-07 | Mixed export validates with zero errors; markdown cells have no outputs/execution_count; code cells do; five invalid fixtures (nbformat 3/4.5, bogus cell_type, markdown with outputs, non-array outputs) are rejected. |
 | S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV and HTML preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
+| S5-08b | A pending run exports `execution_count: null` and `outputs: []` (never a stale count). |
 | S5-09 | Mixed notebook omits language_info/kernelspec and declares polyglot/languages/per-cell language/cellId; Python-only, JS-only and markdown-only metadata are honest. |
-| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
+| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; fractional code counts and markdown counts import as null; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
 | S5-11 | Export→import→export validates; source/language/cellId/executionCount and normalized text/PNG outputs are equal; the second-generation export is byte-stable. |
-| S5-12 | Hostile `text/html`, invalid/oversized `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders; no script executes; repairs logged. |
+| S5-12 | Hostile `text/html`, invalid and oversized `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders, no iframe is created, two PNG repairs are logged; no script executes. |
 
 ### 2.7 Authorized prior-test update
 
@@ -251,17 +253,17 @@ transient-field bans are unchanged. This is the handoff §12.3 item 2b contract 
 
 | Check | Result |
 | --- | --- |
-| P4-B matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
-| Negative control, byte-exact P4-A app | **24/24 failed** — all six rows fail on every combination (no schema validity/outputs/language metadata/round trip/hostile-output handling in the old export) |
+| P4-B matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox; 14 file, 14 http) |
+| Negative control, byte-exact P4-A app | **28/28 failed** — all seven rows fail on every combination (no schema validity/outputs/language metadata/round trip/hostile-output handling/mid-run count in the old export) |
 | P1 import + persistence regression | **232/232 passed** |
 | P2-A regression (incl. updated QA-S2-03) | **82/82 passed** |
 | P3-F static guards | **6/6 passed** |
 | P4-A regression | **36/36 passed** on the clean rerun (one chain attempt hit four Firefox 60 s boot timeouts; the full 580 matrix was green) |
-| Stability (`--repeat-each=5`, P4-B) | **120/120 passed** |
-| Full committed matrix | **580/580 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P4-B) | **140/140 passed** |
+| Full committed matrix | **584/584 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
-| `npx playwright test --list` | **580 tests in 14 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 181,681 chars; spec parse OK; diff check clean) |
+| `npx playwright test --list` | **584 tests in 14 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 182,255 chars; spec/helper parse OK; diff check clean) |
 
 ### 2.9 Residuals and limits (P4-B)
 
@@ -274,3 +276,26 @@ transient-field bans are unchanged. This is the handoff §12.3 item 2b contract 
 - Import accepts `nbformat_minor` below 4; export is 4.4.
 - Real Pyodide/matplotlib and real sql.js remain outside the matrix (labeled doubles).
 - P4-A AUD-P4A-03 failed-run count semantics remain documented for P4-E.
+
+### 2.10 QA remediation (QA-P4B-01..07)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase4B_QAQC.md`, `1d8cc59`) returned **PASS WITH
+FINDINGS**; no application defect beyond the noted edge cases.
+
+- **QA-P4B-01 (Low, counts):** `execution_count` is now accepted only for code cells and only as a
+  non-negative integer; fractional counts and markdown/raw counts import as null. S5-10 covers both
+  with a fixture and re-export assertion.
+- **QA-P4B-02 (Low, PNG validation):** base64 is now canonical (length % 4) and decoded with `atob`;
+  the decoded byte length must be ≤ 2 MiB. S5-12 includes an oversized fixture and asserts the repair.
+- **QA-P4B-03 (Low, mid-run Jupyter):** a running cell exports `execution_count: null` and an empty
+  outputs array. New S5-08b locks it.
+- **QA-P4B-04/05 (Low, test strength):** S5-12 now asserts two `image/png ignored` repairs and that
+  no output iframe exists, so the invalid-PNG-accept and hostile-HTML-iframe mutants are caught.
+- **QA-P4B-06 (Low, validator):** `required`/`properties`/`additionalProperties` use own-property
+  checks; S5-07 adds root- and cell-level `toString` extra-property fixtures.
+- **QA-P4B-07 (Informational, message):** an unknown per-cell language repair now names the actual
+  resolved fallback language, not always “python”.
+
+Post-remediation evidence (final identity below): matrix **28/28**; control **28/28 failed**;
+stability **140/140**; full matrix **584/584** at `--workers=4`; rollback **2/2**; `--list` **584 in
+14 files**; inline **182,255**; spec/helper parse and `git diff --check` clean.

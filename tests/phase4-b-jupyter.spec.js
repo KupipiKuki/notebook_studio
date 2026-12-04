@@ -162,6 +162,9 @@ for (const origin of ORIGINS) {
         { ...doc, cells: [{ cell_type: 'markdown', metadata: {}, source: '# x', outputs: [] }] },
         { ...doc, cells: [{ cell_type: 'code', metadata: {}, source: '', outputs: {},
           execution_count: null }] },
+        { ...doc, toString: 'inherited-key-probe' },
+        { ...doc, cells: [{ cell_type: 'markdown', metadata: {}, source: '# x',
+          toString: 'inherited-key-probe' }] },
       ];
       for (const candidate of bad) {
         expect(validateNbformat(candidate).length).toBeGreaterThan(0);
@@ -215,6 +218,32 @@ for (const origin of ORIGINS) {
       expect(bytes).not.toContain('outputModel');
       expect(bytes).not.toContain('lastExecutionTime');
       expect(bytes).not.toContain('data:image/png');
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S5-08b: a pending run exports a null count and no outputs.
+    // ---------------------------------------------------------------
+    test('S5-08b N09: a pending run never exports a stale Jupyter count', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, workspace([
+        cell('r', 'javascript', "return 'ONE';"),
+      ]));
+      await runAndWait(page, 0);
+      expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
+
+      await h.editCell(page, 0,
+        'await new Promise(function(r) { setTimeout(r, 6000); });\nreturn \'LATE\';');
+      await h.runCell(page, 0);
+      await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
+
+      const doc = JSON.parse((await exportIpynb(page)).bytes);
+      expect(validateNbformat(doc)).toEqual([]);
+      expect(doc.cells[0].execution_count).toBe(null);
+      expect(doc.cells[0].outputs).toEqual([]);
+
+      await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 })
+        .not.toBe('[*]');
       mon.expectNone();
     });
 
@@ -320,6 +349,23 @@ for (const origin of ORIGINS) {
       expect(await h.getCellContent(page, 0)).toBe('raw text');
       expect(await h.errorCount(page)).toBe(errRaw + 1);
 
+      // Fractional counts and markdown-cell counts are not valid; both import
+      // as no count and re-export as null.
+      const countDoc = ipynbDoc([
+        { cell_type: 'code', metadata: {}, source: 'x = 1', execution_count: 1.5, outputs: [] },
+        { cell_type: 'markdown', metadata: {}, source: '# m', execution_count: 7 },
+      ]);
+      await importDocument(page, 'counts.ipynb', JSON.stringify(countDoc));
+      await expect.poll(() => h.activeTabName(page), { timeout: 15000 }).toBe('counts.nb');
+      expect(await cellPrompt(page, 0).textContent()).toBe('[ ]');
+      expect(await cellPrompt(page, 1).textContent()).toBe('[ ]');
+      const countsJson = JSON.parse((await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      })).bytes);
+      expect(countsJson.cells[0].executionCount).toBe(null);
+      expect(countsJson.cells[1].executionCount).toBe(null);
+
       // Atomic rejection: nbformat 3 and a missing nbformat must not mutate
       // the workspace or import a partial notebook.
       const tabsBeforeBad = await h.tabCount(page);
@@ -393,6 +439,7 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       await page.goto(appUrl, { timeout: 60000 });
       await h.waitForApp(page);
+      const oversized = 'A'.repeat(Math.ceil(2 * 1024 * 1024 * 4 / 3) + 8);
       const hostile = ipynbDoc([
         {
           cell_type: 'code',
@@ -408,6 +455,7 @@ for (const origin of ORIGINS) {
               data: { 'application/javascript': 'window.__pwned = 2;' }, metadata: {} },
             { output_type: 'error', ename: 'E', evalue: 'boom', traceback: ['boom'] },
             { output_type: 'display_data', data: { 'image/png': h.TEST_PNG_B64 }, metadata: {} },
+            { output_type: 'display_data', data: { 'image/png': oversized }, metadata: {} },
           ],
         },
       ], { language_info: { name: 'python' } });
@@ -417,8 +465,12 @@ for (const origin of ORIGINS) {
       await expect.poll(() => h.activeTabName(page), { timeout: 15000 }).toBe('hostile.nb');
       expect(await cellOutputLines(page, 0)).toEqual(['SAFE']);
       expect(await cellCard(page, 0).locator('.cell-output img').count()).toBe(1);
+      await expect(cellCard(page, 0).locator('.cell-output iframe')).toHaveCount(0);
       expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
       expect(await h.errorCount(page)).toBeGreaterThanOrEqual(errBefore + 1);
+      const logText = await page.locator('#errorLogList').textContent();
+      expect((logText.match(/image\/png ignored/g) || []).length).toBeGreaterThanOrEqual(2);
+      expect(logText).toContain('unsupported MIME payload ignored');
       mon.expectNone();
     });
   });

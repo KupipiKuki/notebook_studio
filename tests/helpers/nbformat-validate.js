@@ -99,14 +99,16 @@ function walk(schema, value, root, at, errors) {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
     if (schema.required !== undefined) {
       for (const key of schema.required) {
-        if (!(key in value)) errors.push(at + ': missing required "' + key + '"');
+        if (!Object.prototype.hasOwnProperty.call(value, key)) {
+          errors.push(at + ': missing required "' + key + '"');
+        }
       }
     }
     const props = schema.properties || {};
     const patterns = schema.patternProperties ? Object.keys(schema.patternProperties) : [];
     if (schema.additionalProperties !== undefined) {
       for (const key of Object.keys(value)) {
-        if (key in props) continue;
+        if (Object.prototype.hasOwnProperty.call(props, key)) continue;
         if (patterns.some((p) => new RegExp(p).test(key))) continue;
         if (schema.additionalProperties === false) {
           errors.push(at + ': unexpected property "' + key + '"');
@@ -116,7 +118,9 @@ function walk(schema, value, root, at, errors) {
       }
     }
     for (const key of Object.keys(props)) {
-      if (key in value) walk(props[key], value[key], root, at + '.' + key, errors);
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        walk(props[key], value[key], root, at + '.' + key, errors);
+      }
     }
     for (const p of patterns) {
       for (const key of Object.keys(value)) {

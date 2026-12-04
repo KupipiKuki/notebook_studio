@@ -4410,7 +4410,10 @@
           cell_type: 'code',
           metadata: cellMetadata,
           source: jupyterSource(cell.content),
-          execution_count: (typeof cell.executionCount === 'number' &&
+          // A pending run has no committed output or count (run start clears
+          // the output model), so the document must not claim a stale count.
+          execution_count: (cell.__runState !== 'running' &&
+            typeof cell.executionCount === 'number' &&
             isFinite(cell.executionCount) && cell.executionCount >= 0)
             ? cell.executionCount : null,
           outputs: buildJupyterOutputs(cell)
@@ -5045,8 +5048,13 @@
         const png = data['image/png'];
         if (typeof png === 'string') {
           const b64 = png.replace(/\s+/g, '');
-          const maxBase64 = Math.ceil(JUPYTER_MAX_PNG_BYTES * 4 / 3) + 4;
-          if (/^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length <= maxBase64) {
+          const maxEncoded = Math.ceil(JUPYTER_MAX_PNG_BYTES * 4 / 3) + 4;
+          let decodedBytes = null;
+          if (b64.length <= maxEncoded && b64.length % 4 === 0 &&
+              /^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+            try { decodedBytes = atob(b64).length; } catch (e) { decodedBytes = null; }
+          }
+          if (decodedBytes !== null && decodedBytes <= JUPYTER_MAX_PNG_BYTES) {
             blocks.push({ type: 'plot', src: 'data:image/png;base64,' + b64 });
             supported = true;
           } else {
@@ -5110,10 +5118,11 @@
         if (c.cell_type === 'raw') repairs.push('cell ' + i + ': raw cell imported as markdown');
       } else {
         const nsLanguage = normalizeImportLanguage(nsMeta && nsMeta.language);
-        if (nsMeta && nsMeta.language && !nsLanguage) {
-          repairs.push('cell ' + i + ': unknown language "' + String(nsMeta.language) + '" — python');
-        }
         language = nsLanguage || notebookLanguage || 'python';
+        if (nsMeta && nsMeta.language && !nsLanguage) {
+          repairs.push('cell ' + i + ': unknown language "' + String(nsMeta.language) +
+            '" — ' + language);
+        }
       }
 
       const type = language === 'markdown' ? 'markdown' : 'code';
@@ -5123,7 +5132,8 @@
       while (seenIds[id]) id = uid();
       seenIds[id] = true;
       cell.id = id;
-      if (typeof c.execution_count === 'number' && isFinite(c.execution_count) &&
+      if (c.cell_type === 'code' && typeof c.execution_count === 'number' &&
+          isFinite(c.execution_count) && Math.floor(c.execution_count) === c.execution_count &&
           c.execution_count >= 0) {
         cell.executionCount = c.execution_count;
       }
