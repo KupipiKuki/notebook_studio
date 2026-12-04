@@ -13,14 +13,17 @@ fences and exact code text (N13)") on top of `8a01dfb` (P4-B auditor amendment) 
 start and end of the review; the only repository change made by this review is this
 report.
 
-**P4-C QA/QC verdict: PASS WITH FINDINGS.** All 16 P4-C combinations pass (4 rows x
-2 browsers x 2 origins), the byte-exact pre-P4-C control fails exactly the eight
-S5-13/S5-16 combinations and passes the eight S5-14/S5-15 lock combinations, the full
-committed matrix is 600/600 at `--workers=4`, stability is 80/80, and every requested
+**P4-C QA/QC verdict: PASS (amended 2026-12-04; originally PASS WITH FINDINGS).**
+All 16 P4-C combinations pass (4 rows x 2 browsers x 2 origins), the full committed
+matrix is 600/600 at `--workers=4`, stability is 80/80, and every requested fence/text
 mutant is caught. No application defect was found: the export equals an independent
 oracle exactly, Markdown cells are verbatim, and the adaptive fence covers every
-embedded backtick run. The findings are test-coverage/documentation issues only
-(QA-P4C-01..03); none blocks the P4-C Markdown evidence.
+embedded backtick run. The three original findings are retained in section 10 and are
+closed by the remediation review in section 14: QA-P4C-01 and QA-P4C-02 are closed,
+and QA-P4C-03 is closed as a documented test-side limitation. On the remediated spec
+the byte-exact pre-P4-C control fails 12 of 16 combinations (S5-13/S5-15/S5-16) and
+passes the four S5-14 verbatim-markdown combinations; the old 8/8 control figure is
+retained as the pre-remediation history in section 7.
 
 **Gate G4 is not declared by this report.** P4-C contributes the adaptive-fence,
 exact-code-text and verbatim-Markdown evidence only. P4-D (Studio Bus v2), P4-E
@@ -393,14 +396,14 @@ at-most-once cross-studio delivery, and accurate fail/retry states. P4-C supplie
 the Markdown adaptive-fence and exact-text portion of that gate. P4-D, P4-E and P4-F
 remain.
 
-**P4-C verdict: PASS WITH FINDINGS.** The adaptive Markdown fence and exact-text
-remediation is accepted: the app identity is as recorded, the export is exact against
-an independent oracle, the 16-combination matrix and the full 600-test matrix are
-green, the negative control fails exactly the two intended rows on every combination,
-the locks are honest, and the requested mutants are all caught. QA-P4C-01 is a
-low-severity test-coverage gap (normalization-removal survives); QA-P4C-02 and
-QA-P4C-03 are informational coverage/reader limitations. No app change is required by
-this report.
+**P4-C verdict: PASS (amended 2026-12-04; originally PASS WITH FINDINGS).** The
+adaptive Markdown fence and exact-text remediation is accepted: the app identity is
+unchanged, the export is exact against an independent oracle, the 16-combination
+matrix and the full 600-test matrix are green, the negative control fails exactly the
+three intended rows on every combination, and the locks are honest. The original
+findings in section 10 are retained for history and are closed in section 14;
+QA-P4C-01/02 are closed by the remediated rows, and QA-P4C-03 is closed as a
+documented test-side limitation. No app change is required by this report.
 
 ---
 
@@ -414,3 +417,143 @@ docs/audit/Notebook_Studio_Phase4C_QAQC.md
 
 The app, tests, handoff, implementation record, cycle log, prior reports and fixture
 were not modified; nothing was pushed, merged, reset, cleaned, stashed or switched.
+
+---
+
+## 14. Addendum (2026-12-04) - QA-P4C-01/02/03 closure on `ca280b3`
+
+**Closure status: QA-P4C-01 CLOSED, QA-P4C-02 CLOSED, QA-P4C-03 CLOSED (noted).
+Amended P4-C verdict: PASS.** The original findings in section 10 are retained
+unchanged as the historical record. This addendum records my own re-verification of
+the remediation commit; it does not rely on the record's claims.
+
+### A1. Remediation submission and identity
+
+- **HEAD:** `ca280b3715d06fcbd7ba030230c53e6b8ebd4f49` ("Phase 4 P4-C QA
+  remediation: normalizer mutant coverage, Markdown exactness, reader note
+  (QA-P4C-01..03)") on top of my report `361a904`, itself on `e687cb9`.
+- **Files changed by `ca280b3`:** exactly four - `tests/phase4-c-markdown.spec.js`
+  (+47/-5), the Phase 4 handoff (+16), the implementation record (+29/-3) and the
+  cycle log (+4). No app or fixture change.
+- **App diff `e687cb9..HEAD -- scripts/notebook-studio.html`:** empty. Blob
+  `4991bdc5844e6858b0eb875545e517f6e01d699d`; SHA-256
+  `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D`; 227,227
+  bytes. Re-verified after the control and all mutant runs.
+- **Prior reports:** `git log 361a904..HEAD -- docs/audit` is empty; my `361a904`
+  report was not modified by the coder.
+
+### A2. QA-P4C-01 closure (normalizer is now load-bearing)
+
+S5-15 keeps the original canonical-language assertions and now drives the real
+language control (not an app hook):
+
+1. it adds a synthetic option `Weird Lang`, sets the select to it and dispatches
+   `change`; the app's own `onchange` assigns `cell.language = 'Weird Lang'`; the
+   export must emit `weirdlang`;
+2. it sets the select value to `''` (the DOM value for a non-option string),
+   dispatches `change`; the export must emit `text`.
+
+Independent mutants (TEMP app copies, `NB_APP_PATH`, full 16-test spec each):
+
+| Mutant | Observed | Rows that failed |
+| --- | --- | --- |
+| emit `String(cell.language || '')` instead of `normalizeFenceLanguage` | 12 passed / 4 failed | S5-15 4/4: Chromium file/http, Firefox file/http |
+| lowercase but do not strip spaces | 12 passed / 4 failed | S5-15 4/4: Chromium file/http, Firefox file/http |
+
+The raw-language mutant emits `Weird Lang` (a space in the info string) and `''`
+(no `text` fallback), so the extracted language list no longer equals the expected
+`['weirdlang', ...]` / `['text', ...]`. The lower-case-only mutant leaves
+`weird lang` in the fence line and fails the same equality. The other three rows stay
+green in both mutant runs because their languages are canonical.
+
+The strengthened negative control behaves as documented: **12 failed / 4 passed** -
+S5-13, S5-15 and S5-16 fail on all four browser/origin combinations; S5-14 passes on
+all four. S5-15 is now a non-vacuous discriminator, not just a canonical-language
+lock. QA-P4C-01 is **CLOSED**.
+
+**Residual R-P4C-01 (Informational, new).** The synthetic value only exercises case,
+space and the empty fallback. An extra mutant that lowercases and removes whitespace
+but leaves other disallowed characters (I used `.replace(/\s/g, '')`, so `!` survives)
+passes **16/16**. The app's exact `[a-z0-9_+.-]` character class is therefore not
+fully locked by S5-15, although the application code is correct and the pinned rule is
+documented in Addendum D. This is narrower than the original finding (removing the
+normalizer entirely is now caught) and is recorded as a residual, not a reopening:
+a further synthetic value such as `Weird!Lang` would close it if desired.
+
+### A3. QA-P4C-02 closure (S5-14 is byte-exact)
+
+The old `startsWith` + `toContain` assertions are gone. S5-14 now asserts:
+
+```
+expect(md).toBe('# phase4c.nb\n\n' + source + '\n\n');
+```
+
+with `source` containing inline backticks, `<div>`-looking text, trailing spaces,
+Unicode (`\u{1F600}` and `café`) and two trailing newlines.
+
+- Normal matrix: **4/4 passed** (both browsers, both origins), and **8/8** across
+  S5-14 + S5-15 in the targeted rerun.
+- P4-B control: **4/4 passed** - the old exporter already emitted Markdown cells
+  verbatim, so this remains an honest pre-green lock.
+- Mutant check: an app copy that appends one space after the Markdown cell source
+  fails S5-14 **4/4**; the other rows remain green (12 passed / 4 failed). The
+  assertion is therefore genuinely byte-exact.
+
+QA-P4C-02 is **CLOSED**.
+
+### A4. QA-P4C-03 closure (documented reader limitation)
+
+`extractFencedBlocks` now carries an explicit limitation comment: any top-level line
+of 3+ backticks plus an allowed info string is treated as an opening fence, so a
+Markdown cell that embeds its own fenced code block would be misread; fixtures avoid
+that shape. The reader logic is otherwise unchanged, is test-side only, and does not
+affect the app. The finding was Informational and asked for documentation; QA-P4C-03
+is **CLOSED (noted)**.
+
+### A5. Re-verification evidence
+
+All browser runs were sequential; no suite ran concurrently.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| S5-14 + S5-15 | `npx playwright test tests/phase4-c-markdown.spec.js -g "S5-14|S5-15" --workers=4` | **8/8 passed** (S5-14 4/4, S5-15 4/4) on the quiet rerun |
+| P4-C matrix | `npx playwright test tests/phase4-c-markdown.spec.js --workers=4` | **16/16 passed** (8 Chromium, 8 Firefox; 8 file, 8 http; each row 4/4) |
+| Negative control | same spec with the byte-exact P4-B app via `NB_APP_PATH` | **12 failed / 4 passed** (per browser 6 failed / 2 passed; per origin 6 failed / 2 passed; S5-14 the only passing row) |
+| Full matrix | `npx playwright test --workers=4` | **600/600 passed** in 6.5 min |
+| Stability | `npx playwright test tests/phase4-c-markdown.spec.js --repeat-each=5 --workers=4` | **80/80 passed** in 52 s |
+| Test list | `npx playwright test --list` | **600 tests in 15 files** |
+| Inline syntax | `node tests/check-inline-syntax.mjs` | **OK (184,029 chars)** |
+| Spec parse | `node --check tests/phase4-c-markdown.spec.js` | **OK** |
+| Whitespace | `git diff --check` (report staged later) | **clean** |
+
+Environmental note: the first targeted S5-14/S5-15 run was 5/8 because three Firefox
+workers timed out waiting 60 s for `.notebook-cell .CodeMirror` during app boot (Google
+Fonts/CDN), with no assertion executed; the immediate rerun at the same
+`--workers=4` was 8/8 in 9 s. This is the known boot-budget flake class recorded in the
+Phase 1/2 evidence, not a P4-C behavior failure.
+
+### A6. Documentation consistency
+
+- Handoff Addendum D says `normalizeFenceLanguage` is trim, lowercase, delete
+  everything outside `[a-z0-9_+.-]`, and return `text` only when the result is empty.
+  The app source matches this exactly:
+  `String(language || '').trim().toLowerCase().replace(/[^a-z0-9_+.-]/g, '')` then
+  `cleaned || 'text'`.
+- Addendum D records the changed control classification (P4-B app now fails S5-15),
+  which matches my **12 failed / 4 passed** run.
+- Record section 3.8 describes the same three closures and the same 12/4 control; its
+  quoted 16/16, 80/80, 600/600, 600-in-15-files, 184,029-char and 2/2 rollback
+  figures match my independent runs (the 2/2 rollback is included in the 600-test
+  full matrix).
+- No prior audit report, handoff section, record section before 3.8, cycle-log entry
+  before the remediation entry, app file or test fixture was modified by this
+  re-review; the only change is this addendum.
+
+### A7. Amended verdict
+
+**P4-C QA/QC verdict: PASS.** QA-P4C-01 and QA-P4C-02 are closed with independent
+mutant/control evidence, and QA-P4C-03 is closed as a documented test-side limitation.
+Residual R-P4C-01 (the punctuation class is not fully locked by the synthetic value) is
+informational and does not reopen the original finding. **Gate G4 remains NOT
+DECLARED**; P4-D..P4-F remain unimplemented. The only repository change in this
+re-review is the appended addendum and the amended verdict in this report.
