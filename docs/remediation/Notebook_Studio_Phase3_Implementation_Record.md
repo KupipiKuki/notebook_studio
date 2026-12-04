@@ -790,6 +790,11 @@ No application change: the final app identity is frozen at the P3-E + P3-D-resid
 - Phase 3 specs: no `.skip`/`.only`/`fixme`/`waitForTimeout(`.
 - Record contains the computed app SHA-256 and git blob hash plus the final byte count; the trust
   model documents the Phase 3 boundaries/limits and the G3 status.
+- Evidence-addendum markers: `createOutputContext(..., isLive)`, all five run-all summary strings,
+  and function-window-scoped commit/render checks; the record is also checked for the CRLF/line
+  identity, the trust model for each Phase 3 coverage marker, and both for the undeclared G3
+  status. The spec-hygiene scan includes the guard spec itself by building its forbidden literals
+  dynamically.
 
 ### 6.4 Final evidence
 
@@ -825,3 +830,22 @@ No application change: the final app identity is frozen at the P3-E + P3-D-resid
 - Real Pyodide/matplotlib/sql.js, WebKit and native pickers remain outside the matrix (labeled
   doubles).
 - G3 is declared only by the independent auditor after this package is verified.
+
+### 6.7 QA remediation (QA-P3F-01..03)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase3F_QAQC.md`) returned **PASS WITH FINDINGS**; no
+app change was involved.
+
+- **QA-P3F-01 (Low, guard strength):** S4-31 now asserts `createOutputContext(..., isLive)`, all five
+  run-all summary strings, and checks the commit/disposal markers inside function windows instead
+  of only as global substrings.
+- **QA-P3F-02 (Low, docs identity):** S4-33 now pins the CRLF-pair and line counts, each trust-model
+  Phase 3 coverage marker, and the undeclared-G3 status in the record/trust model.
+- **QA-P3F-03 (Informational, hygiene):** the spec-hygiene scan now includes the guard spec itself
+  by building the forbidden literals dynamically, so the static spec no longer excludes itself.
+
+Post-remediation evidence (no app change; blob `511778be…`): static guards **6/6**; full matrix
+**520/520** at `--workers=4`; stability **30/30**; rollback **2/2**; `--list` **520 in 12 files**;
+inline **167,058**; spec parse and `git diff --check` clean. The guard mutant checks (removed
+`disposeOutput`, `hasMarkdownSource`, runner marker; `.only`; fixed sleep; altered record identity)
+fail in a temporary repo copy, not the working tree.
