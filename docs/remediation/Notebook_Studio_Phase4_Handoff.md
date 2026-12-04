@@ -276,6 +276,7 @@ every export, so E may land last but must not be skipped for a green matrix.
 | S5-02 | JSON round trip into a fresh context | export → import via `#fileInput` → re-export; deep-equal `id`, `name`, `cells` (order/fields); executionCounts preserved; no repair notes |
 | S5-03 | Legacy document without format/version; workspace-shaped state | legacy imports with identical cells and no format error; `{activeId,notebooks}` still imports tabs, drops invalid entries with a repair, activeId honored |
 | S5-04 | Version/format guards and repairs | `formatVersion: 2`, `'1'`, `0`; `format: 'other'`; non-array `cells` → explicit error toast/log, notebook count unchanged; duplicate cell ids regenerate; `py`/`md` aliases map; unknown language → canonical `python` |
+| S5-04b | Import the same document twice | both tabs exist, the second notebook id is regenerated (never merged/overwritten), and one collision-repair log entry is recorded |
 | S5-05 | Export snapshot consistency | edit without running → exported text is the edit in all four formats; start a slow run on a cell that already has a committed output → export JSON/HTML mid-run; exported content has only the committed output, no stream text, no `[*]`, and storage `np_notebook_state` is byte-identical before/after each export |
 | S5-06 | Import limits | NUL byte, >5 MB, >5000 cells, invalid JSON → explicit errors, notebook count and active tab unchanged |
 
@@ -543,10 +544,10 @@ browser runs with the committed matrix.
 - **P4-A** control: the Phase 3 final app, blob
   `511778be5308db66320b0b2dc98784a6daf71412`, extracted byte-exactly with
   `git cat-file blob … > %TEMP%\opencode\notebook-studio-pre-p4.html` and verified with
-  `git hash-object --no-filters` (`511778be…`). Expect S5-01/04/05 to fail (no format/version,
-  version ignored, stale count). S5-02 is a pre-green round-trip lock (the legacy importer already
-  preserved id/name/cells); S5-03a/S5-03b and S5-06 are documented locks. Observed: 12 failed / 16
-  passed (Addendum B).
+  `git hash-object --no-filters` (`511778be…`). Expect S5-01/04/04b/05 to fail (no format/version,
+  version ignored, no collision repair, stale count). S5-02 is a pre-green round-trip lock (the
+  legacy importer already preserved id/name/cells); S5-03a/S5-03b and S5-06 are documented locks.
+  Observed: 16 failed / 16 passed (Addendum B).
 - **P4-B** control: the P4-A candidate blob recorded in the P4-A record. Expect S5-08/09/11 to fail
   (no outputs/language metadata/round trip); S5-07 also fails on the pre-P4 export because markdown
   cells carry `outputs`/`execution_count`; S5-10 fails (Python default); S5-12 is a pre-green lock.
@@ -660,6 +661,7 @@ Stop and report (do not weaken or skip) if:
 | S5-02 | P4-A | JSON exact round trip |
 | S5-03 | P4-A | Legacy/workspace import |
 | S5-04 | P4-A | Format/version guards and repairs |
+| S5-04b | P4-A | Notebook-id collision repair |
 | S5-05 | P4-A | Committed-only export snapshot |
 | S5-06 | P4-A | Import limits |
 | S5-07 | P4-B | nbformat 4.4 schema validation |
@@ -699,9 +701,9 @@ cells preserved, and exports never write the document envelope into workspace st
 
 ## 18. Addendum B — P4-A control classification (2026-12-03)
 
-Observed on the byte-exact Phase 3 app (`511778be…`), both browsers and both origins: **12 failed /
-16 passed**. S5-01, S5-04 and S5-05 fail on all four combinations; S5-02 passes on all four as a
-**pre-green lock** because the pre-P4 importer already preserved `id`/`name`/`cells` and the legacy
+Observed on the byte-exact Phase 3 app (`511778be…`), both browsers and both origins: **16 failed /
+16 passed**. S5-01, S5-04, S5-04b and S5-05 fail on all four combinations; S5-02 passes on all four as
+a **pre-green lock** because the pre-P4 importer already preserved `id`/`name`/`cells` and the legacy
 shape round-trips (the new document envelope is what S5-01/S5-04 test); S5-03a/S5-03b and S5-06 pass
-as locks of existing behavior. The non-vacuous discriminators are S5-01, S5-04 and S5-05; no row was
-weakened or skipped.
+as locks of existing behavior. The non-vacuous discriminators are S5-01, S5-04, S5-04b and S5-05; no
+row was weakened or skipped.

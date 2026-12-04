@@ -59,7 +59,8 @@ Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
 `trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed test sleeps. S5-02 imports into a fresh
 browser context (empty storage) so the preserved notebook id cannot collide with a flushed prior
 workspace. S5-03 is split into S5-03a (legacy document) and S5-03b (workspace state) so each starts
-from a clean context instead of reloading over seeded storage.
+from a clean context instead of reloading over seeded storage; S5-04 is split into S5-04 (guards and
+cell repairs) and S5-04b (notebook-id collision repair).
 
 | Row | Assertion |
 | --- | --- |
@@ -68,6 +69,7 @@ from a clean context instead of reloading over seeded storage.
 | S5-03a | A legacy document (no format/version) imports unchanged; aliases normalize. |
 | S5-03b | Workspace-shaped `{activeId,notebooks}` imports valid tabs, drops the invalid one, honors `activeId`. |
 | S5-04 | `formatVersion` 2/`'1'`/0, wrong `format`, and non-array `cells` are rejected atomically with the exact message and no tab/cell change; duplicate cell ids regenerate, aliases/unknown language normalize. |
+| S5-04b | Importing the same document twice keeps both tabs, regenerates the second notebook id, and records one collision-repair log entry. |
 | S5-05 | Mid-run export: running cell count `null`, no output, no `[*]`; the other cell's committed output is present; storage keeps `schemaVersion` and no document envelope. |
 | S5-06 | Literal NUL/binary, >5 MB, >5000 cells and invalid JSON are rejected with explicit errors and no mutation. |
 
@@ -85,15 +87,15 @@ No other prior-phase test changed.
 
 | Check | Result |
 | --- | --- |
-| P4-A matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox; 14 file, 14 http) |
-| Negative control, byte-exact Phase 3 app | **12 failed / 16 passed** — S5-01/S5-04/S5-05 fail on all four combinations; S5-02 passes on all four as a pre-green round-trip lock (the legacy importer already preserved id/name/cells; the new envelope is S5-01/S5-04); S5-03a/S5-03b/S5-06 pass as locks of existing behavior |
+| P4-A matrix, Chromium + Firefox, file + http | **32/32 passed** (16 Chromium, 16 Firefox; 16 file, 16 http) |
+| Negative control, byte-exact Phase 3 app | **16 failed / 16 passed** — S5-01/S5-04/S5-04b/S5-05 fail on all four combinations; S5-02 passes on all four as a pre-green round-trip lock (the legacy importer already preserved id/name/cells; the new envelope is S5-01/S5-04); S5-03a/S5-03b/S5-06 pass as locks of existing behavior |
 | P1 import + persistence regression | **232/232 passed** |
 | P2-A regression | **82/82 passed** |
 | P3-F static guards (incl. re-anchored S4-33) | **6/6 passed** |
-| Stability (`--repeat-each=5`, P4-A) | **140/140 passed** |
-| Full committed matrix | **548/548 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P4-A) | **160/160 passed** |
+| Full committed matrix | **552/552 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
-| `npx playwright test --list` | **548 tests in 13 files** |
+| `npx playwright test --list` | **552 tests in 13 files** |
 | Inline syntax / spec parse / `git diff --check` | OK (inline script 169,720 chars; spec parse OK; diff check clean) |
 
 ### 1.8 Residuals and limits (P4-A)

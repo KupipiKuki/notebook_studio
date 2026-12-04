@@ -275,6 +275,35 @@ for (const origin of ORIGINS) {
     });
 
     // ---------------------------------------------------------------
+    // S5-04b: importing the same document twice keeps both tabs and
+    // regenerates the second notebook id (collision repair).
+    // ---------------------------------------------------------------
+    test('S5-04b N08: a notebook-id collision is repaired, not merged', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, h.soloWorkspace());
+      const doc = {
+        format: 'notebook-studio',
+        formatVersion: 1,
+        id: 'collide-1',
+        name: 'collide.nb',
+        cells: [cell('cc', 'javascript', 'return 1;')],
+      };
+
+      await importDocument(page, 'collide.nb', JSON.stringify(doc));
+      await expect.poll(() => h.tabCount(page), { timeout: 15000 }).toBe(2);
+      const first = JSON.parse((await exportJson(page)).bytes);
+      expect(first.id).toBe('collide-1');
+
+      const errBefore = await h.errorCount(page);
+      await importDocument(page, 'collide.nb', JSON.stringify(doc));
+      await expect.poll(() => h.tabCount(page), { timeout: 15000 }).toBe(3);
+      const second = JSON.parse((await exportJson(page)).bytes);
+      expect(second.id).not.toBe('collide-1');
+      expect(await h.errorCount(page)).toBeGreaterThanOrEqual(errBefore + 1);
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
     // S5-05: exports are committed-only snapshots and never write storage.
     // ---------------------------------------------------------------
     test('S5-05 N05: exports use the committed snapshot, never a pending run', async ({ page }) => {
