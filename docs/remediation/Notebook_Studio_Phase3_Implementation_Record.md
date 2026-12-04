@@ -531,7 +531,7 @@ single runner frame/BroadcastChannel, or successful output formatting.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P3-D (P3-C approved) | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
-| P3-D candidate | `43b84e3a53026fa7c7b598312a590eae3b2038a0` | `7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1` | 206,967 | 5,195 | 5,196 |
+| P3-D candidate | `511778be5308db66320b0b2dc98784a6daf71412` | `1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6` | 210,242 | 5,270 | 5,271 |
 
 Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…` to
 `%TEMP%\opencode\notebook-studio-pre-p3d.html` (`git hash-object --no-filters` verified).
@@ -557,18 +557,18 @@ hook, and DOM frame counts. 50 cycles are real UI operations (adder, action butt
 
 | Check | Result |
 | --- | --- |
-| P3-D matrix, Chromium + Firefox, file + http | **28/28 passed** (14 Chromium, 14 Firefox; 14 file, 14 http) |
-| Negative control, byte-exact P3-C app | **4 failed / 24 passed** — S4-25 fails on every combo; S4-25b is pre-green (the P3-C app never hides the editor); S4-20/21/22/23/24 are pre-green bounds/locks |
+| P3-D matrix, Chromium + Firefox, file + http | **32/32 passed** (16 Chromium, 16 Firefox; 16 file, 16 http) |
+| Negative control, byte-exact P3-C app | **4 failed / 28 passed** — S4-25 fails on every combo; S4-25b/S4-25c are pre-green (the P3-C app never hides the editor); S4-20/21/22/23/24 are pre-green bounds/locks |
 | P3-A regression | **28/28 passed** |
 | P3-B regression | **24/24 passed** |
 | P3-C regression | **28/28 passed** |
 | P2-B regression | **66/66 passed** |
 | P2-A regression | **82/82 passed** |
-| Stability (`--repeat-each=5`, P3-D) | **140/140 passed** |
-| Full committed matrix | **490/490 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P3-D) | **160/160 passed** |
+| Full committed matrix | **514/514 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
-| `npx playwright test --list` | **490 tests in 10 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 163,787 chars; spec parse OK; diff check clean) |
+| `npx playwright test --list` | **514 tests in 11 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 167,058 chars; spec parse OK; diff check clean) |
 
 ### 4.7 Residuals and limits (P3-D)
 
@@ -600,8 +600,12 @@ Independent QA (`docs/audit/Notebook_Studio_Phase3D_QAQC.md`) reviewed `51065de`
   disconnected and their change handlers detached (via the tracker), not a disposal-call count.
 - **QA-P3D-03 (Low, evidence limits):** the 50-cycle retention result is DOM/wrapper/handler/global
   listener accounting, not heap/GC proof; reference nulling is code-reviewed and not directly
-  observable. Mutants removing `off('change')` or the wrapper removal are caught; removing only the
-  ref nulling survives and is documented as a residual.
+  observable. Mutants removing `off('change')` are caught by S4-20/S4-22/S4-24 (150/150/2
+  stale handlers); removing the Markdown hide is caught by S4-25; making `disposeOutput` a no-op is
+  caught (S4-21). Removing only the explicit wrapper-removal line **survives** because
+  `renderCells` clears the container, which disconnects every wrapper — that line is defensive and
+  the container clear is the effective removal (documented residual). Removing only the reference
+  nulling is likewise not observable.
 - **QA-P3D-04/05 (Informational):** the helper's 120 ms tab settle is pre-existing; the
   stale-completion clear path has no frame to tear down; listener instrumentation is global-only.
   No action beyond documentation.
@@ -622,26 +626,27 @@ The independent auditor (`docs/audit/Notebook_Studio_Phase3D_Auditor_Decision.md
 approved P3-D with two findings.
 
 - **AUD-P3D-01 (Low, application edge):** the Markdown-hide condition fired for any `outputModel`,
-  including a failed/empty output that has no `.markdown-rendered-view`, leaving the cell with no
-  visible editor. Fix: hide the editor only when the output model contains a `markdown` block.
-  S4-25b asserts a failed Markdown output keeps the editor visible across a rerender; the
-  over-broad-hide mutant fails S4-25b **4/4**.
+  including a failed/empty output that has no `.markdown-rendered-view` (or an empty view), leaving
+  the cell with no visible editor. Fix: hide the editor only when the output model contains a
+  `markdown` block **and the source is non-empty**; S4-25b covers the failed path and S4-25c the
+  empty-source path; the over-broad-hide mutant fails S4-25b **4/4** and the no-source-gate mutant
+  fails S4-25c **4/4**.
 - **AUD-P3D-02 (Informational, docs):** corrected the G3-21/S4-20/S4-24 wording in the handoff,
   record §4.5/§4.7 and the spec header; the historical cycle-log P3-D entry's
   `toTextArea`/post-boot wording is superseded by the QA-remediation entry.
 
-Post-auditor-remediation evidence (final app blob `43b84e3a…`; prior builds were `fb6a3610…` and
-`408e1113…`): matrix **28/28**; control **4 failed / 24 passed** (S4-25 only; S4-25b is pre-green
-because the P3-C app never hides the editor); stability **140/140**; full matrix **490/490** at
-`--workers=4`; rollback **2/2**; `--list` **490 in 10 files**; inline syntax **163,787 chars**;
-spec parse and `git diff --check` clean.
+Post-auditor-remediation evidence (final app blob `511778be…`, which includes the empty-source
+residual fix; the auditor-reviewed build was `43b84e3a…`, earlier `408e1113…`/`fb6a3610…`): matrix
+**32/32**; control **4 failed / 28 passed** (S4-25 only; S4-25b/25c pre-green); stability **160/160**;
+full matrix **514/514** at `--workers=4`; rollback **2/2**; `--list` **514 in 11 files**; inline
+syntax **167,058 chars**; spec parse and `git diff --check` clean.
 
 ## 5. Batch P3-E — SQL scope/reset/row cap, runtime timeouts, documented limits (N19)
 
-Status: **P3-E implemented; independent QA/QC and auditor decision pending.** Binding addendum:
-`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §16 (committed `5d98caa`). P3-A/B/C are
-approved; P3-D is approved with findings (`343d04c`) with its remediation committed (`7bbcf12`) and
-awaiting the auditor amendment. Gate G3 remains undeclared.
+Status: **P3-E implemented; independent QA PASS WITH FINDINGS (informational); auditor decision
+pending.** Binding addendum: `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §16 (committed
+`5d98caa`). P3-A/B/C are approved; P3-D is approved with findings (`343d04c`) with its remediation
+committed (`7bbcf12`) and awaiting the auditor amendment. Gate G3 remains undeclared.
 
 ### 5.1 Scope
 
@@ -656,7 +661,7 @@ S4-26…S4-30 (S4-20…S4-25b are P3-D).
 | `SQL_ROW_LIMIT` / `executeSql` | Each result renders at most 500 rows; when truncated, append `… N more rows not shown (limit 500)`; the query still executes fully (`db.exec` stays synchronous). |
 | `resetSqlDatabase` + palette | Closes the shared DB (`close()`), nulls `sqlJsDb`/`sqlJsInitPromise`, toasts `SQL database reset`; added as the **Reset SQL Database** command in the Run category. |
 | `JS_RUN_TIMEOUT_MS` / `runInJsSandbox` / `markJsRunnerDead(reason)` | Host timer per run (10 s). On timeout: remove the pending entry, reject with `JavaScript execution timed out; reload the page`, and mark the realm dead so later runs get `JavaScript sandbox was terminated; reload the page` until reload. The single frame is not recreated. |
-| `PYODIDE_LOAD_TIMEOUT_MS` / `getPyodide` | Loader wait bounded at 30 s; on timeout hide the banner, log once, clear `pyodideLoadingPromise` (retry possible), reject with `Pyodide load timed out; reload the page`. A late load success may still set the instance. |
+| `PYODIDE_LOAD_TIMEOUT_MS` / `getPyodide` | Loader wait bounded at 30 s; on timeout hide the banner, record the timeout once in the System log (the failed run adds its normal cell error entry), clear `pyodideLoadingPromise` (retry possible), reject with `Pyodide load timed out; reload the page`. A late load success may still set the instance. |
 
 No new persisted field, storage key, schema, export, Studio Bus, worker, dependency or test hook.
 P3-A/B/C/D semantics and successful output formatting are unchanged; the SQL cap only truncates
@@ -680,7 +685,8 @@ rendered rows with a note.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P3-E (P3-D approved) | `43b84e3a53026fa7c7b598312a590eae3b2038a0` | `7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1` | 206,967 | 5,195 | 5,196 |
-| P3-E candidate | `e65a6cc6b22c76dbf66ed1653b799cf4a6688202` | `11340BA739B8DA9D43A7A6878EE699EBDE65AA848DF5775AFE046F1AFA35C3F3` | 210,152 | 5,269 | 5,270 |
+| P3-E candidate (committed) | `e65a6cc6b22c76dbf66ed1653b799cf4a6688202` | `11340BA739B8DA9D43A7A6878EE699EBDE65AA848DF5775AFE046F1AFA35C3F3` | 210,152 | 5,269 | 5,270 |
+| Final candidate (P3-E + P3-D empty-source fix) | `511778be5308db66320b0b2dc98784a6daf71412` | `1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6` | 210,242 | 5,270 | 5,271 |
 
 Negative-control app: the byte-exact P3-D file extracted from blob `43b84e3a…` to
 `%TEMP%\opencode\notebook-studio-pre-p3e.html` (`git hash-object --no-filters` verified).
@@ -710,13 +716,13 @@ sleeps).
 | P3-A regression | **28/28 passed** |
 | P3-B regression | **24/24 passed** |
 | P3-C regression | **28/28 passed** |
-| P3-D regression | **28/28 passed** |
+| P3-D regression | **32/32 passed** |
 | P2-B regression | **66/66 passed** |
 | P2-A regression | **82/82 passed** |
 | Stability (`--repeat-each=5`, P3-E) | **100/100 passed** |
-| Full committed matrix | **510/510 passed** at `--workers=4` |
+| Full committed matrix | **514/514 passed** at `--workers=4` (final candidate) |
 | Rollback compatibility | **2/2 passed** |
-| `npx playwright test --list` | **510 tests in 11 files** |
+| `npx playwright test --list` | **514 tests in 11 files** |
 | Inline syntax / spec parse / `git diff --check` | OK (inline script 166,968 chars; spec parse OK; diff check clean) |
 
 ### 5.7 Residuals and limits (P3-E)
@@ -729,3 +735,20 @@ sleeps).
 - Real sql.js is not exercised in the committed matrix (labeled double); real Pyodide/matplotlib,
   WebKit and native pickers remain outside.
 - G3 still requires P3-F (static guards/docs) and the final audit.
+
+### 5.8 QA remediation (QA-P3E-01, QA-P3E-02)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase3E_QAQC.md`) returned **PASS WITH FINDINGS**
+(informational only).
+
+- **QA-P3E-01 (Informational, logging):** a timeout records a System/timer entry and the failed run
+  also adds its normal cell entry, so the user-visible Error Log has two rows. The functional
+  contract is met; the addendum/record wording now says "records the timeout once in the System log
+  (the failed run adds its normal cell error entry)" instead of "logs once".
+- **QA-P3E-02 (Informational, docs):** handoff §16.3 named the stale pre-remediation blob
+  `408e1113…`; corrected to the actual P3-E parent `43b84e3a…`.
+
+Post-QA evidence on the final candidate (`511778be…`, P3-E plus the P3-D empty-source fix): P3-E
+matrix **20/20**; control **16/4**; P3-A 28/28; P3-B 24/24; P3-C 28/28; P3-D 32/32; P2-B 66/66;
+P2-A 82/82; stability **100/100**; full matrix **514/514**; rollback 2/2; list 514/11; inline 167,058;
+diff check clean.

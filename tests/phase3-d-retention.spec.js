@@ -267,5 +267,26 @@ for (const origin of ORIGINS) {
       await expect(cellCard(page, 0).locator('.markdown-rendered-view')).toHaveCount(0);
       mon.expectNone();
     });
+
+    // ---------------------------------------------------------------
+    // S4-25c (AUD-P3D-01): an empty Markdown source renders an empty view but
+    // must keep the editor visible across a rerender.
+    // ---------------------------------------------------------------
+    test('S4-25c G3-26: empty Markdown source keeps the editor visible', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, workspace([
+        cell('m', 'markdown', ''),
+      ]));
+
+      await runAndWait(page, 0);
+      await expect(cellCard(page, 0).locator('.cell-prompt')).toHaveText('[1]');
+      await expect(cellCard(page, 0).locator('.markdown-rendered-view')).toHaveCount(1);
+      await expect(cellCard(page, 0).locator('.cell-editor-wrap')).toHaveCSS('display', 'block');
+
+      await addCellBelow(page, 'javascript');
+      await expect(cellCard(page, 0).locator('.markdown-rendered-view')).toHaveCount(1);
+      await expect(cellCard(page, 0).locator('.cell-editor-wrap')).toHaveCSS('display', 'block');
+      mon.expectNone();
+    });
   });
 }

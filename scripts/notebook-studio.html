@@ -2984,12 +2984,13 @@
       }
 
       // P3-D (G3-26): honour the Markdown editing state across rerenders. Only a
-      // successfully rendered Markdown output (a markdown block) may hide the
-      // editor; a failed/empty output keeps the editor visible so the user can
-      // still fix it (AUD-P3D-01).
+      // successfully rendered Markdown output with non-empty source may hide the
+      // editor; a failed, empty or missing output keeps the editing affordance
+      // (AUD-P3D-01).
       const hasMarkdownOutput = cell.outputModel && Array.isArray(cell.outputModel.blocks) &&
         cell.outputModel.blocks.some(function(block) { return block && block.type === 'markdown'; });
-      if (cell.language === 'markdown' && hasMarkdownOutput && cell.isEditingMd !== true) {
+      const hasMarkdownSource = String(cell.content || '').trim().length > 0;
+      if (cell.language === 'markdown' && hasMarkdownOutput && hasMarkdownSource && cell.isEditingMd !== true) {
         const editorWrap = cellCard.querySelector('.cell-editor-wrap');
         if (editorWrap) editorWrap.style.display = 'none';
       }

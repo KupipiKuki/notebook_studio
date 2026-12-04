@@ -636,7 +636,7 @@ change handlers, global `EventTarget.addEventListener/removeEventListener` balan
 
 | Row | Scenario | Assertions |
 | --- | --- | --- |
-| S4-20 | 50 × (add a JS cell below, delete it), instrumentation installed after boot | after the loop one `.notebook-cell` and one `.CodeMirror`; only the live wrapper connected; no change handler left on a detached editor; global listener net growth ≤ 2; no page error (retention bound: P3-A already detached/removed, this locks it) |
+| S4-20 | 50 × (add a JS cell below, delete it), instrumentation installed before page scripts | after the loop one `.notebook-cell` and one `.CodeMirror`; only the live wrapper connected; no change handler left on a detached editor; global listener net growth ≤ 2; no page error (retention bound: P3-A already detached/removed, this locks it) |
 | S4-21 | 50 × (run an HTML cell, clear its output) | at most one `.html-preview-frame` while rendered and zero after clear; zero preview iframes in `#cellsList` at the end; placeholder on restore (no accumulation) |
 | S4-22 | 50 delete/add cycles with the listener counter | net `add - remove` growth ≤ 2 versus the post-boot baseline; no detached `.CodeMirror` wrappers in the document |
 | S4-23 | 50 cycles + several tab switches | exactly one `[data-nb-js-runner]` frame and one `BroadcastChannel` constructed in total; the channel is not recreated per render |
@@ -725,7 +725,8 @@ S4-20…S4-25b are P3-D. Governing plan: §6 bullets 6 and 7 and Gate G3. G3 rem
 
 **C. Pyodide loader timeout.** `PYODIDE_LOAD_TIMEOUT_MS = 30000`;
 `PYODIDE_LOAD_TIMEOUT_ERROR = 'Pyodide load timed out; reload the page'`. `getPyodide` arms a timer
-around the script load + `loadPyodide`; on timeout it hides the banner, logs once, clears
+around the script load + `loadPyodide`; on timeout it hides the banner, records the timeout once in
+the System log (the failed run adds its normal cell error entry), clears
 `pyodideLoadingPromise` (so a retry is possible) and rejects. A late loader success may still set the
 instance; a subsequent run may then succeed. No sink is assigned by the loader.
 
@@ -753,7 +754,7 @@ matrix). Timeout rows use Playwright's page clock to fast-forward the host timer
 | S4-29 | Pyodide `hangFirstLoad`; clock fast-forward 30 s; then retry | first run `[!]` with `Pyodide load timed out; reload the page`; second run succeeds with its own output at `[1]`; no sink leak |
 | S4-30 | Pyodide run that never resolves; a JS cell then runs; reload | the Python cell stays `[*]` (no cancellation claimed); the JS cell commits; after reload the Python cell is `[ ]` (no persistence) |
 
-Negative control: byte-exact P3-D app (`408e111399ee7709903c1a80013f4a22540bfe49`, `%TEMP%`,
+Negative control: byte-exact P3-D app (`43b84e3a53026fa7c7b598312a590eae3b2038a0`, `%TEMP%`,
 hash-verified): S4-26/27/28/29 must fail (no reset, no cap, no timeouts); S4-30 is a documented lock
 (the pending behavior already exists).
 
