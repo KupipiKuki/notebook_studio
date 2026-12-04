@@ -678,3 +678,108 @@ declared by the coder or QA.
 - a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
 - a teardown would break CodeMirror input, Markdown editing, or preview rendering for the visible
   cell.
+
+---
+
+## 16. P3-E addendum — SQL scope/reset/row cap, runtime timeouts, documented limits (N19)
+
+Status: **binding addendum for batch P3-E**, dated December 3, 2026, written on `wp/phase1` after
+P3-D (implementation `51065de`, QA remediation `a224076` + `7bbcf12`, independent auditor
+`343d04c` APPROVED WITH FINDINGS, G3 not declared). Rows are numbered **S4-26…S4-30** because
+S4-20…S4-25b are P3-D. Governing plan: §6 bullets 6 and 7 and Gate G3. G3 remains undeclared.
+
+### 16.1 Gaps addressed
+
+| Gap | Current behavior | Required outcome |
+| --- | --- | --- |
+| G3-19 | one app-wide sql.js DB, never closed/reset; synchronous `db.exec`; unbounded rows | documented scope, a reset command, and a rendered-row cap |
+| G3-17 | a pending JS run (never-resolving promise, host-detach, `Promise.then` sabotage) stays `[*]` forever | host-side per-run timeout that marks the realm dead fail-closed; documented sync-loop limit |
+| G3-18 (loader) | Pyodide CDN/loader can hang indefinitely | bounded loader wait with a clear failure and a clean retry |
+| G3-20 | Python/SQL output is unbounded | SQL render cap; Python limits documented (no cancellation claimed) |
+
+### 16.2 Design
+
+**A. SQL scope, reset and row cap.**
+
+- Documented scope: one app-wide sql.js database is shared by every notebook/cell until reload or
+  reset; schema/data are not per-notebook. There is no per-notebook isolation.
+- `resetSqlDatabase()`: `close()` the current `sqlJsDb` if present, set `sqlJsDb = null` and
+  `sqlJsInitPromise = null`, and toast `SQL database reset`. Exposed as the command-palette entry
+  **Reset SQL Database** (category Run). The next SQL run creates a fresh empty database.
+- `SQL_ROW_LIMIT = 500`: each result renders at most 500 rows; when truncated, append exactly
+  `… N more rows not shown (limit 500)` after the table. The query still executes fully; only the
+  rendered rows are capped. `db.exec` remains synchronous (no cancellation claimed).
+
+**B. JS pending-run timeout (fail-closed).**
+
+- `JS_RUN_TIMEOUT_MS = 10000`; `JS_RUN_TIMEOUT_ERROR = 'JavaScript execution timed out; reload the
+  page'`.
+- `runInJsSandbox` arms a host timer per run. On timeout it removes the pending entry, rejects that
+  run with the timeout error and calls the existing fail-closed death path with the timeout reason,
+  so any other pending run is rejected and every later run gets
+  `JavaScript sandbox was terminated; reload the page` until reload. The single runner frame is
+  never recreated.
+- A **synchronous** infinite loop in the sandbox blocks the shared renderer thread, so the host
+  timer cannot fire. That is documented as a limit (a worker would be required); P3-E only closes
+  the pending/never-settling vectors named in the plan.
+
+**C. Pyodide loader timeout.** `PYODIDE_LOAD_TIMEOUT_MS = 30000`;
+`PYODIDE_LOAD_TIMEOUT_ERROR = 'Pyodide load timed out; reload the page'`. `getPyodide` arms a timer
+around the script load + `loadPyodide`; on timeout it hides the banner, logs once, clears
+`pyodideLoadingPromise` (so a retry is possible) and rejects. A late loader success may still set the
+instance; a subsequent run may then succeed. No sink is assigned by the loader.
+
+**D. Documented limits.** Python runs cannot be cancelled (a pending Python run keeps its `[*]` and
+blocks later Pyodide work through the P3-B queue, but JS cells still run); `db.exec` is synchronous
+and cannot be interrupted; the SQL row cap bounds only rendering; no Python hard timeout is claimed.
+
+**E. Contracts unchanged.** No new persisted field, storage key, schema, export, Studio Bus, worker,
+dependency or test hook. P3-A/B/C/D semantics are unchanged; successful output formatting is
+unchanged (the SQL cap only truncates rendered rows with a note).
+
+### 16.3 Tests — S4-26…S4-30 (`tests/phase3-e-runtime-limits.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`. SQL rows use the labeled sql.js double
+(extended backward-compatibly with `scope` and `rows` options; real sql.js remains outside the
+matrix). Timeout rows use Playwright's page clock to fast-forward the host timers instead of waiting
+30 s. The Pyodide double gains `hangFirstLoad`.
+
+| Row | Scenario | Assertions |
+| --- | --- | --- |
+| S4-26 | nbA creates a table; nbB selects it; palette Reset SQL Database; nbB selects again | nbB sees the table before reset (app-wide scope); after reset the select fails `[!]` with `no such table`; the double records one `close()` |
+| S4-27 | SQL returning 600 rows | exactly 500 rendered body rows; note `… 100 more rows not shown (limit 500)`; no page error |
+| S4-28 | JS cell awaiting a never-settling promise; clock fast-forward 10 s | `[!]` with `JavaScript execution timed out; reload the page`; one runner frame; the next JS run is `[!]` with `JavaScript sandbox was terminated; reload the page` |
+| S4-29 | Pyodide `hangFirstLoad`; clock fast-forward 30 s; then retry | first run `[!]` with `Pyodide load timed out; reload the page`; second run succeeds with its own output at `[1]`; no sink leak |
+| S4-30 | Pyodide run that never resolves; a JS cell then runs; reload | the Python cell stays `[*]` (no cancellation claimed); the JS cell commits; after reload the Python cell is `[ ]` (no persistence) |
+
+Negative control: byte-exact P3-D app (`408e111399ee7709903c1a80013f4a22540bfe49`, `%TEMP%`,
+hash-verified): S4-26/27/28/29 must fail (no reset, no cap, no timeouts); S4-30 is a documented lock
+(the pending behavior already exists).
+
+### 16.4 Evidence and definition of done (P3-E)
+
+```text
+npx playwright test tests/phase3-e-runtime-limits.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase3-d-retention.spec.js tests/phase3-c-run-all.spec.js tests/phase3-b-pyodide-queue.spec.js tests/phase3-determinism.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2b-js-isolation.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --project=chromium --project=firefox --workers=4 --reporter=list
+npx playwright test tests/phase3-e-runtime-limits.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list
+npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+```
+
+DoD: S4-26…S4-30 green on all four combinations; negative control classified (S4-30 lock explained);
+P3-A/B/C/D/P2-A/P2-B regressions green; full matrix green at `--workers=4`; stability green or
+environment-only retries recorded; rollback 2/2; identity recorded; implementation record appended;
+one cycle-log section; QA then auditor decide P3-E. G3 is not declared by the coder or QA.
+
+### 16.5 Stop conditions (P3-E)
+
+- a change would require a worker, a new dependency, or persisting anything new;
+- the JS runner frame would have to be recreated to satisfy a timeout (the contract marks it dead);
+- a timeout would need to interrupt a synchronous loop (document, do not claim);
+- a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
+- the 120 s per-test budget is exceeded (report; local `test.setTimeout` only).
