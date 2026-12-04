@@ -163,6 +163,7 @@ for (const origin of ORIGINS) {
       try {
         await page2.goto(appUrl, { timeout: 60000 });
         await h.waitForApp(page2);
+        const err2Before = await h.errorCount(page2);
         await importDocument(page2, 'round-trip.nb', first.bytes);
         await expect.poll(() => h.activeTabName(page2), { timeout: 15000 })
           .toBe('round-trip.nb');
@@ -172,6 +173,7 @@ for (const origin of ORIGINS) {
         expect(secondDoc).toEqual(firstDoc);
         expect(secondDoc.id).toBe('nb-roundtrip');
         expect(secondDoc.cells.map((c) => c.id)).toEqual(firstDoc.cells.map((c) => c.id));
+        expect(await h.errorCount(page2)).toBe(err2Before); // no repair notes
         mon2.expectNone();
       } finally {
         await ctx.close();
@@ -299,7 +301,34 @@ for (const origin of ORIGINS) {
       await expect.poll(() => h.tabCount(page), { timeout: 15000 }).toBe(3);
       const second = JSON.parse((await exportJson(page)).bytes);
       expect(second.id).not.toBe('collide-1');
-      expect(await h.errorCount(page)).toBeGreaterThanOrEqual(errBefore + 1);
+      expect(await h.errorCount(page)).toBe(errBefore + 1);
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
+    // S5-04c: a collision-repaired notebook that the file marks active
+    // stays active (activeId follows the regenerated id).
+    // ---------------------------------------------------------------
+    test('S5-04c N08: a collision-repaired active notebook stays active', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, workspace([
+        cell('existing', 'javascript', 'return 0;'),
+      ], 'w2', 'existing-w2.nb'));
+
+      const doc = {
+        activeId: 'w2',
+        notebooks: [
+          { id: 'w2', name: 'imported-w2.nb', cells: [cell('iw', 'javascript', 'return 1;')] },
+          { id: 'other', name: 'other.nb', cells: [cell('ot', 'javascript', 'return 2;')] },
+        ],
+      };
+      await importDocument(page, 'collide-workspace.nb', JSON.stringify(doc));
+      await expect.poll(() => h.tabCount(page), { timeout: 15000 }).toBe(3);
+      await expect.poll(() => h.activeTabName(page), { timeout: 15000 }).toBe('imported-w2.nb');
+
+      const exported = JSON.parse((await exportJson(page)).bytes);
+      expect(exported.id).not.toBe('w2');
+      expect(exported.name).toBe('imported-w2.nb');
       mon.expectNone();
     });
 
@@ -322,11 +351,20 @@ for (const origin of ORIGINS) {
       expect(await cellOutputLines(page, 1)).toEqual(['Out: OTHER']);
 
       // Clear the committed output by starting a new run, and edit the source
-      // before that run so it is a genuine pending snapshot.
+      // before that run so it is a genuine pending snapshot. Six seconds gives
+      // the exports a wide margin before the run can commit and save.
       await h.editCell(page, 0,
-        'await new Promise(function(r) { setTimeout(r, 3000); });\nreturn \'LATE\';');
+        'await new Promise(function(r) { setTimeout(r, 6000); });\nreturn \'LATE\';');
       await h.runCell(page, 0);
       await expect.poll(() => cellPrompt(page, 0).textContent(), { timeout: 60000 }).toBe('[*]');
+
+      // Let the edit's autosave settle, then prove the exports do not change
+      // storage at all (byte-identical before/after).
+      await expect.poll(async () => {
+        const raw = await h.readStorage(page, 'np_notebook_state');
+        return raw !== null && raw.indexOf('6000') !== -1;
+      }, { timeout: 15000 }).toBe(true);
+      const storageBefore = await h.readStorage(page, 'np_notebook_state');
 
       const json = JSON.parse((await exportJson(page)).bytes);
       expect(json.cells[0].executionCount).toBe(null);
@@ -339,8 +377,10 @@ for (const origin of ORIGINS) {
       expect(html.bytes).not.toContain('Out: COMMITTED');
       expect(html.bytes).not.toContain('[*]');
 
-      // Exports never persist the document envelope into workspace storage.
-      const stored = JSON.parse(await h.readStorage(page, 'np_notebook_state'));
+      // Exports never persist anything, including the document envelope.
+      const storageAfter = await h.readStorage(page, 'np_notebook_state');
+      expect(storageAfter).toBe(storageBefore);
+      const stored = JSON.parse(storageAfter);
       expect(stored.schemaVersion === undefined || stored.schemaVersion === 1).toBe(true);
       expect(stored.format).toBeUndefined();
       expect(stored.formatVersion).toBeUndefined();

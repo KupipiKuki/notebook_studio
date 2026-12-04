@@ -4674,16 +4674,23 @@
     // round trip). Preserve it unless it collides with an already open
     // notebook — then regenerate and record a repair.
     const existingIds = new Set(notebooks.map(function(n) { return n.id; }));
+    const idRemap = {};
     result.notebooks.forEach(function(nb) {
       if (existingIds.has(nb.id)) {
         const collided = nb.id;
         nb.id = uid();
+        idRemap[collided] = nb.id;
         result.repairs = result.repairs || [];
         result.repairs.push('notebook id collision (' + collided + ') — regenerated');
       }
       existingIds.add(nb.id);
       notebooks.push(nb);
     });
+    // If the file's activeId pointed at a collision-repaired notebook, follow
+    // the regenerated id instead of falling back to the last imported tab.
+    if (result.activeId && idRemap[result.activeId]) {
+      result.activeId = idRemap[result.activeId];
+    }
     let importedActiveId = null;
     if (result.activeId && result.notebooks.some(function(n) { return n.id === result.activeId; })) {
       importedActiveId = result.activeId;
