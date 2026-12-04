@@ -2106,6 +2106,10 @@
   // the workspace storage envelope above (whose schemaVersion stays 1).
   const NB_FORMAT = 'notebook-studio';
   const NB_FORMAT_VERSION = 1;
+  // Phase 4 (N09): Jupyter nbformat 4.4 export/import limits.
+  const JUPYTER_NBFORMAT = 4;
+  const JUPYTER_NBFORMAT_MINOR = 4;
+  const JUPYTER_MAX_PNG_BYTES = 2 * 1024 * 1024;
   // Import limits (documented in docs/remediation/Notebook_Studio_Phase1_Implementation_Record.md)
   const MAX_IMPORT_CHARS = 5 * 1024 * 1024; // 5,242,880 characters
   const MAX_IMPORT_CELLS = 5000;
@@ -4258,6 +4262,166 @@
     return html;
   }
 
+  // --------------------------------------------------------------------------
+  // Phase 4 (N09): Jupyter nbformat 4.4 export mapping.
+  //
+  // Only committed outputModel blocks are exported; HTML/CSS previews are never
+  // embedded as active content, and tables/markdown outputs are flattened to
+  // text/plain so the document validates and stays portable. Cell language and
+  // notebook-studio cell identity live in cell metadata; a polyglot notebook
+  // omits language_info/kernelspec and declares the languages explicitly.
+  // --------------------------------------------------------------------------
+  function jupyterSource(content) {
+    if (content === '') return [];
+    return String(content).split('\n').map(function(line, i, arr) {
+      return i < arr.length - 1 ? line + '\n' : line;
+    });
+  }
+
+  function buildJupyterOutputs(cell) {
+    const blocks = cell.outputModel && Array.isArray(cell.outputModel.blocks)
+      ? cell.outputModel.blocks : [];
+    const outputs = [];
+    let streamName = null;
+    let streamLines = [];
+
+    function flushStream() {
+      if (streamName && streamLines.length) {
+        outputs.push({
+          output_type: 'stream',
+          name: streamName,
+          text: streamLines.map(function(line) { return line + '\n'; })
+        });
+      }
+      streamName = null;
+      streamLines = [];
+    }
+
+    blocks.forEach(function(block) {
+      if (!block || typeof block !== 'object') return;
+
+      if (block.type === 'line') {
+        const tone = block.tone === 'stderr' ? 'stderr'
+          : (block.tone === 'stdout' ? 'stdout' : null);
+        if (tone) {
+          if (streamName && streamName !== tone) flushStream();
+          streamName = tone;
+          streamLines.push(String(block.text));
+        } else {
+          flushStream();
+          const text = String(block.text);
+          outputs.push({
+            output_type: 'execute_result',
+            execution_count: (typeof cell.executionCount === 'number' &&
+              isFinite(cell.executionCount) && cell.executionCount >= 0)
+              ? cell.executionCount : null,
+            data: { 'text/plain': text.replace(/^Out: /, '') },
+            metadata: {}
+          });
+        }
+        return;
+      }
+
+      flushStream();
+
+      if (block.type === 'formatted' || block.type === 'raw') {
+        outputs.push({
+          output_type: 'display_data',
+          data: { 'text/plain': String(block.text) },
+          metadata: {}
+        });
+      } else if (block.type === 'markdown') {
+        outputs.push({
+          output_type: 'display_data',
+          data: { 'text/plain': String(block.source || '') },
+          metadata: {}
+        });
+      } else if (block.type === 'table') {
+        const columns = Array.isArray(block.columns) ? block.columns.map(String) : [];
+        const rows = Array.isArray(block.rows) ? block.rows : [];
+        const lines = [columns.join('\t')].concat(rows.map(function(row) {
+          return (Array.isArray(row) ? row : []).map(function(value) {
+            return value === null || value === undefined ? 'NULL' : String(value);
+          }).join('\t');
+        }));
+        outputs.push({
+          output_type: 'display_data',
+          data: { 'text/plain': lines.join('\n') },
+          metadata: {}
+        });
+      } else if (block.type === 'plot') {
+        const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(block.src || ''));
+        if (match) {
+          outputs.push({
+            output_type: 'display_data',
+            data: { 'image/png': match[1] },
+            metadata: {}
+          });
+        }
+      } else if (block.type === 'html' || block.type === 'css') {
+        outputs.push({
+          output_type: 'display_data',
+          data: { 'text/plain': 'HTML/CSS preview omitted from .ipynb export (not portable)' },
+          metadata: {}
+        });
+      }
+    });
+
+    flushStream();
+    return outputs;
+  }
+
+  function buildJupyterNotebook(nb) {
+    const languages = [];
+    nb.cells.forEach(function(cell) {
+      if (cell.type === 'code' && languages.indexOf(cell.language) === -1) {
+        languages.push(cell.language);
+      }
+    });
+    const metadata = {
+      notebook_studio: {
+        format: NB_FORMAT,
+        formatVersion: NB_FORMAT_VERSION,
+        polyglot: languages.length > 1,
+        languages: languages.slice()
+      }
+    };
+    if (languages.length === 1 && languages[0] === 'python') {
+      metadata.language_info = { name: 'python', version: '3.12' };
+      metadata.kernelspec = { name: 'python3', display_name: 'Python 3', language: 'python' };
+    } else if (languages.length === 1 && languages[0] === 'javascript') {
+      metadata.language_info = { name: 'javascript' };
+      metadata.kernelspec = { name: 'javascript', display_name: 'JavaScript', language: 'javascript' };
+    }
+
+    return {
+      cells: nb.cells.map(function(cell) {
+        const cellMetadata = {
+          notebook_studio: { language: cell.language, cellId: cell.id }
+        };
+        if (cell.type === 'markdown') {
+          return {
+            cell_type: 'markdown',
+            metadata: cellMetadata,
+            source: jupyterSource(cell.content)
+          };
+        }
+        return {
+          cell_type: 'code',
+          metadata: cellMetadata,
+          source: jupyterSource(cell.content),
+          execution_count: (typeof cell.executionCount === 'number' &&
+            isFinite(cell.executionCount) && cell.executionCount >= 0)
+            ? cell.executionCount : null,
+          outputs: buildJupyterOutputs(cell)
+        };
+      }),
+      metadata: metadata,
+      nbformat: JUPYTER_NBFORMAT,
+      nbformat_minor: JUPYTER_NBFORMAT_MINOR
+    };
+  }
+
   document.getElementById('exportHtml').onclick = function() {
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
@@ -4283,23 +4447,10 @@
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
-    const ipynb = {
-      cells: nb.cells.map(function(c) {
-        return {
-          cell_type: c.type === 'markdown' ? 'markdown' : 'code',
-          metadata: {},
-          source: c.content.split('\n').map(function(line, i, arr) { return i < arr.length - 1 ? line + '\n' : line; }),
-          execution_count: c.executionCount || null,
-          outputs: []
-        };
-      }),
-      metadata: {
-        language_info: { name: 'python', version: '3.12' }
-      },
-      nbformat: 4,
-      nbformat_minor: 2
-    };
-    downloadFile(JSON.stringify(ipynb, null, 2), nb.name.replace(/\.[^/.]+$/, '') + '.ipynb', 'application/json');
+    // Phase 4 (N09): schema-valid nbformat 4.4 with committed outputs and
+    // explicit per-cell language metadata (§3.2 of the Phase 4 handoff).
+    downloadFile(JSON.stringify(buildJupyterNotebook(nb), null, 2),
+      nb.name.replace(/\.[^/.]+$/, '') + '.ipynb', 'application/json');
     showToast('Exported Jupyter Notebook (.ipynb)');
   };
 
@@ -4838,13 +4989,107 @@
     return { ok: true, notebooks: [nb], repairs: [], maxExec: 0 };
   }
 
+  /** Normalize a language from Jupyter metadata; null when unknown. */
+  function normalizeImportLanguage(raw) {
+    const langRaw = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!langRaw) return null;
+    if (CANONICAL_LANGUAGES.indexOf(langRaw) !== -1) return langRaw;
+    if (LANGUAGE_ALIASES[langRaw]) return LANGUAGE_ALIASES[langRaw];
+    if (langRaw === 'text' || langRaw === 'plaintext') return 'markdown';
+    return null;
+  }
+
+  /**
+   * Phase 4 (N09): import only supported Jupyter outputs into the transient
+   * outputModel. Streams and text/plain become text blocks; a strictly
+   * validated, size-bounded image/png becomes a plot. HTML/markdown/JSON
+   * MIME payloads are never rendered or embedded.
+   */
+  function importJupyterOutputs(outputs, repairs, where) {
+    const blocks = [];
+    if (outputs === undefined || outputs === null) return blocks;
+    if (!Array.isArray(outputs)) {
+      repairs.push(where + ': outputs is not an array — ignored');
+      return blocks;
+    }
+    outputs.forEach(function(output, index) {
+      const at = where + ' output ' + index;
+      if (!output || typeof output !== 'object' || Array.isArray(output)) {
+        repairs.push(at + ': not an object — ignored');
+        return;
+      }
+      if (output.output_type === 'stream') {
+        const text = Array.isArray(output.text)
+          ? output.text.filter(function(s) { return typeof s === 'string'; }).join('')
+          : (typeof output.text === 'string' ? output.text : '');
+        const tone = output.name === 'stderr' ? 'stderr' : 'stdout';
+        const parts = text.split('\n');
+        if (parts.length && parts[parts.length - 1] === '') parts.pop();
+        parts.forEach(function(line) {
+          blocks.push({ type: 'line', text: line, tone: tone });
+        });
+        return;
+      }
+      if (output.output_type === 'execute_result' || output.output_type === 'display_data') {
+        const data = output.data && typeof output.data === 'object' ? output.data : {};
+        let supported = false;
+        const plain = data['text/plain'];
+        if (typeof plain === 'string' ||
+            (Array.isArray(plain) && plain.every(function(s) { return typeof s === 'string'; }))) {
+          const text = Array.isArray(plain) ? plain.join('') : plain;
+          if (text !== '') {
+            blocks.push({ type: 'formatted', text: text, language: 'text' });
+          }
+          supported = true;
+        }
+        const png = data['image/png'];
+        if (typeof png === 'string') {
+          const b64 = png.replace(/\s+/g, '');
+          if (/^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length <= 3 * 1024 * 1024) {
+            blocks.push({ type: 'plot', src: 'data:image/png;base64,' + b64 });
+            supported = true;
+          } else {
+            repairs.push(at + ': image/png ignored (invalid or too large)');
+          }
+        }
+        if (!supported) repairs.push(at + ': unsupported MIME payload ignored');
+        return;
+      }
+      repairs.push(at + ': unsupported output_type "' + String(output.output_type) + '" ignored');
+    });
+    return blocks;
+  }
+
   /** Jupyter (.ipynb) cells: strict per-cell validation with atomic failure. */
   function parseIpynbCells(parsed, fileName) {
+    if (parsed.nbformat !== 4) {
+      return { ok: false, error: 'Unsupported Jupyter nbformat: ' + String(parsed.nbformat) +
+        ' (only 4 is supported)' };
+    }
+    const nbMeta = parsed.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : {};
+    const languageInfo = nbMeta.language_info && typeof nbMeta.language_info === 'object'
+      ? nbMeta.language_info : null;
+    const kernelspec = nbMeta.kernelspec && typeof nbMeta.kernelspec === 'object'
+      ? nbMeta.kernelspec : null;
+    const notebookLanguage = normalizeImportLanguage(languageInfo && languageInfo.name) ||
+      normalizeImportLanguage(kernelspec && kernelspec.language);
     const cells = [];
+    const repairs = [];
+    const declaredLanguage = (languageInfo && typeof languageInfo.name === 'string' && languageInfo.name) ||
+      (kernelspec && typeof kernelspec.language === 'string' && kernelspec.language);
+    if (declaredLanguage && !notebookLanguage) {
+      repairs.push('notebook language "' + String(declaredLanguage) + '" unknown — python default');
+    }
+    const seenIds = {};
+
     for (let i = 0; i < parsed.cells.length; i++) {
       const c = parsed.cells[i];
       if (!c || typeof c !== 'object' || Array.isArray(c)) {
         return { ok: false, error: 'cell ' + i + ' is not an object' };
+      }
+      if (c.cell_type !== 'code' && c.cell_type !== 'markdown' && c.cell_type !== 'raw') {
+        return { ok: false, error: 'cell ' + i + ' has unsupported cell_type "' +
+          String(c.cell_type) + '"' };
       }
       let content;
       if (typeof c.source === 'string') {
@@ -4854,15 +5099,42 @@
       } else {
         return { ok: false, error: 'cell ' + i + ' has no readable source' };
       }
-      const isMd = c.cell_type === 'markdown';
-      const cell = createCell(isMd ? 'markdown' : 'python', content, isMd ? 'markdown' : 'code');
-      if (typeof c.execution_count === 'number' && isFinite(c.execution_count) && c.execution_count >= 0) {
+
+      const meta = c.metadata && typeof c.metadata === 'object' ? c.metadata : {};
+      const nsMeta = meta.notebook_studio && typeof meta.notebook_studio === 'object'
+        ? meta.notebook_studio : null;
+      let language;
+      if (c.cell_type === 'markdown' || c.cell_type === 'raw') {
+        language = 'markdown';
+        if (c.cell_type === 'raw') repairs.push('cell ' + i + ': raw cell imported as markdown');
+      } else {
+        const nsLanguage = normalizeImportLanguage(nsMeta && nsMeta.language);
+        if (nsMeta && nsMeta.language && !nsLanguage) {
+          repairs.push('cell ' + i + ': unknown language "' + String(nsMeta.language) + '" — python');
+        }
+        language = nsLanguage || notebookLanguage || 'python';
+      }
+
+      const type = language === 'markdown' ? 'markdown' : 'code';
+      const cell = createCell(language, content, type);
+      let id = nsMeta && typeof nsMeta.cellId === 'string' && nsMeta.cellId
+        ? nsMeta.cellId : uid();
+      while (seenIds[id]) id = uid();
+      seenIds[id] = true;
+      cell.id = id;
+      if (typeof c.execution_count === 'number' && isFinite(c.execution_count) &&
+          c.execution_count >= 0) {
         cell.executionCount = c.execution_count;
+      }
+      if (c.cell_type === 'code') {
+        const blocks = importJupyterOutputs(c.outputs, repairs, 'cell ' + i);
+        if (blocks.length) cell.outputModel = { blocks: blocks };
       }
       cells.push(cell);
     }
+
     const nb = createNotebook(fileName.replace(/\.ipynb$/i, '') + '.nb', cells);
-    return { ok: true, notebooks: [nb], repairs: [], maxExec: maxExecutionCount([nb]) };
+    return { ok: true, notebooks: [nb], repairs: repairs, maxExec: maxExecutionCount([nb]) };
   }
 
   /**

@@ -584,6 +584,11 @@ them in the diff and confirm each one is exactly scoped:
    Update those three assertions to `['cells','format','formatVersion','id','name']`. The per-cell
    key assertions (`content,executionCount,id,language,type`) and the transient-field absence checks
    are unchanged. This is the documented §3.1 document schema, with no new cell field.
+2b. **`.ipynb` cell shape** (`phase2-qa-strengthening.spec.js`, QA-S2-03). The old assertion pinned
+   the schema-invalid shape (`outputs: []` and the five code-cell keys on every cell). Update it to
+   the valid nbformat 4.4 shape: markdown cells have exactly `cell_type, metadata, source`; code cells
+   have `cell_type, execution_count, metadata, outputs, source` with an actual outputs array. The
+   transient-field bans (`outputModel`, `lastExecutionTime`, `isEditingMd`) stay unchanged.
 3. **Studio Bus receive fixtures.** Existing tests seed v1-shaped messages into
    `gemini_studio_transfer_queue_v1` and expect one inserted cell on boot/focus. The v2 receiver must
    keep delivering them exactly once (S5-22); those tests remain unchanged. Any assertion that pins

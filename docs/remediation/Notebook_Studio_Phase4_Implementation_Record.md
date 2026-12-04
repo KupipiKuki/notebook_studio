@@ -83,6 +83,7 @@ cell repairs), S5-04b (notebook-id collision repair) and S5-04c (a repaired `act
 | `tests/phase3-f-static-guards.spec.js` (S4-33) | Live-app SHA-256/blob/bytes computation replaced with the frozen Phase 3 constants (`511778be…`, `1976EFE2…`, `210,242`, `5,270`, `5,271`); all record/trust/decision/G3 anchors kept. | Phase 4 changes the app; the Phase 3 record is append-only and describes the Phase 3 freeze. Live identity moves to Phase 4 S5-29. This still pins the exact frozen identity. |
 | `tests/phase2-security.spec.js` (S2-07) | Top-level JSON key set now `['cells','format','formatVersion','id','name']`. | The documented Phase 4 document schema; per-cell keys and transient absence are unchanged. |
 | `tests/phase2-qa-strengthening.spec.js` (`.json` and `.nb` rows) | Same top-level key-set update in both places. | Same contract; no cell field was added. |
+| `tests/phase2-qa-strengthening.spec.js` (QA-S2-03 `.ipynb` row) | Cell-shape assertion updated: markdown cells have `cell_type, metadata, source`; code cells have the five schema keys with an actual outputs array. | The old expectation pinned the schema-invalid `outputs: []` on markdown cells; the transient-field bans are unchanged. |
 
 No other prior-phase test changed.
 
@@ -158,3 +159,115 @@ returned **P4-A PASS** with non-blocking findings.
 Post-auditor evidence (app unchanged, blob `0286321b…`): matrix **36/36**; control **20 failed / 16
 passed**; stability **180/180**; full matrix **556/556** at `--workers=4`; rollback **2/2**;
 `--list` **556 in 13 files**; inline **170,052**; spec parse and `git diff --check` clean.
+
+## 2. Batch P4-B — Jupyter validation, outputs and polyglot metadata (N09, N12)
+
+Status: **P4-B implemented; independent QA/QC and auditor decision pending.** Baseline: P4-A final
+app blob `0286321b…` (commit `46ff10d`), P4-A approved by the independent auditor (`cf0bc00`). Gate
+G4 remains undeclared.
+
+### 2.1 Scope
+
+Plan §7 bullets 1 and 2: emit schema-valid nbformat 4.4, validate it with a real schema validator,
+preserve supported text/PNG outputs, mark polyglot semantics explicitly instead of claiming Python
+equivalence, and make `.ipynb` import language-aware with supported output restoration. Rows
+S5-07…S5-12 per handoff §6. No P4-C..P4-F behavior is claimed.
+
+### 2.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `JUPYTER_NBFORMAT` / `JUPYTER_NBFORMAT_MINOR` / `JUPYTER_MAX_PNG_BYTES` | New constants `4` / `4` / `2 MiB` next to the document-format constants. |
+| `jupyterSource` / `buildJupyterOutputs` / `buildJupyterNotebook` | New export builder: source arrays, committed `outputModel` only, per-cell `metadata.notebook_studio = {language, cellId}`, markdown cells without outputs/execution_count, code cells with a real outputs array, single-language `language_info`/`kernelspec` or an explicit polyglot declaration. |
+| `exportIpynb` | Uses `buildJupyterNotebook`; the old `outputs: []` / always-Python export is gone. |
+| `parseIpynbCells` / `normalizeImportLanguage` / `importJupyterOutputs` | Rewritten import: require nbformat 4, resolve per-cell metadata language then notebook `language_info`/`kernelspec` then Python, preserve our cell ids, map `raw` to markdown with a repair, import streams and `text/plain`, import only strictly valid size-bounded `image/png`, ignore HTML/markdown/JSON MIME payloads and errors with repairs. |
+
+Output mapping: stdout/stderr lines → `stream`; return/formatted → `execute_result` text/plain;
+tables → `display_data` TSV text/plain; plots → `display_data` image/png; code-cell markdown output →
+text/plain source; HTML/CSS previews → an explicit text note. No raw preview HTML/CSS is emitted.
+
+No change to `.nb`/JSON export, Markdown/HTML export, storage keys, `schemaVersion`, the P3 lifecycle,
+or the Studio Bus.
+
+### 2.3 Behavior notes
+
+- A mixed-language notebook no longer claims Python: `metadata.language_info`/`kernelspec` are omitted
+  and `metadata.notebook_studio = {polyglot:true, languages:[…]}` plus per-cell language are emitted.
+  A single-language Python/JavaScript notebook still gets the matching language/kernel metadata.
+- Markdown cells are schema-valid (no `outputs`/`execution_count`); the previous export was invalid
+  here.
+- Export uses committed `outputModel` only; a pending run exports no partial stream. AUD-P4A-03
+  (failed-run count retained) is unchanged and still noted for P4-E.
+- Import restores supported outputs into the transient `outputModel` (visible until reload, never
+  persisted); unsupported/oversized/hostile payloads are ignored with a repair entry and never
+  rendered.
+- A `.ipynb` with `nbformat !== 4` is rejected atomically; a minor version below 4 is accepted for
+  import (the existing 4.2 fixture), while export is 4.4.
+
+### 2.4 Vendored schema and validator
+
+- `tests/fixtures/nbformat-4.4.schema.json`: official Jupyter nbformat v4.4 schema from
+  `jupyter/nbformat` tag `v5.10.4`, path `nbformat/v4/nbformat.v4.4.schema.json`; 15,703 bytes;
+  SHA-256 `DDDF3BFF4C0BD42BD467117321D72BCEDDB8DE7361B0CC9581BD8318E9B4D3C8`.
+- `tests/helpers/nbformat-validate.js`: offline draft-04 subset validator covering `$ref`, `type`,
+  `enum`, `oneOf`/`anyOf`/`allOf`, `not`, `required`, `properties`, `additionalProperties`,
+  `patternProperties`, `items`, `uniqueItems`, `minimum`, `maximum`, `pattern`. Test-only; no runtime
+  dependency. S5-07 proves non-vacuity with invalid fixtures.
+
+### 2.5 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P4-B (P4-A final) | `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88` | `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF` | 213,241 | 5,338 | 5,339 |
+| P4-B candidate | `fdc6edc0ae5e0ff6fb12b1737634d94024f5d20e` | `00B53E90E8817B7BC9449A95167CD74C68621B315F200DBE4035E4B195ABD1A7` | 224,621 | 5,610 | 5,611 |
+
+Negative-control app: the byte-exact P4-A file extracted from blob `0286321b…` to
+`%TEMP%\opencode\notebook-studio-pre-p4b.html` (`git hash-object --no-filters` verified; 207,903 bytes
+in LF form).
+
+### 2.6 Tests added (`tests/phase4-b-jupyter.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed sleeps. Pyodide/SQL use the labeled
+API-boundary doubles; schema validation is offline against the vendored file.
+
+| Row | Assertion |
+| --- | --- |
+| S5-07 | Mixed export validates with zero errors; markdown cells have no outputs/execution_count; code cells do; five invalid fixtures (nbformat 3/4.5, bogus cell_type, markdown with outputs, non-array outputs) are rejected. |
+| S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV and HTML preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
+| S5-09 | Mixed notebook omits language_info/kernelspec and declares polyglot/languages/per-cell language/cellId; Python-only, JS-only and markdown-only metadata are honest. |
+| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair. |
+| S5-11 | Export→import→export validates; source/language/cellId/executionCount and normalized text/PNG outputs are equal; the second-generation export is byte-stable. |
+| S5-12 | Hostile `text/html`, invalid/oversized `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders; no script executes; repairs logged. |
+
+### 2.7 Authorized prior-test update
+
+`tests/phase2-qa-strengthening.spec.js` (QA-S2-03 `.ipynb` row) pinned the old schema-invalid shape
+(`outputs: []` and five keys on every cell). It now asserts markdown cells have exactly
+`cell_type, metadata, source` and code cells have the five keys with a real outputs array; the
+transient-field bans are unchanged. This is the handoff §12.3 item 2b contract update.
+
+### 2.8 Evidence (P4-B)
+
+| Check | Result |
+| --- | --- |
+| P4-B matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
+| Negative control, byte-exact P4-A app | **24/24 failed** — all six rows fail on every combination (no schema validity/outputs/language metadata/round trip/hostile-output handling in the old export) |
+| P1 import + persistence regression | **232/232 passed** |
+| P2-A regression (incl. updated QA-S2-03) | **82/82 passed** |
+| P3-F static guards | **6/6 passed** |
+| P4-A regression | **36/36 passed** |
+| Stability (`--repeat-each=5`, P4-B) | **120/120 passed** |
+| Full committed matrix | **580/580 passed** at `--workers=4` |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **580 tests in 14 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 181,423 chars; spec parse OK; diff check clean) |
+
+### 2.9 Residuals and limits (P4-B)
+
+- Output support is text/PNG only: tables flatten to TSV, code-cell markdown output flattens to text,
+  HTML/CSS previews become a note; foreign `text/html`/`text/markdown`/JSON MIME payloads are ignored.
+- Jupyter cell ids (nbformat 4.5) are not used; identity rides in `metadata.notebook_studio.cellId`.
+- Import accepts `nbformat_minor` below 4; export is 4.4.
+- Real Pyodide/matplotlib and real sql.js remain outside the matrix (labeled doubles).
+- P4-A AUD-P4A-03 failed-run count semantics remain documented for P4-E.

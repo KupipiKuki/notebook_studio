@@ -283,7 +283,9 @@ for (const origin of ORIGINS) {
         TRANSIENT_KEYS.forEach((k) => expect(k in c).toBe(false));
       });
 
-      // (d) .ipynb export
+      // (d) .ipynb export (Phase 4: valid nbformat 4.4 shape. Markdown cells
+      // must not carry outputs/execution_count; code cells must carry a real
+      // outputs array. The transient-field bans below are unchanged.)
       const ipynbDl = await h.captureDownload(page, async () => {
         await page.click('#btnExportMenu');
         await page.click('#exportIpynb');
@@ -291,8 +293,13 @@ for (const origin of ORIGINS) {
       const parsedIpynb = JSON.parse(ipynbDl.bytes);
       expect(parsedIpynb.cells.length).toBe(7);
       parsedIpynb.cells.forEach((c) => {
-        expect(c.outputs).toEqual([]);
-        expect(Object.keys(c).sort()).toEqual(['cell_type', 'execution_count', 'metadata', 'outputs', 'source']);
+        if (c.cell_type === 'markdown') {
+          expect(Object.keys(c).sort()).toEqual(['cell_type', 'metadata', 'source']);
+        } else {
+          expect(Object.keys(c).sort()).toEqual(
+            ['cell_type', 'execution_count', 'metadata', 'outputs', 'source']);
+          expect(Array.isArray(c.outputs)).toBe(true);
+        }
       });
       expect(ipynbDl.bytes).not.toContain('outputModel');
       expect(ipynbDl.bytes).not.toContain('lastExecutionTime');
