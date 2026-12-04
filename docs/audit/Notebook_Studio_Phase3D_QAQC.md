@@ -572,3 +572,136 @@ assertions meaningful, and corrects the negative-control classification to 4 fai
 (S4-25 only). All five original findings are closed or accepted as documented limits; the only
 remaining item is the Informational documentation wording in QA-P3D-06. The only repository change
 from this review is this report's addendum.
+
+---
+
+## Addendum 2 (2026-12-03) — AUD-P3D-01/02 closure review on `7bbcf12`
+
+**P3-D QA verdict remains PASS**, but this addendum does **not** certify full closure of both auditor
+findings: AUD-P3D-01 is closed for the reported failure/no-editing-affordance path with a documented
+empty-source residual, and AUD-P3D-02 is only partially closed (two stale references remain). Both
+residuals are non-blocking and do not change the PASS verdict for the application.
+
+### B1. Identity, scope and a note on the moving tree
+
+- Reviewed submission: HEAD **`7bbcf12898733464ac3aa5d5a731d3ad89bf6a75`** ("Phase 3 P3-D auditor
+  remediation: gate Markdown hide on a rendered block (AUD-P3D-01/02)") on top of `343d04c`
+  (auditor decision), `efd860b` (QA closure), `a224076`, `51065de`. At the start of this review the
+  working tree was clean.
+- Final app: blob **`43b84e3a53026fa7c7b598312a590eae3b2038a0`**, CRLF working-tree SHA-256
+  **`7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1`**, **206,967** bytes,
+  **5,195** CRLF pairs, **5,196** lines. Verified directly on the checked-out file before the tree
+  moved.
+- `git diff 343d04c..7bbcf12 -- scripts/notebook-studio.html` is the Markdown gate only: **7
+  insertions / 4 deletions** in `renderCells`. No storage/schema/export/Bus/queue/run-all/P3-A-guard
+  or formatter change; no app test hook.
+- During verification the parent workflow advanced the branch to P3-E (`5d98caa`, then `68d0841`)
+  and left P3-E edits in the tree. To keep the P3-D review pinned and avoid testing a moving
+  application, all candidate runs below used `NB_APP_PATH` pointed at a **byte-exact extraction of
+  blob `43b84e3…`** (`git hash-object --no-filters` = `43b84e3…`, 201,772 LF bytes). The P3-D spec
+  at `7bbcf12` is unchanged in the tree, and the P3-E helper additions are outside the
+  `installRetentionCounters`/`installCodeMirrorCounters`/`retentionSnapshot` functions used by this
+  spec.
+
+### B2. Gate semantics and empty-source probe
+
+The new predicate is:
+
+```js
+const hasMarkdownOutput = cell.outputModel && Array.isArray(cell.outputModel.blocks) &&
+  cell.outputModel.blocks.some(function(block) { return block && block.type === 'markdown'; });
+if (cell.language === 'markdown' && hasMarkdownOutput && cell.isEditingMd !== true) { ... hide ... }
+```
+
+- A failed Markdown run stores only error/raw blocks → `hasMarkdownOutput` false → editor stays
+  visible. This is the AUD-P3D-01 failure path and is now fixed and tested.
+- A successful **non-empty** Markdown run stores a `markdown` block → hides after rerender (S4-25
+  still passes).
+- A successful **empty-source** run also stores a `markdown` block (with empty HTML) → the gate still
+  hides the editor after a rerender. My probe on the exact candidate (Chromium, `file://`, one empty
+  Markdown cell):
+
+| Step | Editor wrap | Rendered views | View text | Prompt |
+| --- | --- | --- | --- | --- |
+| After Run | `block` | 1 | empty | `[1]` |
+| After adding a JS cell (rerender) | **`none`** | 1 | empty | `[1]` |
+| Double-click the empty rendered view | `block` | 1 | empty | `[1]` |
+
+No page/console errors. Thus the empty successful-render variant is still hidden after rerender, but
+the empty `.markdown-rendered-view` remains and its double-click restores the editor (the auditor's
+"empty view is still clickable" alternative). The coder's summary that "failed/empty output keeps the
+editor" is overbroad: it is true for failed output, not for empty successful output. S4-25b covers
+only the failed case; no automated row covers the empty-source rerender or clickability.
+
+### B3. Evidence (exact candidate app, no concurrent suite)
+
+| Check | Result |
+| --- | --- |
+| P3-D matrix, exact `43b84e3…` app | **28/28 passed** (1.2 m): 14 Chromium, 14 Firefox; 14 `file`, 14 HTTP |
+| S4-25 successful Markdown visibility | **4/4 passed** (hide after run/rerender, dblclick shows, rerun hides) |
+| S4-25b failed Markdown visibility | **4/4 passed** (`[!]`, no rendered view, editor visible before/after rerender) |
+| Negative control, byte-exact P3-C app | **4 failed / 24 passed** (1.5 m): S4-25 only on all four combinations; S4-25b is pre-green (P3-C never hides) |
+| Over-broad-hide mutant (gate replaced by `cell.outputModel`) | **4 failed / 24 passed** (1.7 m): **S4-25b fails 4/4**; S4-25 still passes |
+| Stability `--repeat-each=5`, P3-D | **140/140 passed** (5.2 m): 35 per combination |
+| Exact-app identity | blob `43b84e3…`; temp extraction re-hashed before/after; repo P3-D files untouched |
+
+The no-off / Markdown-hide / no-op-`disposeOutput` mutants from the prior QA remain as previously
+recorded (150/150/2 stale handlers, S4-25, S4-21 respectively); the wrapper-removal-only and
+ref-null-only mutants still survive as documented residuals.
+
+### B4. AUD-P3D-01 disposition — CLOSED for the failure path; empty-source residual
+
+**Closed:** the failure path (DOMPurify unavailable → `[!]`, error/raw output, no
+`.markdown-rendered-view`) now keeps the editor visible before and after a structural rerender.
+S4-25b locks this on all four combinations, and the over-broad-hide mutant fails S4-25b 4/4. The
+successful non-empty path still hides the editor (S4-25 4/4).
+
+**Residual (Informational, non-blocking):** an empty successful Markdown run still hides the editor
+after a rerender; the empty rendered view is present and double-click recovers it. The coder's
+"failed/empty keeps the editor" statement is inaccurate for the empty case, and S4-25b does not
+cover the empty-source rerender/clickability the auditor's recommendation mentioned. This is a
+one-click recovery, not the unreachable-editor regression the auditor classified, so it does not
+reopen the finding as a blocking defect; it should be added as a test/residual or the gate extended
+with a non-empty-source check if literal parity with the recommendation is required.
+
+### B5. AUD-P3D-02 disposition — PARTIALLY CLOSED (two stale references remain)
+
+Fixed at `7bbcf12`:
+
+1. Handoff §15.1 G3-21 no longer requires `toTextArea` (line 588 now says handler off, wrapper
+   removal, refs nulled; CodeMirror 5 has no usable `toTextArea` for div-created editors).
+2. Record §4.5 now describes the pre-boot CodeMirror constructor/`on`/`off` hook (no post-boot
+   `toTextArea` counters).
+3. Record §4.7 now classifies S4-20/21/22/23/24 as bounds/locks and S4-25 as the observable
+   discriminator.
+4. The spec header now describes the property hook and `on/off` handler tracking, not
+   `fromTextArea`/`toTextArea` wrapping.
+
+Still stale (verified in the `7bbcf12` tree):
+
+1. Handoff §15.3 S4-20 scenario still says "instrumentation installed after boot" (line 639); the
+   hook is pre-boot.
+2. Record §4.8 still says "removing `off('change')` is caught (S4-20/24, 150 stale handlers)"
+   (line 612); the observed rows are S4-20/S4-22/S4-24 with 150/150/2 stale handlers.
+3. Record §4.9 says the "S4-20/S4-24 wording" was corrected in the handoff, but the handoff S4-20
+   scenario remains as above.
+
+These are documentation-only; they do not affect the app, tests or negative-control result. The
+auditor should correct the two/three lines before a final G3 documentation freeze.
+
+### B6. Gate G3 status (unchanged)
+
+Gate G3 is **not declared**. P3-D supplies the 50-cycle retention/teardown bounds, the failure-path
+Markdown affordance fix and the corrected control classification. P3-E (SQL scope/timeouts,
+runtime timeouts) is now being implemented outside this review; P3-F (static guards/docs) remains.
+This addendum neither declares nor closes G3.
+
+### B7. Decision
+
+**P3-D QA verdict: PASS (unchanged).** The application change is confined to the Markdown gate and
+is correct for the auditor's failure/no-affordance case; S4-25 and S4-25b pass 4/4, the corrected
+control is 4 failed / 24 passed (S4-25 only), the over-broad-hide mutant is caught 4/4 by S4-25b, and
+stability is 140/140. **Full closure of AUD-P3D-01/02 is not certified:** the empty successful-render
+case still hides the editor (recoverable via the empty view; untested), and two stale documentation
+references remain. Both are non-blocking residuals; no application rollback or further P3-D code
+change is required for the PASS verdict.
