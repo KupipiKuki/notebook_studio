@@ -705,3 +705,99 @@ stability is 140/140. **Full closure of AUD-P3D-01/02 is not certified:** the em
 case still hides the editor (recoverable via the empty view; untested), and two stale documentation
 references remain. Both are non-blocking residuals; no application rollback or further P3-D code
 change is required for the PASS verdict.
+
+---
+
+## Addendum 3 (2026-12-03) — final P3-D residual closure on `31d07ae`
+
+**P3-D QA verdict remains PASS.** The empty-source residual (AUD-P3D-01) is **CLOSED**: the editor
+now stays visible for empty Markdown before and after a rerender, the empty view is present, and the
+no-source-gate mutant is caught 4/4. AUD-P3D-02 is **substantively closed**, but one informational
+stale sentence remains in the record's §4.8 post-remediation evidence paragraph; literal "all doc
+lines corrected" is therefore not achieved.
+
+### C1. Identity and scope
+
+- Reviewed submission: HEAD **`31d07aeaa22ba1ddd22103939f22725016cc7acf`** ("Phase 3 P3-D residual +
+  P3-E QA docs: empty-source Markdown keeps editor; wording fixes") on top of `3416c4c` (P3-E QA
+  report), `bf2b91d` (prior P3-D closure), `68d0841` (P3-E), `7bbcf12`. Working tree was clean at the
+  start and end of these runs.
+- Final app: blob **`511778be5308db66320b0b2dc98784a6daf71412`**, SHA-256
+  **`1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6`**, **210,242** bytes,
+  **5,270** CRLF pairs, **5,271** lines.
+- `git diff 3416c4c..31d07ae -- scripts/notebook-studio.html` is the Markdown gate only: **5
+  insertions / 4 deletions**. `git diff 7bbcf12..31d07ae` also contains the already-reviewed P3-E
+  changes (121/46); the only P3-D delta is `hasMarkdownSource` and its comment.
+- All evidence below used `NB_APP_PATH` pointed at a byte-exact extraction of blob `511778be…`
+  (`git hash-object --no-filters` verified, 204,972 LF bytes) so the result is pinned to this app.
+
+### C2. Gate semantics and empty-source behavior
+
+```js
+const hasMarkdownOutput = cell.outputModel && Array.isArray(cell.outputModel.blocks) &&
+  cell.outputModel.blocks.some(function(block) { return block && block.type === 'markdown'; });
+const hasMarkdownSource = String(cell.content || '').trim().length > 0;
+if (cell.language === 'markdown' && hasMarkdownOutput && hasMarkdownSource && cell.isEditingMd !== true) { ... }
+```
+
+An independent probe on the exact app (Chromium, `file://`, one empty Markdown cell):
+
+| Step | Editor wrap | Rendered views | View text | Prompt |
+| --- | --- | --- | --- | --- |
+| After Run | `block` | 1 | empty | `[1]` |
+| After adding a JS cell (rerender) | **`block`** | 1 | empty | `[1]` |
+
+No page/console errors. The empty-source case now keeps the editor visible while preserving the
+empty rendered view.
+
+### C3. Evidence (exact candidate app, no concurrent suite)
+
+| Check | Result |
+| --- | --- |
+| P3-D matrix | **32/32 passed** (1.2 m): 16 Chromium, 16 Firefox; 16 `file`, 16 HTTP |
+| S4-25 non-empty success | **4/4** — hides after run/rerender; dblclick shows; rerun hides |
+| S4-25b failed Markdown | **4/4** — `[!]`, no view, editor visible before/after rerender |
+| S4-25c empty Markdown | **4/4** — empty view present, editor visible before/after rerender |
+| Negative control, byte-exact P3-C app | **4 failed / 28 passed** (1.2 m): S4-25 only on all four combinations; S4-25b/25c pre-green |
+| No-source-gate mutant (`hasMarkdownSource = true`) | **4 failed / 28 passed** (1.0 m): **S4-25c fails 4/4**; S4-25/25b pass |
+| Full committed matrix | **512/514**, two Firefox P3-E `S4-27` rows timed out at `page.waitForSelector` (60 s) in this run; all P3-D rows green. This is not counted as a pass; the coder's clean rerun was 514/514. |
+| Identity / diff check | exact-app blob `511778be…`; `git diff --check` exit 0; no app/test change by QA |
+
+### C4. AUD-P3D-01 — CLOSED
+
+The failure path (DOMPurify unavailable) keeps the editor visible (S4-25b 4/4), the empty-source
+path keeps the editor visible with the empty view present (S4-25c 4/4 and the probe above), and the
+successful non-empty path still hides it (S4-25 4/4). The no-source-gate mutant is caught by S4-25c
+on every combination. The prior empty-source residual is resolved.
+
+### C5. AUD-P3D-02 — substantively closed; one stale sentence remains
+
+Corrected and verified at `31d07ae`:
+
+1. Handoff §15.3 S4-20 now says "instrumentation installed before page scripts" (line 639).
+2. Record §4.8 QA-P3D-03 bullet now says S4-20/S4-22/S4-24 with **150/150/2** stale handlers
+   (line 603).
+3. Handoff §16.3 negative-control blob is now the P3-E parent `43b84e3a…` (line 757).
+4. Record identity now names the final app `511778be…`; QA-P3E-01 timeout-log wording corrected;
+   spec header and record §4.5/§4.7 remain corrected from the previous round.
+
+Remaining stale line: record §4.8's post-remediation evidence paragraph (line 616) still says
+"removing `off('change')` is caught (S4-20/S4-24, 150 stale handlers)". The observed rows are
+S4-20/S4-22/S4-24 with 150/150/2. This is documentation-only and does not affect the app or tests;
+the cycle-log historical entries retain the older wording but are explicitly superseded by later
+entries, whereas this record paragraph is current evidence and should be corrected.
+
+### C6. Gate G3 status (unchanged)
+
+Gate G3 is **not declared**. P3-D's 50-cycle bounds, the failure/empty Markdown affordance and the
+final P3-D matrix are green; P3-F (static guards/docs) remains, and P3-E is outside this review.
+This addendum neither declares nor closes G3.
+
+### C7. Decision
+
+**P3-D QA verdict: PASS (unchanged).** The empty-source residual is closed, S4-25/25b/25c are 4/4,
+the negative control is 4 failed / 28 passed (S4-25 only), and the no-source-gate mutant is caught
+4/4. AUD-P3D-02 is closed for the substantive/binding corrections, with one informational stale
+sentence remaining in record §4.8 (line 616). No further P3-D application change is required; the
+full-matrix attempt was 512/514 solely on two P3-E Firefox selector timeouts, while P3-D remained
+32/32.
