@@ -445,3 +445,9 @@ FINDINGS**.
 Post-remediation evidence (application unchanged, blob `4991bdc5…`): P4-C matrix 16/16; control
 **12 failed / 4 passed**; stability **80/80**; full matrix **600/600** at `--workers=4`; rollback
 **2/2**; `--list` **600 in 15 files**; inline **184,029**; spec parse and `git diff --check` clean.
+
+- **Residual R-P4C-01 (Informational) — NOTED:** a deliberately weakened normalizer that lowercases
+  and strips only whitespace (leaving punctuation) survives 16/16, because S5-15's synthetic values
+  exercise case, spaces and the empty fallback but not the full `[a-z0-9_+.-]` punctuation class. The
+  shipped normalizer deletes every disallowed character and the canonical fixtures cover the allowed
+  class; this is a coverage-depth note, not a behavior defect.
