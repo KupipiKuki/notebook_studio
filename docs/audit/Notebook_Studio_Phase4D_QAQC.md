@@ -1,0 +1,533 @@
+# Notebook Studio - Phase 4 P4-D independent QA/QC report
+
+**Scope:** Studio Bus v2 and at-most-once delivery (N10): the bus block in
+`scripts/notebook-studio.html` (constants, queue read/write/prune,
+`gemini_studio_bus_state_v2`, `normalizeBusLanguage`,
+`buildBusTransfer`/`sendToStudio`, the ack watch, incoming normalization,
+claim/deliver/confirm with the per-tab in-flight guard, `ackBusMessage`, and the
+recovery guard), spec rows S5-17..S5-22 in
+`tests/phase4-d-studio-bus.spec.js`, and `tests/tools/bus-peer-probe.mjs`.
+
+Reviewer: independent QA/QC (spawned reviewer; not the P4-D coder and not the
+Phase 4 auditor). Date: 2026-12-04. Repository `C:\Git\notebook_studio`, branch
+`wp/phase1`, HEAD **`ad933a50696c039b7afbc53e3d789915630c458a`** ("Phase 4 P4-D:
+Studio Bus v2, at-most-once delivery and truthful status (N10)") on top of
+`49d24ec` (pinned cross-studio comparison) and `9fd51c4` (P4-C auditor
+amendment), with `origin/wp/phase1` at `b2883f5`. The working tree was clean at
+the start and end of the review; the only repository change made by this review
+is this report.
+
+**P4-D QA/QC verdict: PASS WITH FINDINGS.**
+All 24 P4-D combinations pass (6 rows x 2 browsers x 2 origins), the byte-exact
+pre-P4-D control fails 24/24 (every row on every combination), the full
+committed matrix reaches **624/624** at `--workers=4` on the second run, and the
+real pinned-v1 Notepad peer probe passes exactly as recorded. Six of the eight
+requested independent mutants are caught. Two mutants survive and expose
+test-coverage gaps, and an intermittent **cross-tab duplicate ack** was
+reproduced (2 failures in 80 targeted S5-19 runs). The duplicate ack does not
+produce a duplicate insert and the sender treats acks idempotently, but it
+violates the handoff's S5-19 "one ack" assertion and makes the committed
+`120/120` stability claim non-reproducible. QA-P4D-01 must be resolved (app fix
+or an explicit spec amendment) before Gate G4; QA-P4D-02/03 are test-coverage
+remediation. No duplicate insert, no ack without an insert, no claim without a
+settle, and no false `Delivered` was found.
+
+**Gate G4 is not declared by this report.** P4-D contributes the bus-schema,
+size/expiry, ack-gated status, dedupe/at-most-once, recovery and v1-compatibility
+evidence only. P4-E (failure UX / HTML reopen) and P4-F (static guards / final
+package) remain unimplemented; gate declaration belongs to the independent
+auditor.
+
+---
+
+## 1. Reviewed submission and scope
+
+- **Commit under review:** `ad933a5`; parents `49d24ec` -> `9fd51c4`.
+- **Commit file set (6 files):** the app, the new P4-D spec, the test-only
+  probe, and three docs:
+  - `scripts/notebook-studio.html` (+300/-29)
+  - `tests/phase4-d-studio-bus.spec.js` (new, 484 lines)
+  - `tests/tools/bus-peer-probe.mjs` (new, 130 lines)
+  - `docs/remediation/Notebook_Studio_Phase4_Cross_Studio_Protocol.md` (+32)
+  - `docs/remediation/Notebook_Studio_Phase4_Implementation_Record.md` (+118)
+  - `docs/remediation/Notebook_Studio_Cycle_Log.md` (+6)
+- **Application scope reviewed:** the whole bus block (current lines 5377-5724),
+  plus the surrounding initialization (`checkPendingTransfers()` at boot,
+  `window` focus listener, `recoveryInfo`) and the `uid`/`createCell`/`recordChange`/
+  `renderCells`/`getActiveNotebook` callees needed to reason about inserts.
+- **Test scope reviewed:** `tests/phase4-d-studio-bus.spec.js` S5-17..S5-22, the
+  test-side BroadcastChannel probe/fixtures, and `tests/tools/bus-peer-probe.mjs`.
+- **Explicitly out of scope / not implemented:** P4-E and P4-F. None is claimed.
+- **Governing documents read, not modified:** `notebook_studio_remediation_plan.md`
+  section 7 and Gate G4; handoff sections 3.4, 8 and 11; implementation record
+  section 4; the P4-D cycle-log entries; the protocol document including
+  Addendum A; the pinned peer files at `C:\Git\markdown_studio` `92b635c` and
+  `C:\Git\notepad_studio` `690cfc8`.
+
+---
+
+## 2. Identity and no-unrelated-change verification
+
+Independently derived from git and the working tree, before and after all test,
+control, probe and mutant runs:
+
+| Item | Value |
+| --- | --- |
+| HEAD | `ad933a50696c039b7afbc53e3d789915630c458a` |
+| App git blob (`git hash-object`, also `HEAD:scripts/notebook-studio.html`) | `fffd580f19c28e1e768aceb97c3db26cb64663fd` |
+| App SHA-256 (CRLF working tree) | `AD2FA5692E5DEAA312531EF8DD59565797B4F7230875488FDA2C1BF5C7736D3D` |
+| Bytes | **237,826** |
+| CRLF pairs / logical lines | **5,939 / 5,940** (5,939 LF, final line not CRLF-terminated) |
+| Pre-P4-D app blob | `4991bdc5844e6858b0eb875545e517f6e01d699d` (P4-C final) |
+| Control file `%TEMP%\opencode\notebook-studio-pre-p4d.html` | 221,559 bytes; `git hash-object --no-filters` = `4991bdc5...`, re-verified after the control run |
+| App diff pre-P4-D blob -> candidate | **2 hunks, +300 / -29**, both inside the bus block (new lines 5375-5721) |
+
+Note on the requested range: `4991bdc5` resolves to a **blob**
+(`git cat-file -t` = `blob`), so `git diff 4991bdc5..HEAD` is not a valid commit
+range. I diffed the blob directly (`git diff 4991bdc5 HEAD:scripts/notebook-studio.html`,
+identical to `git diff 9fd51c4:scripts/... HEAD:scripts/...`) and separately
+confirmed the commit tree. The two hunks begin at old line 5375 and end at old
+line 5450; no byte outside the bus block changed.
+
+Static scope checks on the candidate:
+
+| Check | Result |
+| --- | --- |
+| New storage keys | Exactly one: `gemini_studio_bus_state_v2`. The only other `gemini_studio_*` keys are the unchanged channel name `gemini_studio_bus` and queue `gemini_studio_transfer_queue_v1`. |
+| `new BroadcastChannel` occurrences | 1 (the unchanged `gemini_studio_bus`). |
+| `window.__nb*` app hooks | 0. (`__nb_content__` in the HTML-export string is a pre-existing element id, not a hook.) |
+| `.skip` / `.only` in tests | 0 across `tests/*.js`, `tests/*.mjs`, `tests/tools/*.mjs`. |
+| Workspace `SCHEMA_VERSION` / storage envelope | Unchanged (`1`); the new `BUS_SCHEMA_VERSION = 2` is a wire-message field only. |
+| Export / import / renderer / P3-A..E | No diff; P4-A/B/C regressions green (section 6). |
+| Repo app blob after all mutant/probe runs | Re-verified `fffd580f...`, SHA-256 `AD2FA5...`, 237,826 bytes; working tree clean. |
+
+---
+
+## 3. Method
+
+All runs used the committed app and committed spec unless `NB_APP_PATH` was set
+explicitly for a control/mutant. Commands were run from
+`C:\Git\notebook_studio` on Windows/PowerShell. No suite was run concurrently
+with another. Playwright projects: Chromium + Firefox; origins: `file://` and
+loopback HTTP (the same two `test.describe` blocks as the committed matrix).
+Regressions were run one spec at a time with `--workers=4 --reporter=line`:
+
+```text
+npx playwright test tests/phase4-d-studio-bus.spec.js --workers=4
+$env:NB_APP_PATH='...\notebook-studio-pre-p4d.html'; npx playwright test tests/phase4-d-studio-bus.spec.js --workers=4
+npx playwright test <regression spec> --workers=4
+npx playwright test --workers=4
+npx playwright test tests/phase4-d-studio-bus.spec.js --workers=4 --repeat-each=5
+npx playwright test tests/phase4-d-studio-bus.spec.js --project=chromium --grep "@file.*S5-19" --workers=4 --repeat-each=80
+npx playwright test tests/phase1-rollback.spec.js --workers=4
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+node --check tests/phase4-d-studio-bus.spec.js
+node --check tests/tools/bus-peer-probe.mjs
+node tests/tools/bus-peer-probe.mjs scripts/notebook-studio.html <pinned notepad> notepad
+```
+
+Mutants were byte-copies of the candidate in
+`%TEMP%\opencode\p4d-mutants\m1..m8.html`, each with one targeted edit, then run
+through the same 24-test P4-D matrix via `NB_APP_PATH`. The repo blob was
+re-verified after the mutant series.
+
+---
+
+## 4. Adversarial semantics review
+
+### 4.1 Channel, queue and cap (unchanged)
+
+`gemini_studio_bus`, `gemini_studio_transfer_queue_v1`, `STUDIO_APP = 'notebook'`
+and the JSON-array shape are unchanged. `writeTransferQueue` still does
+`slice(-BUS_QUEUE_LIMIT)` with `BUS_QUEUE_LIMIT = 10`; `readTransferQueue`
+returns only arrays. Expired entries (`expiresAt <= now`) are filtered and the
+filtered array is written back on read. v1 entries (no `expiresAt`) are
+untouched. This is additive on the same channel/key.
+
+### 4.2 Outbound v2 shape and validation
+
+`buildBusTransfer` validates a non-empty string target and string content, then
+rejects `content.length > 100000` with an explicit `content is N characters
+(limit 100000)` error. `sendToStudio` builds before reading/writing the queue;
+on error it toasts and logs, with no queue write and no broadcast. The message
+has `schemaVersion:2, id, senderApp:'notebook', targetApp, title (default
+'Untitled'), language, content, contentLength, timestamp, expiresAt =
+timestamp + 600000, ackRequested:true`. `normalizeBusLanguage` maps
+`md|markdown -> markdown`, `py|python3|python -> python`,
+`js|node|nodejs|javascript -> javascript`, `yml|yaml -> yaml`,
+`html|css|json|sql` pass through, and `text`/missing/unknown -> `markdown`.
+The import path's own default is untouched.
+
+### 4.3 Delivery and at-most-once
+
+On receipt (broadcast, focus, boot) `handleIncomingTransfer` rejects acks,
+requires `targetApp === 'notebook'`, and drops in recovery mode first. It
+normalizes v1 payloads (`senderApp:'legacy'`, `expiresAt = timestamp + TTL`),
+drops expired and oversized inbound messages (removing the queue entry), then
+calls `deliverBusMessage`.
+
+`deliverBusMessage` uses a per-tab in-flight map, checks the durable
+`processed` set, checks for a foreign claim, writes its own claim, waits 60 ms,
+then `confirmBusDelivery`. Confirm re-reads the claim and proceeds only if it
+still owns it, inserts one cell, marks processed, removes the queue entry,
+writes the ack durably, broadcasts the ack (no `targetApp`), and toasts
+`Imported`. The `processed` branch re-acks and removes a stale queue entry
+without inserting. The recovery guard and the missing-active-notebook path leave
+the item queued, unacked and unprocessed.
+
+I traced the failure paths required by the brief:
+
+- **Double insert:** the 60 ms settle means only one tab can see itself as the
+  final claim owner; the loser sees `processed` (or a foreign claim) and does
+  not insert. No double insert was observed in any run, including the
+  duplicate-ack failures.
+- **Ack without insert:** the only acks are after a successful insert or in the
+  `processed` branch for an id already inserted by this origin. The recovery and
+  no-notebook paths return without acking.
+- **Claim without settle:** a crash/leave between claim and confirm leaves a
+  claim that `pruneBusState` expires after 5 s; the next retry can then deliver
+  once.
+- **False `Delivered`:** status starts `Sending ...`; the 3 s timeout settles on
+  `Queued for <TARGET> (not yet acknowledged)` unless a live ack or a durable
+  `acks[id]` exists. A local queue write is never treated as delivery.
+
+### 4.4 The duplicate-ack path (finding QA-P4D-01)
+
+The `processed` branch unconditionally calls `ackBusMessage`. If tab B's
+receipt/confirm reads `processed[id]` written by tab A (or both tabs schedule a
+confirm after both read before either claimed), B re-broadcasts the same ack.
+The per-tab `busInFlight` guard only prevents a second ack **within one tab**;
+it does not prevent a cross-tab re-ack. This is exactly the "one ack" contract
+in handoff section 8.2. The sender's `settleBusAck` is idempotent and a v1
+receiver ignores the ack, so the runtime impact is limited to a redundant
+broadcast and a flaky assertion - but the commit message's "duplicate-ack edge
+fixed" claim is not true across tabs.
+
+### 4.5 v1 compatibility
+
+A v1 message is accepted, normalized (`schemaVersion` added in the local
+message, `senderApp:'legacy'`, default title/language/TTL) and deduped by id.
+A v2 message keeps the six legacy fields, so the pinned v1 receivers insert
+once and ignore the extra fields. The v2 ack has
+`{schemaVersion, type:'ack', id, receiverApp, timestamp}` and no `targetApp`;
+the v1 `payload.targetApp !== STUDIO_APP` guard rejects it. The live pinned
+Notepad probe confirms the outbound direction (section 9).
+
+### 4.6 Recovery and expiry
+
+The recovery guard in `handleIncomingTransfer` (and the second guard in
+`confirmBusDelivery`) leaves the item queued and unacked until recovery is
+resolved; S5-20 then retries once. Expired inbound is dropped by
+`handleIncomingTransfer` (and by the read-time filter); oversized inbound is
+removed and logged. The 7-day processed/ack TTL allows a genuinely new id after
+the TTL but blocks a replay during it.
+
+---
+
+## 5. Test integrity
+
+- Both `file://` and loopback HTTP, Chromium and Firefox, fresh contexts;
+  `trackErrors(...).expectNone()` on each row; no app test hooks.
+- The `window.__busProbe` is installed by the spec via `addInitScript`, never by
+  the app; it is a labeled test-side peer. It is a separate BroadcastChannel, so
+  it observes both the page's own ack broadcasts and the other tab's (verified
+  independently: a second BroadcastChannel in the same document receives a
+  message posted by a sibling BroadcastChannel).
+- No `.skip`/`.only`; no fixed sleeps. The 3 s ack timeout is waited with
+  `expect.poll` on the toast, not `waitForTimeout`.
+- The spec asserts exact status strings (`Sending ...`, `Delivered to NOTEPAD`,
+  `Queued for NOTEPAD (not yet acknowledged)`) and queue/state contents rather
+  than only toasts.
+- S5-19's focus replay runs when the queue is already empty after delivery, so
+  on its own it does not exercise the `processed` dedupe; S5-21 does (confirmed
+  by mutant m4). This is a test-strength note, not a failure.
+
+---
+
+## 6. Test evidence
+
+| Check | Result |
+| --- | --- |
+| P4-D matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
+| Negative control, byte-exact P4-C app | **24/24 failed**; every row on every combination (table in section 7) |
+| P1 import + persistence | **232/232** (`phase1-import` 52, `phase1-persistence` 180) |
+| P2-A | **82/82** (`phase2-qa-strengthening` 28, `phase2-security` 54) |
+| P2-B isolation | **66/66** |
+| P3-F static guards | **6/6** |
+| P4-A | **36/36** |
+| P4-B | **28/28** |
+| P4-C | **16/16** |
+| Stability, P4-D `--repeat-each=5`, 4 workers (run 1) | **116 passed / 4 failed** - all 4 Firefox `fonts.gstatic.com` CORS console errors (external CDN noise, not P4-D) |
+| Stability, P4-D `--repeat-each=5`, 4 workers (run 2) | **119 passed / 1 failed** - Chromium `S5-19 @file`, duplicate ack (QA-P4D-01) |
+| Targeted S5-19, Chromium `@file`, `--repeat-each=80` | **78 passed / 2 failed** - both duplicate ack (`Expected length 1, received 2`); insert count stayed 1 |
+| Full committed matrix, 4 workers (run 1) | **617 passed / 7 failed** - all 7 Firefox `fonts.gstatic.com` CORS console errors in P4-D rows |
+| Full committed matrix, 4 workers (run 2) | **624/624 passed** (6.7 m) |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **624 tests in 16 files** |
+| Inline script syntax | **OK, 194,628 chars** |
+| Spec probe parse (`node --check`) | **OK** |
+| `git diff --check` (working tree and pre-P4-D blob -> candidate) | **clean** |
+
+The two stability runs did **not** reproduce the committed `120/120`: run 1 is
+environmental, run 2 is the duplicate ack. The full matrix passed on the second
+run, confirming the first run's failures were external font-fetch noise; the
+font dependency is pre-existing and `trackErrors` does not allow those console
+errors.
+
+---
+
+## 7. Negative control
+
+Control app: the byte-exact P4-C final blob `4991bdc5...` (221,559 LF bytes;
+temp copy hash `D0947DA...`, re-verified `git hash-object --no-filters` =
+`4991bdc5...`). Command exactly as section 3 with `NB_APP_PATH`; environment
+removed afterwards.
+
+| Row | Chromium file | Chromium http | Firefox file | Firefox http | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| S5-17 outbound v2 shape / size | fail | fail | fail | fail | 4/4 failed |
+| S5-18 ack-gated status | fail | fail | fail | fail | 4/4 failed |
+| S5-19 one insertion / two tabs | fail | fail | fail | fail | 4/4 failed |
+| S5-20 recovery retry | fail | fail | fail | fail | 4/4 failed |
+| S5-21 restart / expiry / TTL | fail | fail | fail | fail | 4/4 failed |
+| S5-22 legacy v1 both ways | fail | fail | fail | fail | 4/4 failed |
+| **Total** | **6/6** | **6/6** | **6/6** | **6/6** | **24/24 failed** |
+
+No row is pre-green on the control; the control is stronger than the P4-A/B/C
+controls because every row depends on the new v2/ack/dedupe behavior.
+
+---
+
+## 8. Independent mutants
+
+Each mutant is a single targeted edit to a TEMP copy of the candidate; each was
+run through the full 24-test P4-D matrix. "Caught" means at least one row
+failed; the listed rows are the ones that failed, on all four combinations
+unless stated.
+
+| # | Mutation | Result | Rows that catch it |
+| --- | --- | --- | --- |
+| a | Drop `schemaVersion` and `contentLength` from `buildBusTransfer` | **8 failed / 16 passed** | S5-17 (4/4), S5-22 (4/4) |
+| b | Remove the 100,000-char outbound check | **4 failed / 20 passed** | S5-17 (4/4) |
+| c | Toast `Delivered` immediately on send | **4 failed / 20 passed** | S5-18 (4/4) |
+| d | Remove the `processed` checks in `deliverBusMessage` and `confirmBusDelivery` | **4 failed / 20 passed** | S5-21 (4/4) |
+| e | Insert on receipt without claim/settle (no claim wait) | **4 failed / 20 passed** | S5-19 (4/4) |
+| f | Remove both recovery guards | **4 failed / 20 passed** | S5-20 (4/4) |
+| g | Stop pruning expired queue items on read | **24 passed** | **SURVIVOR** |
+| h | Send the ack with a `targetApp` | **24 passed** | **SURVIVOR** |
+
+Notes:
+
+- (d) S5-19 did not catch the removed `processed` check because its focus replay
+  reads an already-empty queue; S5-21's re-seeded queue does catch it. The
+  at-most-once behavior is still protected by the durable `processed` set in the
+  real code (the `processed` row in S5-21).
+- (g) survives because the receive-time `expiresAt` check in
+  `handleIncomingTransfer` removes the expired item and returns, so S5-21's
+  "expired item is dropped, queue empty, state null" still holds. The read-time
+  prune is therefore not distinguished by any row (QA-P4D-03).
+- (h) survives because S5-22 builds its ack fixture in the test
+  (`const ack = { ... }`) and asserts `ack.targetApp === 'notepad'`; it never
+  inspects the app's emitted ack. The real ack is correct today (no
+  `targetApp`), but a regression adding one would pass the spec (QA-P4D-02).
+- The repo blob was re-verified after the series: `fffd580f...` / `AD2FA5...`,
+  working tree clean.
+
+---
+
+## 9. Real-peer probe and document comparison
+
+Probe command (pinned Notepad file extracted at `690cfc8`; blob
+`5c30b632...`, SHA-256 `CD5B49DF...`, 147,840 LF bytes, unchanged after the
+probe):
+
+```text
+node tests/tools/bus-peer-probe.mjs scripts/notebook-studio.html <TEMP>\opencode\p4d-protocol\notepad-studio-pinned.html notepad
+```
+
+Observed (exit 0), identical to protocol Addendum A:
+
+```json
+{
+  "peerTarget": "notepad",
+  "tabsBefore": 3,
+  "tabsAfter": 4,
+  "activeTitle": "javascript_cell.txt",
+  "content": "console.log(\"BUS-PROBE\");",
+  "senderStatus": "Queued for NOTEPAD (not yet acknowledged)",
+  "tabsAfterFocus": 4,
+  "queueAfterDelivery": "[]",
+  "passed": true
+}
+```
+
+This confirms one real insertion in the pinned v1 peer, exact content, a focus
+replay that inserted nothing, the shared queue consumed, and a truthful
+`Queued...` sender status (a v1 peer never acks). `git rev-parse
+690cfc8:scripts/notepad-studio.html` still returns `5c30b632...`; the peer
+working tree has only its pre-existing untracked audit file.
+
+Document checks:
+
+- Markdown Studio excerpt (pinned `92b635c`, blob `567402aa...`, SHA-256
+  `759C2A95...`, 237,594 bytes) and Notepad Studio excerpt (pinned `690cfc8`,
+  blob `5c30b632...`, SHA-256 `CD5B49DF...`, 147,840 bytes) match the files at
+  the pinned commits line for line, including the default-language and toast
+  lines.
+- The diff table (channel/key, cap/shape, fields, defaults, status timing,
+  receive filter, removal timing, insertion, duplicate behavior, two-tab
+  behavior, failure handling, expiry/ack) is accurate against the three files.
+- The Notebook excerpt in section 2.1 is behaviorally accurate but **not
+  literally verbatim**: it abbreviates `readTransferQueue`/`writeTransferQueue`
+  and omits `sendCellToNotepad` and the scroll-into-view block, while section 5
+  says the excerpts are verbatim (QA-P4D-04). The two peer excerpts are
+  verbatim.
+- Addendum A matches the probe output above, including `tabsBefore: 3`.
+- The one new storage key `gemini_studio_bus_state_v2` is documented in handoff
+  section 3.4 and record section 4.2. The channel and queue key are unchanged in
+  the document and the code. Section 3.4's bucket list mentions
+  `{processed, acks}` only; the code and record also use a `claims` bucket
+  (QA-P4D-04, wording only).
+
+---
+
+## 10. Findings
+
+### QA-P4D-01 (Medium - intermittent cross-tab duplicate ack; S5-19 "one ack" violated)
+
+**Evidence:** targeted `--project=chromium --grep "@file.*S5-19"
+--repeat-each=80` produced **2 failures** (`Expected length: 1`, `Received
+length: 2`; received arrays contain two
+`{id:"two-tabs-1", receiverApp:"notebook", type:"ack"}` objects, timestamps
+identical or 1 ms apart). The second stability run reproduced it once
+(119/120). In both failures the insert assertion (`inserted` length 1) had
+already passed, so delivery stayed at most once.
+
+**Cause:** `confirmBusDelivery` (and `deliverBusMessage`) unconditionally
+re-ack in the `processed` branch. If tab B reads the `processed` record written
+by tab A, or both tabs schedule a confirm after both read before either wrote a
+claim, B broadcasts a second ack for the same id. `busInFlight` is per tab only.
+
+**Impact:** no duplicate insert, and the sender's `settleBusAck` is idempotent
+(the first ack deletes the pending entry), so user-visible delivery status is
+unaffected. But it contradicts handoff section 8.2 ("one ack"), the
+implementation record's "no duplicate ack" claim, and makes the committed
+`120/120` stability evidence non-reproducible.
+
+**Recommendation:** suppress the re-ack when `state.acks[id]` already exists
+and/or only re-ack from `processed` when the record was written by this tab;
+or amend S5-19/8.2 to require at least one idempotent ack and accept duplicate
+acks. Re-run S5-19 at a high repeat count.
+
+### QA-P4D-02 (Low - S5-22 does not exercise the app's real ack shape)
+
+**Evidence:** mutant (h), adding `targetApp: 'notepad'` to `ackBusMessage`, is
+**not caught** (24/24 pass). S5-22 builds its own ack literal and evaluates
+`ack.targetApp === 'notepad'`, so it cannot observe a regression in the app's
+emitted ack.
+
+**Impact:** the protocol claim "the ack has no `targetApp` so v1 receivers
+ignore it" is currently true in the code but untested end-to-end. Test-coverage
+gap, not an application defect.
+
+**Recommendation:** capture the real ack via the probe (S5-19 already records
+acks) and assert `targetApp` is absent; or feed a received app ack through the
+v1 receiver double and assert it inserts nothing.
+
+### QA-P4D-03 (Low - removing read-time expiry pruning is not caught)
+
+**Evidence:** mutant (g), removing the `readTransferQueue` expired-entry filter
+and write-back, is **not caught** (24/24 pass). S5-21's expired item is still
+dropped and removed by `handleIncomingTransfer`'s `expiresAt` check on boot.
+
+**Impact:** no wrong delivery was observed; the receive-time check is a second
+guard. But the handoff's "pruned on read" behavior and the S5-21 label "dropped
+on read" are not independently verified, and a peer reading the shared queue
+without the notebook receive path could see an expired entry.
+
+**Recommendation:** assert pruning on a read that is not followed by a delivery
+(for example, inspect the queue after a send that triggers `readTransferQueue`
+with a pre-seeded expired entry), or state that receive-time filtering is the
+load-bearing behavior and the read filter is belt-and-suspenders.
+
+### QA-P4D-04 (Informational - protocol section 2.1 "verbatim" wording and storage-bucket wording)
+
+The Markdown and Notepad excerpts are verbatim. The Notebook 2.1 excerpt is a
+condensed excerpt (abbreviated queue helpers, `sendCellToNotepad` omitted) while
+section 5 says all section 2 excerpts are verbatim. Separately, handoff section
+3.4 lists the new key's content as `{processed, acks}`; the code and record
+4.2 also store `claims`. Behavior is accurately described; only the wording is
+imprecise. No code change required.
+
+### QA-P4D-05 (Informational - external font fetch can fail unrelated tests)
+
+The first full-matrix run was 617/624 and the first stability run 116/120, with
+all failures being Firefox `fonts.gstatic.com` CORS/console errors caught by
+`trackErrors(...).expectNone()`. The second full run was 624/624. This is a
+pre-existing offline/parallel-CDN fragility, not a P4-D defect, but the
+committed "624/624" and "120/120" figures are not deterministic in this
+environment. Consider allowing the font-CDN noise in `trackErrors` or
+self-hosting fonts.
+
+### QA-P4D-06 (Informational - normalization/cap/size-inbound coverage is thin)
+
+S5-17 exercises only `javascript` normalization; the `md`, `py/python3`,
+`node/nodejs`, `yml/yaml`, `html/css/json/sql` and `text/missing/unknown ->
+markdown` mappings are not asserted, so a language-mapping mutant would survive.
+The 10-item cap, the 3 s timeout value, target/title validation and the
+oversized-inbound drop path are implemented but not directly asserted by
+S5-17..S5-22. These are coverage gaps, not observed defects.
+
+---
+
+## 11. Residuals and limitations
+
+- The claim/settle single-winner protocol is best-effort over localStorage (no
+  CAS) and is guaranteed only within one origin/browser profile; the durable
+  `processed` set is the at-most-once authority. Cross-origin, cross-browser and
+  distributed delivery are out of scope.
+- A v1 peer is a valid receiver but does not ack; its deliveries intentionally
+  stay `Queued...`.
+- Inbound messages over the size limit are dropped and logged; the outbound
+  check is the primary gate.
+- Ack trust is same-origin trust: a same-origin peer could ack without
+  delivering. The bus is an integration surface, not an authenticated channel.
+- The external font-CDN noise (QA-P4D-05) can make otherwise-green rows fail in
+  this environment.
+- QA-P4D-01 is the only functional-contract finding; it must be resolved or the
+  spec amended before G4. QA-P4D-02/03 are test-side remediation.
+
+---
+
+## 12. Gate G4 and verdict
+
+**Gate G4 is not declared.** P4-D contributes the Studio Bus v2 schema,
+size/expiry limits, ack-gated truthful status, durable claim/processed
+at-most-once delivery, recovery retry and v1 compatibility evidence, plus the
+pinned real-peer probe. P4-E (failure UX / HTML reopen) and P4-F (static guards
+/ final package) remain.
+
+**P4-D verdict: PASS WITH FINDINGS.** The implemented behavior is correct for
+delivery (no duplicate insert, no ack without an insert, no claim without a
+settle, no false `Delivered`), all 24 P4-D combinations and all requested
+regressions pass, the control is 24/24 failed, 6 of 8 mutants are caught, and
+the pinned peer probe matches the record. The batch is not clean because
+QA-P4D-01 (cross-tab duplicate ack) makes the S5-19 "one ack" row and the
+`120/120` stability claim non-reproducible; QA-P4D-02/03 are test-coverage
+gaps. These are documented for the independent auditor.
+
+---
+
+## 13. Committed artifact
+
+This report is the only file added by this review:
+
+```text
+git add docs/audit/Notebook_Studio_Phase4D_QAQC.md
+git commit -m 'QA/QC (independent): Phase 4 P4-D Studio Bus report'
+```
+
+No app, test, tool, handoff, record, protocol, cycle-log, prior-report or
+fixture file was modified. Nothing was pushed, merged, reset, cleaned, stashed
+or switched.
