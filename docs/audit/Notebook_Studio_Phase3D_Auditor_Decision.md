@@ -520,3 +520,140 @@ The only commit is this file:
 git add docs/audit/Notebook_Studio_Phase3D_Auditor_Decision.md
 git commit -m 'Audit (independent): Phase 3 P3-D decision and G3 evidence status'
 ```
+
+---
+
+## Addendum (2026-12-03) — AUD-P3D-01/AUD-P3D-02 closure on `31d07ae` / `9be2e9c`
+
+**Amended P3-D decision: APPROVE. AUD-P3D-01: CLOSED. AUD-P3D-02: CLOSED. Gate G3: NOT DECLARED.**
+
+This addendum supersedes the original §1/§10 decision only for the two findings and the decision
+word; the identity, diff-scope, teardown and retention analysis above remains the P3-D evidence.
+
+### A1. Reviewed chain and identity
+
+Chain since the original decision: `343d04c` (original auditor decision) → `7bbcf12` (first Markdown
+gate: rendered block only) → `68d0841` (P3-E implementation, outside this decision) → `31d07ae`
+(empty-source gate + docs) → `6a0cd87` (QA final closure) → HEAD `9be2e9c` (record mutant-row wording).
+
+Final application under this addendum: `scripts/notebook-studio.html`, git blob
+**`511778be5308db66320b0b2dc98784a6daf71412`**, SHA-256
+**`1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6`**, **210,242** bytes,
+**5,270** CRLF pairs, **5,271** lines — independently re-derived before and after the runs. The
+working tree is clean and `31d07ae..HEAD` changes only the QA report and record (no app/test change).
+
+The P3-D delta is pinned by `git diff 3416c4c..31d07ae -- scripts/notebook-studio.html`: **5
+insertions / 4 deletions**, exactly the Markdown gate. `43b84e3a` is the auditor-reviewed
+first-remediation build (rendered-block gate only); the final app adds the non-empty-source
+condition. Relative to `43b84e3a` the final app also contains the separately-reviewed P3-E
+runtime-limit hunks (Pyodide/JS timeouts, SQL row cap/reset); those are outside this P3-D decision.
+The final gate is:
+
+```js
+const hasMarkdownOutput = cell.outputModel && Array.isArray(cell.outputModel.blocks) &&
+  cell.outputModel.blocks.some(function(block) { return block && block.type === 'markdown'; });
+const hasMarkdownSource = String(cell.content || '').trim().length > 0;
+if (cell.language === 'markdown' && hasMarkdownOutput && hasMarkdownSource && cell.isEditingMd !== true) { ... }
+```
+
+The test additions are S4-25b (failed Markdown keeps the editor) and S4-25c (empty Markdown keeps
+the editor); S4-25 remains the non-empty success lock. Both use real run/rerender UI operations and
+`trackErrors(...).expectNone()`; no `.skip`/`.only`/fixed sleep was added.
+
+### A2. Independent evidence
+
+Sequential background runs, first attempt, no concurrent browser suite, `--workers=4`:
+
+| Check | Result |
+| --- | --- |
+| P3-D matrix (8 rows × 2 origins × 2 browsers) | **32/32 passed** (1.3 m): 16 Chromium, 16 Firefox; 16 `file`, 16 HTTP; 8 per combination |
+| S4-25 non-empty success | **4/4** — hidden after run and rerender; dblclick shows; rerun hides |
+| S4-25b failed Markdown | **4/4** — `[!]`, no rendered view, editor visible before and after rerender |
+| S4-25c empty Markdown | **4/4** — empty rendered view present, editor visible before and after rerender |
+| Negative control, byte-exact P3-C app (blob `1ac6fd30…`) | **4 failed / 28 passed** (1.5 m): **S4-25 only**, all four combinations; S4-25b/25c are pre-green because P3-C never hides |
+| No-source-gate mutant (`hasMarkdownSource = true`, blob `63a8f7b9…`, one hunk) | **4 failed / 28 passed** (1.4 m): **S4-25c only**, all four combinations; S4-25/25b pass |
+| Full committed matrix | **514/514 passed** (7.9 m): 257 Chromium, 257 Firefox |
+| `npx playwright test --list` | **514 tests in 11 files** |
+| Inline syntax (`node tests/check-inline-syntax.mjs`) | **OK (167,058 chars)** |
+| Spec/helpers parse and `git diff --check` | **OK / exit 0** |
+
+The full-matrix run was quiet (no other suite) and passed **514/514**; the earlier QA 512/514 attempt is therefore an environment/concurrency artifact, not a P3-D failure.
+
+**Empty-source and failure probe** (final app, Chromium `file://`, synthetic storage):
+
+| Scenario | Before rerender | After structural rerender |
+| --- | --- | --- |
+| Empty Markdown run | editor `block`, 1 empty view, prompt `[1]` | **editor `block`, 1 empty view** |
+| Failed Markdown (DOMPurify removed) | editor `block`, 0 views, `[!]`, withheld + raw | **editor `block`, 0 views**; CodeMirror visible |
+| Non-empty `# Hi` success | editor hidden, 1 view | **hidden, 1 view**; dblclick shows, edit survives, rerun hides |
+| HTML preview run → clear | 1 frame, srcdoc 916 chars | 0 frames, prompt `[ ]` |
+
+No page/console errors. The candidate no longer has the original no-affordance state.
+
+### A3. AUD-P3D-01 — CLOSED
+
+The gate now requires both a rendered `markdown` block and non-empty source:
+
+- **Failure path:** `executeMarkdown` stores only error/raw blocks, so `hasMarkdownOutput` is false;
+  the editor stays visible (S4-25b 4/4, probe).
+- **Empty-source path:** the markdown block is present but `hasMarkdownSource` is false; the editor
+  stays visible with the empty view (S4-25c 4/4, probe).
+- **Success path:** non-empty source plus a markdown block still hides the editor; S4-25 4/4 and the
+  success probe are unchanged.
+- **Non-vacuity:** the no-source-gate mutant is caught by S4-25c 4/4; the earlier over-broad
+  `outputModel` mutant was caught by S4-25b 4/4 (QA). No source gate can be removed without a red
+  row.
+
+The original empty-source residual noted in the first amendment is therefore resolved, not
+deferred. The remaining reference-nulling/wrapper-removal limits are unchanged and do not affect
+this finding.
+
+### A4. AUD-P3D-02 — CLOSED
+
+The substantive stale references are corrected:
+
+1. Handoff §15.1 G3-21 no longer requires `toTextArea`; it states the usable disposal (handler off,
+   wrapper removal, refs nulled) and notes CodeMirror 5 has no usable `toTextArea` for div editors.
+2. Handoff §15.3 S4-20 says instrumentation is installed **before page scripts** (line 639).
+3. Record §4.5 says the CodeMirror hook is **pre-boot** (lines 543–544).
+4. Record §4.7 now calls S4-20/21/22/23/24 bounds/locks and S4-25 the observable discriminator
+   (lines 579–581).
+5. The spec header (lines 6–9) says the hook wraps CodeMirror on first read and tracks `on/off`,
+   not `fromTextArea`/`toTextArea` after boot.
+6. Record §4.8's mutant rows are **S4-20/S4-22/S4-24 with 150/150/2** (line 603), and the last
+   stale post-remediation sentence at line 616 is corrected by `9be2e9c`.
+7. Handoff §16.3 names the P3-E control blob `43b84e3a…` and the timeout-log wording is corrected.
+
+The historical cycle-log P3-D entry still contains the pre-remediation wording but is explicitly
+superseded by the later entry; it is history, not current evidence. No app/test change is required.
+The one broad phrase "init scripts / post-boot wrappers" in handoff §15.3 is not a false claim about
+the hook timing (the hook is installed by an init script and wraps the API after it appears), so it
+does not keep the finding open.
+
+### A5. QA and prior findings
+
+QA-P3D-01..05 remain independently closed (no-off mutant 150/150/2; control 4/20; wrapper-removal
+survivor documented). QA addendum 3 remains PASS; QA-P3D-06 is the AUD-P3D-02 documentation nit and
+is now closed by the corrections above. The earlier QA run that saw 512/514 was limited to two
+Firefox P3-E `S4-27` boot-selector timeouts while suites ran concurrently; the P3-D rows stayed
+32/32, and this addendum's quiet full run is reported above.
+
+### A6. Gate G3 status — NOT DECLARED
+
+P3-D supplies the 50-cycle retention/teardown evidence, the final failure/empty Markdown affordance
+and the 32/32 matrix. Gate G3 is still **not declared**: P3-E (SQL scope/timeouts and Python/JS
+timeouts) is implemented and QA-reviewed at this HEAD but is outside this P3-D decision, and P3-F
+(static guards/documentation package) remains. Retention is still bounded
+DOM/wrapper/handler/global-listener accounting, not heap/GC proof. This addendum neither declares
+nor closes G3.
+
+### A7. Repository state
+
+Only this audit file is amended. The app blob `511778be…` is unchanged before and after the runs;
+the temp controls/mutants are outside the repository. Nothing was pushed, merged, reset, cleaned,
+stashed or switched.
+
+```text
+git add docs/audit/Notebook_Studio_Phase3D_Auditor_Decision.md
+git commit -m 'Audit (independent, amendment): Phase 3 P3-D AUD-P3D-01/02 closed'
+```
