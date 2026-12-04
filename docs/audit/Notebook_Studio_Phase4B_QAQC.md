@@ -1,0 +1,502 @@
+# Notebook Studio - Phase 4 P4-B independent QA/QC report
+
+**Scope:** Jupyter nbformat 4.4 validation, committed outputs, polyglot metadata and
+language-aware `.ipynb` import.
+
+Reviewer: independent QA/QC (spawned reviewer; not the P4-B coder and not the Phase 4
+auditor). Date: 2026-12-04. Repository `C:\Git\notebook_studio`, branch `wp/phase1`, HEAD
+**`970bcbb42c7a1e26b1088c548a39133c7b2472c0`** ("Phase 4 P4-B pre-QA: nbformat rejection
+coverage, PNG cap, attachment repair") on top of `e874cac` (P4-B) and `46ff10d` (P4-A
+residual closure), baseline `b2883f5` (Phase 3 complete, Gate G3 declared). The working
+tree was clean at the start and end of the review; the only repository change made by this
+review is this report.
+
+**P4-B QA/QC verdict: PASS WITH FINDINGS (non-blocking).** All six P4-B rows (S5-07..S5-12)
+pass on both browsers and both origins, the byte-exact pre-P4-B control fails all 24
+combinations, the full committed matrix is 580/580, and no hostile content executes in the
+current application. The findings are edge robustness and test-strength gaps: a malformed
+foreign `execution_count` can make a later export schema-invalid, the "decoded 2 MiB" PNG
+claim is an encoded-length approximation, a mid-run `.ipynb` carries a stale count, and
+S5-12 cannot observe two classes of regression (silently accepted invalid PNG; HTML
+executing in a child frame). No finding blocks the P4-B format/output/language evidence.
+
+**Gate G4 is not declared by this report.** P4-B contributes Jupyter format, schema
+validation, output-preservation and language/polyglot evidence only. P4-C..P4-F remain
+unimplemented; declaration belongs to the independent auditor.
+
+---
+
+## 1. Reviewed submission and scope
+
+- **Commit under review:** `970bcbb` plus its parent `e874cac`. `git diff 46ff10d..HEAD`
+  touches exactly eight files: the app, the new P4-B spec, the new fixture and helper, the
+  authorized QA-S2-03 prior-test update, the Phase 4 handoff, the implementation record and
+  the cycle log.
+- **Application scope reviewed:** `JUPYTER_NBFORMAT`/`JUPYTER_NBFORMAT_MINOR`/
+  `JUPYTER_MAX_PNG_BYTES`; `jupyterSource`; `buildJupyterOutputs`; `buildJupyterNotebook`;
+  `exportIpynb`; rewritten `parseIpynbCells`; `normalizeImportLanguage`;
+  `importJupyterOutputs`; the `#fileInput` `.ipynb` call path; `applyImportedNotebooks`.
+- **Test scope reviewed:** `tests/phase4-b-jupyter.spec.js` S5-07..S5-12,
+  `tests/fixtures/nbformat-4.4.schema.json`, `tests/helpers/nbformat-validate.js`, and the
+  QA-S2-03 `.ipynb` cell-shape update in `tests/phase2-qa-strengthening.spec.js`.
+- **Authorized prior-test update reviewed:** QA-S2-03 only.
+- **Explicitly out of scope / not implemented:** P4-C (Markdown fences), P4-D (Studio Bus
+  v2), P4-E (failure UX / HTML reopen), P4-F (static guards / final package). None is
+  claimed by this report.
+- **Governing documents read, not modified:** `notebook_studio_remediation_plan.md` section
+  7 and Gate G4; `docs/remediation/Notebook_Studio_Phase4_Handoff.md` sections 3.2, 6 and
+  12.3 item 2b; `docs/remediation/Notebook_Studio_Phase4_Implementation_Record.md` section
+  2; the P4-B cycle-log entries; the prior P4-A QA/audit reports.
+
+---
+
+## 2. Identity and no-unrelated-change verification
+
+Independently derived from the working tree and from git, before and after all test and
+mutant runs:
+
+| Item | Value |
+| --- | --- |
+| HEAD | `970bcbb42c7a1e26b1088c548a39133c7b2472c0` |
+| App git blob (`git hash-object --no-filters` and `HEAD:scripts/notebook-studio.html`) | `ea5e788920e55f055e2e7c13af5ea34cd91b932a` |
+| App SHA-256 (CRLF working tree) | `02BA394B1CF4DA347347ADCFB9BC6102DB6420D2EAB81045D6AB2D58ADF6E20D` |
+| Bytes | **224,879** |
+| CRLF pairs / lines | **5,615 / 5,616** |
+| Pre-P4-B control blob | `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88` |
+| Pre-P4-B control file (`%TEMP%\opencode\notebook-studio-pre-p4b.html`) | 207,903 LF bytes; blob re-verified after the control run |
+| `git diff 0286321b HEAD:scripts/notebook-studio.html` | 5 hunks, **298 insertions / 21 deletions**, all in the Jupyter areas |
+
+The five app hunks are: the three Jupyter constants (line 2109 area), the new
+source/output/notebook builders (4262 area), `exportIpynb` using the builder (4447 area),
+the import language/output helpers (4989 area), and the rewritten `parseIpynbCells` (5100
+area). No other app hunk exists.
+
+Explicit no-change checks (scoped diff plus source inspection):
+
+- No storage key, workspace `schemaVersion`, storage envelope or recovery key changed; the
+  only `schemaVersion` text in the diff is the existing clarifying comment.
+- No `.nb`/JSON document builder, Markdown exporter/importer, HTML exporter, Studio Bus
+  sender/receiver, P3-A generation guard, P3-B queue, run-all, teardown, SQL or timeout
+  change.
+- No persisted cell field was added or removed; `toPersistedCell` is untouched. The P4-B
+  metadata lives only inside exported `.ipynb` JSON.
+- No app test hook was added (`__nbTest`, `window.__p4*` or equivalent); none is referenced
+  by the new spec.
+- Import limits (5 MB text, 5,000 cells, NUL/binary, BOM, invalid JSON) are untouched; the
+  `.ipynb` parser is reached only for `.ipynb` names.
+- The pre-P4-B control file and the repository app blob were re-verified after the control
+  run and after all mutants; neither drifted.
+
+---
+
+## 3. Method
+
+1. Read the complete `46ff10d..HEAD` app/test diff, the binding handoff rows, the
+   implementation record and the P4-B cycle-log entries; read the surrounding export,
+   renderer, import and storage call sites, not just the changed lines.
+2. Ran every browser suite sequentially, never concurrently: P4-B matrix, byte-exact
+   negative control, P1, P2-A, P3-F, P4-A, the full matrix at `--workers=4`, P4-B
+   `--repeat-each=5`, rollback, `--list`, inline syntax, spec/helper parse and
+   `git diff --check`.
+3. Re-fetched the official `jupyter/nbformat` v5.10.4 schema and compared bytes. Audited
+   the helper's keyword coverage and exercised it with independent valid and invalid
+   notebooks (not only the committed fixtures).
+4. Built eight independent mutants as `%TEMP%` copies (never the working tree), ran the
+   full P4-B spec against each through `NB_APP_PATH`, and re-verified the repository app
+   blob afterwards.
+5. Ran independent Chromium probes for the behaviours the committed rows do not isolate:
+   fractional/foreign execution counts, decoded-PNG-cap boundaries, non-canonical base64,
+   atomic rejection after a valid first cell, unknown per-cell language fallback, markdown
+   attachments, hostile `text/plain`, and mid-run `.ipynb` export.
+
+---
+
+## 4. Schema pin and validator
+
+### 4.1 Pin
+
+| Item | Value |
+| --- | --- |
+| Fixture | `tests/fixtures/nbformat-4.4.schema.json` |
+| Bytes | **15,703** |
+| SHA-256 | `DDDF3BFF4C0BD42BD467117321D72BCEDDB8DE7361B0CC9581BD8318E9B4D3C8` |
+| Source | `jupyter/nbformat` tag `v5.10.4`, `nbformat/v4/nbformat.v4.4.schema.json` |
+| Independent fetch | same 15,703 bytes and same SHA-256; byte-for-byte identical to the vendored file |
+
+### 4.2 Helper keyword claim
+
+The helper's stated draft-04 assertion-keyword set is accurate for the vendored schema:
+`$ref`, `type`, `enum`, `oneOf`, `not`, `required`, `properties`, `additionalProperties`,
+`patternProperties`, `items`, `uniqueItems`, `minimum`, `maximum`, `pattern`. The helper
+also implements `anyOf`/`allOf` (unused by this schema). `$schema`, `description` and
+`definitions` are structural/annotation keywords. The `"format"` text at schema line 122
+is a **property name** in raw-cell metadata, not the JSON-Schema `format` keyword, so
+there is no unhandled assertion keyword. `minItems` is not used by this schema.
+
+### 4.3 Non-vacuity (independent fixtures)
+
+The helper was run directly against my own documents, not only the committed five:
+
+| Case | Result |
+| --- | --- |
+| Valid control (markdown + code + stream) | accepted, 0 errors |
+| `nbformat: 3` | rejected (`below minimum 4`) |
+| missing `nbformat` | rejected (`missing required "nbformat"`) |
+| `nbformat: 4.5` | rejected (expected integer) |
+| markdown cell with `outputs` | rejected (cell `oneOf` matched 0) |
+| markdown cell with `execution_count` | rejected (cell `oneOf` matched 0) |
+| code cell without `outputs` | rejected (cell `oneOf` matched 0) |
+| code cell without `execution_count` | rejected (cell `oneOf` matched 0) |
+| code `outputs: {}` | rejected (cell `oneOf` matched 0) |
+| bad `output_type` | rejected (output `oneOf` matched 0) |
+| bogus `cell_type` | rejected (cell `oneOf` matched 0) |
+| missing `metadata.language_info.name` | rejected (`missing required "name"`) |
+| negative `execution_count` | rejected (cell `oneOf` matched 0) |
+| extra top-level / markdown property | rejected (`unexpected property` / `oneOf`) |
+| non-string `source`, non-object cell | rejected |
+| extra `toString`/`constructor` property under `additionalProperties: false` | **incorrectly accepted** (finding QA-P4B-06) |
+
+The committed S5-07 negative set is narrower than this independent set (it omits missing
+`nbformat`, code-without-outputs, bad `output_type` and missing `language_info.name`), but
+the helper is demonstrably non-vacuous on all of them. This is a coverage observation, not
+a gate failure.
+
+### 4.4 Validator implementation defect
+
+`tests/helpers/nbformat-validate.js` checks extra properties with `if (key in props)
+continue;` (line 109) and required properties with `key in value` (line 102). `props` is a
+normal object, so keys inherited from `Object.prototype` (`toString`, `constructor`,
+`__proto__`) are treated as declared. A markdown cell carrying `toString: "x"` or
+`constructor: "y"` therefore passes a schema whose `additionalProperties` is `false`. This
+is a test-only helper, not shipped, and app exports never emit such keys; it is nevertheless
+a soundness gap in the schema-validation evidence.
+
+---
+
+## 5. Adversarial semantics review
+
+**Export shape.** `buildJupyterNotebook` emits `nbformat: 4`, `nbformat_minor: 4`.
+Markdown cells are exactly `{cell_type, metadata, source}`; code cells are
+`{cell_type, metadata, source, execution_count, outputs}` with a real array. Source is the
+split-on-newline array with exact content (CRLF is preserved inside the lines). Cell
+metadata is `notebook_studio = {language, cellId}`. Single-language Python/JavaScript
+notebooks get matching `language_info`/`kernelspec`; mixed-language and markdown-only
+notebooks omit both and declare `notebook_studio.polyglot`/`languages`. No raw preview
+HTML/CSS is emitted.
+
+**Output mapping.** Only `outputModel.blocks` is read. Consecutive stdout/stderr lines
+become `stream` outputs with a trailing `\n`; non-stream lines become `execute_result`
+`text/plain` (the display-only `Out: ` prefix is stripped); formatted/raw become
+`display_data` `text/plain`; code-cell markdown output is flattened to its source text;
+tables become TSV `text/plain`; plots become `display_data` `image/png` with raw base64;
+HTML/CSS previews become the explicit `HTML/CSS preview omitted...` note. The S5-08 export
+contains no `data:image/png` data URL, `outputModel` or `lastExecutionTime`.
+
+**Import.** `nbformat !== 4` is rejected before any cell is built; missing/non-array
+`cells` is rejected by the caller; unsupported cell types, unreadable source and bad
+objects fail the whole import. Language precedence is per-cell
+`metadata.notebook_studio.language` -> `language_info.name` -> `kernelspec.language` ->
+`python`; markdown is markdown, raw becomes markdown with a repair, unknown values get a
+repair. `cellId` is preserved when it is a unique non-empty string; duplicates are
+regenerated. Supported streams and `text/plain` import into the transient output model;
+PNG is accepted only as a base64-shaped string within the encoded cap; HTML/markdown/JSON
+MIME, unknown MIME, unknown output types and errors are ignored with repairs; attachments
+produce a repair note. A valid first cell followed by a bad cell leaves the tab count and
+active notebook unchanged (verified independently).
+
+**Hostile content.** In the current app, `text/plain` becomes a `formatted` block rendered
+through DOM `textContent`; `text/html`/`application/javascript` are not imported; a plot is
+only created for a PNG data URI and the renderer re-tests the URI. An independent
+`<img src=x onerror=...>` payload inside `text/plain` produced no image and no top-window
+execution. The current app is safe. The committed hostile fixture and the two surviving
+mutants show the *test* is not sufficient to prove this for all embedding regressions
+(findings QA-P4B-04/05).
+
+**Atomicity.** `parseIpynbCells` builds a fresh notebook locally and returns an error before
+`applyImportedNotebooks`; `uid()` counter advances are internal. A probe importing
+`[valid code, bogus cell_type]` left tab count 1 and the active `welcome.nb` unchanged, with
+the explicit `cell 1 has unsupported cell_type "bogus"` error. nbformat 3 with a non-empty
+valid cell likewise left the workspace unchanged.
+
+---
+
+## 6. Test evidence
+
+All browser suites were run sequentially with `--workers=4`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| P4-B matrix | `npx playwright test tests/phase4-b-jupyter.spec.js --project=chromium --project=firefox --workers=4` | **24/24 passed** (12 Chromium, 12 Firefox; 12 `file://`, 12 `http://`; 6 rows x 4 combinations) |
+| Negative control | same spec with `NB_APP_PATH=%TEMP%\opencode\notebook-studio-pre-p4b.html` | **0/24 passed, 24/24 failed** (12/12 per browser, 12/12 per origin; all six rows fail on all four combinations) |
+| P1 import + persistence | `npx playwright test tests/phase1-import.spec.js tests/phase1-persistence.spec.js --project=chromium --project=firefox --workers=4` | **232/232 passed** (116 Chromium, 116 Firefox; 116 `file`, 116 `http`) |
+| P2-A security + strengthening | `npx playwright test tests/phase2-security.spec.js tests/phase2-qa-strengthening.spec.js --project=chromium --project=firefox --workers=4` | **82/82 passed** (41 Chromium, 41 Firefox; 40 `file`, 40 `http`, 2 static) |
+| P3-F static guards | `npx playwright test tests/phase3-f-static-guards.spec.js --project=chromium --project=firefox --workers=4` | **6/6 passed** (3 Chromium, 3 Firefox; 6 static) |
+| P4-A regression | `npx playwright test tests/phase4-a-format.spec.js --project=chromium --project=firefox --workers=4` | **36/36 passed** (18 Chromium, 18 Firefox; 18 `file`, 18 `http`) |
+| Full committed matrix | `npx playwright test --project=chromium --project=firefox --workers=4` | **580/580 passed** (290 Chromium, 290 Firefox; 284 `file`, 284 `http`, 12 static) in 6.3 min |
+| Stability | `npx playwright test tests/phase4-b-jupyter.spec.js --project=chromium --project=firefox --repeat-each=5 --workers=4` | **120/120 passed** (60 Chromium, 60 Firefox; 60 `file`, 60 `http`) |
+| Rollback | `npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --workers=4` | **2/2 passed** (1 Chromium, 1 Firefox; baseline HTTP) |
+| Test list | `npx playwright test --list` | **580 tests in 14 files** |
+| Inline syntax | `node tests/check-inline-syntax.mjs` | **OK (181,681 chars)** |
+| Spec/helper parse | `node --check` on the P4-B spec, helper and QA-S2-03 spec | **OK** |
+| Whitespace | `git diff --check` | **clean** |
+
+**Per-row P4-B matrix:** S5-07 4/4, S5-08 4/4, S5-09 4/4, S5-10 4/4, S5-11 4/4, S5-12
+4/4.
+
+The first full-matrix attempt was 579/580: the only failure was S5-12 Firefox `@http`, and
+it was not an assertion failure. `trackErrors` collected transient Google-Fonts
+`Cross-Origin Request Blocked` / `ERR_NAME_NOT_RESOLVED` console noise from the CDN. A
+clean rerun, with no code change, was 580/580. This is the same class of external-CDN boot
+noise documented in prior phase reports; it is environmental, not a P4-B defect.
+
+### 6.1 Negative-control detail
+
+| Row | Chromium file | Chromium http | Firefox file | Firefox http | First observed failure |
+| --- | --- | --- | --- | --- | --- |
+| S5-07 | FAIL | FAIL | FAIL | FAIL | exported doc schema errors (`markdown` cell with `outputs`/`execution_count`) |
+| S5-08 | FAIL | FAIL | FAIL | FAIL | exported doc schema errors, no preserved outputs |
+| S5-09 | FAIL | FAIL | FAIL | FAIL | mixed notebook still emits Python `language_info`/`kernelspec` |
+| S5-10 | FAIL | FAIL | FAIL | FAIL | per-cell JavaScript imported as Python |
+| S5-11 | FAIL | FAIL | FAIL | FAIL | first export is schema-invalid |
+| S5-12 | FAIL | FAIL | FAIL | FAIL | no imported `SAFE` output / no PNG |
+
+Each row failed 4/4; total 24/24 failed. The control file was byte-exact blob
+`0286321b...` (207,903 LF bytes) and was re-verified after the run.
+
+---
+
+## 7. Independent mutants
+
+Each mutant was a `%TEMP%` copy of the candidate app, run through `NB_APP_PATH` against the
+full P4-B spec (24 tests). The repository app blob was re-verified after the mutant work.
+Mutants b and e were rerun after a transient CDN-noise run; the table reports the clean
+runs.
+
+| Mutant | Change | Expected catch | Observed failed rows | Result |
+| --- | --- | --- | --- | --- |
+| a | always emit Python `language_info`/`kernelspec` | S5-09 | S5-09 4/4 | **caught** |
+| b | put `outputs`/`execution_count` on markdown cells | S5-07 / S5-11 | S5-07 4/4, S5-11 4/4 | **caught** |
+| c | drop all output preservation (`buildJupyterOutputs` returns `[]`) | S5-08 / S5-11 | S5-08 4/4, S5-11 0 | **caught by S5-08**; S5-11 is comparative and did not fail |
+| d | ignore per-cell `metadata.notebook_studio.language` | S5-10 / S5-11 | S5-10 4/4, S5-11 4/4 | **caught** |
+| e | accept `text/html` and render it in an iframe `srcdoc` | S5-12 | none, 24/24 passed | **SURVIVOR** |
+| f | accept any `image/png` string (remove base64/size guard) | S5-12 | none, 24/24 passed | **SURVIVOR** |
+| g | remove the `nbformat !== 4` rejection | S5-10 | S5-10 4/4 | **caught** |
+| h | always generate a new cell id (drop `cellId` preservation) | S5-10 / S5-11 | S5-10 4/4, S5-11 4/4 | **caught** |
+
+**Mutant e evidence.** The mutation created an iframe whose `srcdoc` is the imported
+`text/html`. An independent Chromium probe after importing
+`<script>window.__pwned=1;</script>` observed three frames (main, app JS sandbox, mutant
+iframe) with `[null, null, 1]` `window.__pwned` values: the script executed in the child
+frame while the top window stayed `null`. S5-12 still passed because it checks only the
+top-window `__pwned`, `.output-line` contents and `.cell-output img` count; it does not
+inspect child frames or iframes. The current app does not accept `text/html`, so this is a
+test-strength gap, not a current production defect.
+
+**Mutant f evidence.** With only an invalid `image/png` (`not-base64!!`) imported, the
+current app logs one repair (`errorsAfter: 1`); mutant f logs none (`errorsAfter: 0`) and
+creates no image, while S5-12 still passes because its hostile document also contains an
+invalid PNG, `application/javascript`, an `error` output and a valid PNG, and it asserts only
+`errorCount >= before + 1` and one rendered image. The export builder later drops the
+invalid plot URI, so the observable export is the same. The test does not isolate the
+invalid/oversized PNG rejection promised by the record.
+
+Mutant c confirms that S5-11 alone cannot detect output loss: it compares two exports that
+are both already lossy. S5-08 covers the loss, so the matrix still catches the regression,
+but the comparative round-trip row should not be cited as independent output-preservation
+coverage.
+
+---
+
+## 8. Authorized prior-test update
+
+`git diff 46ff10d..HEAD -- tests/phase2-qa-strengthening.spec.js` changes only QA-S2-03's
+`.ipynb` check:
+
+- markdown cells now assert exactly `cell_type, metadata, source`;
+- code cells assert exactly
+  `cell_type, execution_count, metadata, outputs, source` and
+  `Array.isArray(outputs) === true`;
+- the subsequent `outputModel`, `lastExecutionTime` and `isEditingMd` absence checks are
+  unchanged.
+
+This is exactly handoff section 12.3 item 2b. No other prior-phase test changed:
+`git diff --name-status 46ff10d..HEAD` lists only the P4-B app/spec/helper/fixture, the
+authorized QA-S2-03 file, and the three documentation files. P2-A passes 82/82 including
+this row.
+
+---
+
+## 9. Findings
+
+### QA-P4B-01 - Low - non-integer / non-code `execution_count` can make an export invalid
+
+**Evidence.** A foreign `.ipynb` code cell with `execution_count: 1.5` imports with prompt
+`[1.5]`; the subsequent `.ipynb` export contains `execution_count: 1.5` and the vendored
+schema reports `$.cells[0]: oneOf matched 0 schemas` (code cell requires an integer or
+null). A markdown cell with `execution_count: 7` imports with prompt `[7]`; its export
+correctly stays `{cell_type, metadata, source}`, but the transient markdown cell carries and
+displays a run count. The import check at app line 5126 is `finite && >= 0`; it does not
+require an integer or restrict the field to code cells. The export at line 4413 re-emits the
+value.
+
+**Impact.** A malformed or unusual foreign notebook (or a future internal producer using a
+fractional count) yields a schema-invalid export. Markdown/raw cells can show a stale run
+prompt. Normal app-generated counts are integers, so the committed rows are unaffected.
+
+**Recommendation.** Require `Number.isInteger` for imported `execution_count`, and set it
+only for `cell_type === 'code'` (or normalize markdown/raw to null).
+
+### QA-P4B-02 - Low - the "decoded 2 MiB" PNG cap is an encoded-length approximation
+
+**Evidence.** `JUPYTER_MAX_PNG_BYTES` is 2,097,152, but line 5048 computes
+`ceil(bytes * 4 / 3) + 4` and line 5049 checks only the base64 character set and that length.
+The app accepts a base64 string of 2,796,204 characters decoding to **2,097,153 bytes** (one
+byte over the cap), and accepts non-canonical strings `AAAAA` and `AAAA=` (both five
+characters, decoded to 3 bytes by a tolerant decoder). A 2 MiB + 100 byte payload is
+rejected. No decode (or PNG signature check) occurs. The implementation record section 2.3
+says the cap "is enforced against the decoded 2 MiB limit"; that is not what the code does.
+The theoretical overshoot is at most a few bytes because the encoded length still bounds the
+payload, so there is no large-memory bypass.
+
+**Impact.** The documented decoded-size and "strict base64" claims are inaccurate; invalid
+base64 can live transiently in `outputModel` and be re-exported if it matches the export
+regex. The renderer's data-URI test limits what is displayed. No execution or large
+allocation results.
+
+**Recommendation.** Decode (or compute exact decoded length and validate padding/mod-4) and
+enforce `<= 2 MiB` on the decoded bytes; add boundary tests at 2 MiB, 2 MiB + 1 and a
+non-canonical string.
+
+### QA-P4B-03 - Low - a mid-run `.ipynb` can carry a stale `execution_count`
+
+**Evidence.** Independent probe: run a 6-second JavaScript cell to commit count 1, start it
+again so the prompt is `[*]`, then export. The `.ipynb` contains
+`execution_count: 1` with `outputs: []`, while the JSON export from the same state contains
+`executionCount: null`. `buildNotebookDocument` explicitly nulls the count when
+`cell.__runState === 'running'` (app line 5160); `buildJupyterNotebook` has no equivalent
+guard and reads `cell.executionCount` (line 4413). S5-05 covers JSON/HTML only; no P4-B row
+exports `.ipynb` mid-run.
+
+**Impact.** A running cell's Jupyter snapshot can claim an execution that has no committed
+output, inconsistent with the `.nb`/JSON snapshot rule and with the plan's "prevent stale or
+running cells from yielding inconsistent snapshots" bullet. The schema remains valid.
+
+**Recommendation.** Null the `.ipynb` `execution_count` when the cell is running (or build
+the export from the same persisted snapshot), and add a mid-run `.ipynb` assertion.
+
+### QA-P4B-04 - Low - S5-12 does not isolate invalid/oversized PNG rejection
+
+**Evidence.** Mutant f removes the base64/size guard; S5-12 still passes 24/24. With only an
+invalid PNG, the current app logs a repair (`errorsAfter: 1`), mutant f logs none
+(`errorsAfter: 0`), and both render zero images and export no PNG. S5-12's document also
+contains other repaired outputs, and its assertion is `errorCount >= before + 1`, so the
+missing invalid-PNG repair is invisible. The handoff/implementation record also list an
+"oversized" PNG fixture; the committed S5-12 document has only `not-base64!!` and no
+oversized case.
+
+**Impact.** A future regression that silently imports invalid or oversized PNGs (or drops
+the repair) would not be caught by S5-12, even though the handoff claims that coverage.
+
+**Recommendation.** Add exact repair assertions for invalid and oversized PNG, assert the
+invalid output is absent from the transient model/export, and include an over-cap fixture.
+
+### QA-P4B-05 - Low - S5-12 cannot see hostile HTML executing in a child frame
+
+**Evidence.** Mutant e accepts `text/html` and renders it through an iframe
+`srcdoc`; S5-12 still passes 24/24. The independent probe observed the payload
+`<script>window.__pwned=1;</script>` executing in the mutant iframe
+(`window.__pwned === 1` in the child frame), while the top window stayed `null`; the
+mutant's output lines were still `['SAFE']` and the image count was unchanged. S5-12 only
+checks top-window `window.__pwned`, `.cell-output .output-line` text and the number of
+`img` elements; it does not reject iframes/child frames or inspect their execution.
+
+**Impact.** A regression that embeds imported HTML in an iframe (or uses an event-handler
+payload instead of an inert `<script>` inserted via `innerHTML`) can execute active content
+without failing the committed hostile-output row. The current app is safe because it ignores
+`text/html`; the gap is in the test, not the current implementation.
+
+**Recommendation.** Assert that no iframe/frame is created by import, inspect all child
+frames for execution, and add a payload that executes through an event handler as well as
+the current `<script>` fixture.
+
+### QA-P4B-06 - Low (test helper) - prototype-named properties bypass `additionalProperties: false`
+
+**Evidence.** The validator's `if (key in props) continue;` (helper line 109) treats
+inherited `Object.prototype` names as declared properties. A schema-valid notebook plus
+`toString: "x"` or `constructor: "y"` on a markdown cell is accepted with zero errors, even
+though the official schema's `additionalProperties: false` rejects it. The app's export
+builder cannot emit such keys, so this does not change the normal export result.
+
+**Impact.** The offline validator can falsely accept an adversarial or malformed document;
+this weakens schema evidence if the helper is later used to validate foreign fixtures.
+
+**Recommendation.** Use `Object.prototype.hasOwnProperty.call(props, key)` and own-property
+checks for required keys; add `toString`/`constructor` negative fixtures.
+
+### QA-P4B-07 - Informational - unknown per-cell language repair names the wrong fallback
+
+**Evidence.** In a notebook declaring `language_info.name: javascript`, two cells with
+`metadata.notebook_studio.language: ruby` import correctly as JavaScript (probe exported
+languages `['javascript', 'javascript']`), but the repair text is
+`unknown language "ruby" - python` (app line 5114), because it always says Python even when
+the actual fallback is the notebook language.
+
+**Impact.** Misleading import diagnostics only; cell language and export are correct.
+
+**Recommendation.** Name the resolved fallback language, or use a neutral
+`unknown language ... - using notebook default` message.
+
+---
+
+## 10. Residuals and limitations
+
+- P4-C..P4-F remain unimplemented; Gate G4 is not declared.
+- Jupyter output support is text/PNG only by design: tables flatten to TSV, code-cell
+  markdown output flattens to text, HTML/CSS previews become a note, foreign
+  `text/html`/`text/markdown`/JSON MIME and errors are ignored with repairs.
+- Foreign markdown attachments are not imported; they produce a repair note.
+- Cell identity uses `metadata.notebook_studio.cellId`, not nbformat 4.5 cell ids.
+- Single-language notebooks in languages other than Python/JavaScript omit
+  `language_info`/`kernelspec` by design; export is always 4.4, while import accepts a
+  minor version below 4 (e.g. the existing 4.2 fixture).
+- The committed S5-07 negative set is narrower than the independent schema fixtures; the
+  helper remains demonstrably non-vacuous, but missing `nbformat`, code-without-outputs,
+  bad `output_type` and missing `language_info.name` are not pinned by that row.
+- S5-11 is a comparative round trip; mutant c showed it does not independently detect
+  output loss. S5-08 covers that property.
+- Real Pyodide/matplotlib and real sql.js remain outside the matrix (labeled API-boundary
+  doubles).
+- A transient Google-Fonts CDN console failure caused the first full-matrix attempt to be
+  579/580; the clean rerun was 580/580. No assertion or app-code change was involved.
+- P4-A AUD-P4A-03 (failed-run count semantics) is unchanged and remains documented for
+  P4-E.
+
+---
+
+## 11. Gate G4 and verdict
+
+**Gate G4 is not declared.** P4-B supplies Jupyter evidence for the G4 clauses "format
+fixture round trips preserve all documented fields" and "Jupyter validation passes with
+documented polyglot limitations": all six rows pass on both browsers/origins, the vendored
+official 4.4 schema validates the normal exports, supported text/PNG outputs and language
+metadata round-trip, and the byte-exact pre-P4-B control fails the new contract on every
+combination. The cross-studio, failure-UX, HTML-reopen and final-guard portions of G4
+belong to P4-C..P4-F and the independent auditor.
+
+**P4-B QA/QC verdict: PASS WITH FINDINGS (non-blocking).** The implementation satisfies
+the committed P4-B contract on the normal path, with no hostile execution in the current
+app, no partial-state mutation on rejection, no regression in P1/P2-A/P3-F/P4-A, and a
+580/580 full matrix. The findings are edge robustness, documentation accuracy and test
+strength; none blocks the P4-B evidence or the start of P4-C.
+
+---
+
+## 12. Committed artifact
+
+This review adds exactly one file:
+
+`docs/audit/Notebook_Studio_Phase4B_QAQC.md`
+
+Commit: `QA/QC (independent): Phase 4 P4-B Jupyter report` on branch `wp/phase1`. No app,
+test, fixture, handoff, implementation-record, cycle-log or prior audit file was modified;
+nothing was pushed, merged, reset, cleaned, stashed or switched.
