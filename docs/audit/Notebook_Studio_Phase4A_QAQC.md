@@ -425,3 +425,114 @@ unimplemented, and the declaration belongs to the independent auditor.
 **Amended verdict: PASS.** All four findings are closed with independent evidence and mutants; the
 P4-A document-format/JSON round-trip package is suitable for the independent auditor. Gate G4 remains
 undeclared and P4-B..P4-F remain to be implemented.
+
+---
+
+## Addendum 2 (2026-12-04) - AUD-P4A-01/02 closure on `3b90452`
+
+**Status: AUD-P4A-01 CLOSED, AUD-P4A-02 CLOSED (S5-01 byte equality; the optional S5-02 raw
+assertion is a noted residual). P4-A QA/QC verdict remains PASS.** AUD-P4A-03/04 are documented
+semantics for P4-B/P4-E and are not P4-A format defects.
+
+### B1. Reviewed remediation and identity
+
+- Reviewed remediation commit `3b90452d8ed9225234882a829cdb3dc865387910` ("Phase 4 P4-A auditor
+  remediation: envelope cases and byte-exact export equality (AUD-P4A-01/02)") on top of `c863676`
+  (the auditor decision), `a8d068a` (this report's closure addendum) and `2648694`. During this review
+  two documentation-only commits landed on top: `cf0bc00` (the auditor's amendment closing
+  AUD-P4A-01/02) and `5e69c89` (record wording clarification for the failed-run export). Neither
+  changes the app or the P4-A spec (`git diff 3b90452..5e69c89 -- scripts tests` empty); this report
+  is committed on top of `5e69c89`.
+- `git show --stat 3b90452` changes exactly three files: `tests/phase4-a-format.spec.js`, the Phase 4
+  implementation record and the cycle log. It does not touch any audit report; the only audit change
+  since `a8d068a` is the auditor's new `c863676` decision file, and `git diff c863676..HEAD --
+  docs/audit` is empty.
+- The application is unchanged: `git diff 2648694..HEAD -- scripts/notebook-studio.html` is empty;
+  blob `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88`, SHA-256
+  `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF`, 213,241 bytes / 5,338 CRLF /
+  5,339 lines, re-verified after the mutants.
+- Pre-P4-A control blob `511778be...` re-verified before the control run.
+
+### B2. AUD-P4A-01 - envelope rejection coverage (Low, test coverage): CLOSED
+
+S5-04 now imports, in addition to the existing `formatVersion` 2 / `'1'` / 0, `format: 'other'` and
+non-array `cells` cases: `formatVersion` `1.5`, `null` and `true`, a document with `format` but no
+`formatVersion`, and a document with `formatVersion` but no `format` (spec lines 242-248). Each case
+must be rejected atomically with the exact message, and the existing tab/cell-count unchanged checks
+still run after every case. The corresponding branches are app lines 4732 (version without format),
+4736 (format without version) and 4738 (integer/range check).
+
+Independent mutants (temp copies only, `NB_APP_PATH`, both browsers/all origins):
+
+- Make the missing-version branch pass (`if (!hasVersion) return null;`) -> **S5-04 failed 4/4**
+  (32 passed / 4 failed).
+- Make a fractional version pass (drop the `Math.floor` check and widen the upper bound) ->
+  **S5-04 failed 4/4** (32 passed / 4 failed).
+
+The two new branches the auditor identified are therefore covered by non-vacuous committed rows.
+
+### B3. AUD-P4A-02 - byte-exact `.nb`/JSON equality (Informational, test strength): CLOSED
+
+S5-01 now asserts `expect(nb.bytes).toBe(json.bytes)` in addition to the structural deep equality
+(spec line 124); `captureDownload` returns the file contents as UTF-8 text, so this is a real
+byte-for-byte comparison, not object identity. An independent mutant that changes only the JSON
+export indentation (2 spaces -> 4) makes the two downloads differ and **S5-01 failed 4/4**
+(32 passed / 4 failed), so the assertion is non-vacuous.
+
+Residual (non-blocking): the auditor's second suggestion, `second.bytes === first.bytes` in S5-02,
+was not added. S5-02 still compares parsed documents with `toEqual` plus the documented key-order
+checks. The new S5-01 assertion closes the `.nb`/`.json` path-drift concern; a key-order change that
+appeared only after import but still deep-equalled would not be caught by the structural S5-02
+comparison, whereas the auditor's proposed raw S5-02 assertion would catch it. This is a
+belt-and-suspenders gap, not a P4-A contract defect.
+
+### B4. AUD-P4A-03/04 - documented semantics
+
+The implementation record §1.10 documents AUD-P4A-03 (after a committed run, a later failed run
+leaves the previous `executionCount` while exporting no committed output) as a P4-B/P4-E semantic,
+and AUD-P4A-04 (duplicate notebook ids inside one imported workspace -> last-wins `activeId` with no
+merge/overwrite) as a documented edge. QA agrees with the classification: neither is a P4-A format
+defect and neither changes the P4-A verdict.
+
+### B5. Evidence (independently reproduced)
+
+| Check | Result |
+| --- | --- |
+| P4-A matrix | **36/36** (18 Chromium, 18 Firefox; 18 `file`, 18 `http`) |
+| S5-01 / S5-04 | **4/4** each |
+| Negative control (pre-P4 app) | **20 failed / 16 passed** (S5-01/04/04b/04c/05 fail 4/4; S5-02/03a/03b/06 pass 4/4) |
+| Full matrix `--workers=4` | **556/556** (278 Chromium, 278 Firefox; 272 `file`, 272 `http`, 12 static) in 6.5 min |
+| Stability `--repeat-each=5` | **180/180** (90/90; 90/90) |
+| `--list` | **556 tests in 13 files** |
+| Inline syntax | **OK (170,052 chars)** |
+| Spec parse / `git diff --check` | **OK / clean** |
+
+Independent mutant evidence (temp copies only; repository blob `0286321...` re-verified afterwards):
+
+| Mutant | Change | Failed row | Result |
+| --- | --- | --- | --- |
+| Missing-version pass | `if (!hasVersion) return null;` | S5-04 4/4 | Caught: 32 passed / 4 failed |
+| Fractional-version pass | Drop `Math.floor` check and widen the upper bound | S5-04 4/4 | Caught: 32 passed / 4 failed |
+| Export-format drift | `exportJson` indentation 2 -> 4 | S5-01 4/4 | Caught: 32 passed / 4 failed |
+
+Environment observations (not P4-A assertion failures): two earlier full-matrix attempts produced
+`ENOENT` Playwright download-artifact errors in unrelated P1 tests (N1-29b once, N1-12 twice); each
+affected row passed 4/4 when re-run focused. One earlier stability attempt had four Firefox
+`fonts.gstatic.com` CORS console errors (`trackErrors.expectNone`); the clean stability rerun was
+180/180. The clean full rerun above was 556/556. These are harness/network noise, not application
+regressions.
+
+### B6. Repository state and deliverable
+
+- Reviewed tree `3b90452` plus the docs-only `cf0bc00`/`5e69c89`; application unchanged at blob
+  `0286321...` / SHA-256 `E0D6B02D...`, 213,241 bytes / 5,338 CRLF / 5,339 lines, re-verified after
+  all runs and mutants.
+- Working tree clean before this addendum; the only change made by this review is this report,
+  committed alone with the message `QA/QC (independent): Phase 4 P4-A AUD-P4A-01/02 closure`.
+- No app, test, handoff, record, cycle-log, auditor-decision, prior-report or fixture file was
+  modified; nothing was pushed, merged, reset, cleaned, stashed or switched.
+
+**P4-A QA/QC verdict: PASS (unchanged).** AUD-P4A-01 is closed with non-vacuous envelope mutants;
+AUD-P4A-02 is closed by byte-exact `.nb`/`.json` equality with a non-vacuous drift mutant, with the
+S5-02 raw re-export assertion noted as a non-blocking residual. Gate G4 remains undeclared and
+P4-B..P4-F remain to be implemented.
