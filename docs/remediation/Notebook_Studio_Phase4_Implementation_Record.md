@@ -394,7 +394,7 @@ not an app API.
 | --- | --- |
 | S5-13 | A cell containing a ``` run gets a 4-backtick fence and exact content; an inline 5-run gets a 6-backtick fence and exact content. |
 | S5-14 | A Markdown cell (inline backticks, HTML-looking text, trailing spaces, Unicode and trailing newlines) is emitted byte-exactly with no fence added. |
-| S5-15 | Canonical languages appear as the info strings for python/javascript/sql/yaml/json; fences are 3 for simple content; info strings match `[a-z0-9_+.-]`. The real language control is then driven to a synthetic `Weird Lang` option (→ `weirdlang`) and to the empty value the DOM resolves for a non-option string (→ `text`), so removing `normalizeFenceLanguage` fails. |
+| S5-15 | Canonical languages appear as the info strings for python/javascript/sql/yaml/json; fences are 3 for simple content; info strings match `[a-z0-9_+.-]`. The real language control is then driven to a synthetic `Weird Lang` option (→ `weirdlang`), to the empty value the DOM resolves for a non-option string (→ `text`), and to `C++ (legacy)` (→ `c++legacy`), so removing the normalizer or stripping only whitespace/punctuation fails. |
 | S5-16 | Full fixture (5-run line, trailing newline, empty cell, blank line, Unicode, SQL, Markdown): every code cell extracts exactly and markdown appears verbatim. |
 
 ### 3.6 Evidence (P4-C)
@@ -446,8 +446,24 @@ Post-remediation evidence (application unchanged, blob `4991bdc5…`): P4-C matr
 **12 failed / 4 passed**; stability **80/80**; full matrix **600/600** at `--workers=4`; rollback
 **2/2**; `--list` **600 in 15 files**; inline **184,029**; spec parse and `git diff --check` clean.
 
-- **Residual R-P4C-01 (Informational) — NOTED:** a deliberately weakened normalizer that lowercases
-  and strips only whitespace (leaving punctuation) survives 16/16, because S5-15's synthetic values
-  exercise case, spaces and the empty fallback but not the full `[a-z0-9_+.-]` punctuation class. The
-  shipped normalizer deletes every disallowed character and the canonical fixtures cover the allowed
-  class; this is a coverage-depth note, not a behavior defect.
+- **Residual R-P4C-01 (Informational) — CLOSED by AUD-P4C-01 remediation:** S5-15 now also drives
+  the language control to `C++ (legacy)` and asserts the info string `c++legacy`, which pins the
+  allowed `+` class and the deletion of spaces/parentheses. A whitespace-only-strip mutant now fails
+  (it would emit `c++(legacy)`), as would a stripper that deletes `+` (it would emit `clegacy`).
+
+### 3.9 Auditor remediation (AUD-P4C-01/02)
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase4C_Auditor_Decision.md`, `d82835c`)
+returned **P4-C PASS** with two informational findings.
+
+- **AUD-P4C-01 (Informational, punctuation coverage) — CLOSED:** S5-15 adds the `C++ (legacy)` →
+  `c++legacy` probe (above). The shipped normalizer was already correct; the probe makes the full
+  character class load-bearing.
+- **AUD-P4C-02 (Informational, test-side reader) — NOTED:** an embedded fenced code block inside a
+  Markdown cell would be misread by the extractor; the app emits Markdown verbatim and correct. The
+  reader carries an explicit limitation comment and the fixtures avoid that shape.
+
+Post-auditor evidence (application unchanged, blob `4991bdc5…`): S5-15 targeted 4/4; matrix
+**16/16**; control **12 failed / 4 passed** (unchanged classification); stability **80/80**; full
+matrix **600/600** at `--workers=4`; rollback **2/2**; `--list` **600 in 15 files**; inline
+**184,029**; spec parse and `git diff --check` clean.

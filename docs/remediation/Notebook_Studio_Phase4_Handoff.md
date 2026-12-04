@@ -730,8 +730,10 @@ therefore precise only for values that sanitize to empty; a non-empty unrecogniz
 sanitized characters (for example `Weird Lang` → `weirdlang`). The cell model normally holds a
 canonical language because storage and `.ipynb` import normalize, so the helper is defense in depth.
 To keep it load-bearing and testable, S5-15 drives the real language `<select>` to (a) a synthetic
-non-canonical option (`Weird Lang`) and (b) the empty value the DOM resolves for a non-option string,
-asserting `weirdlang` and `text` respectively. No app test hook is used.
+non-canonical option (`Weird Lang`), (b) the empty value the DOM resolves for a non-option string, and
+(c) `C++ (legacy)`, asserting `weirdlang`, `text` and `c++legacy` respectively. The last probe pins
+both the allowed `+`/`.` and the deletion of spaces and parentheses, so a whitespace-only-strip
+normalizer fails. No app test hook is used.
 
 The strengthened S5-15 also changes the **control classification** for P4-C: the byte-exact P4-B app
 now fails S5-13, S5-15 and S5-16 (S5-14 remains a verbatim-markdown lock), i.e. 12 failed / 4 passed

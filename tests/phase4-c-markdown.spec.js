@@ -178,6 +178,20 @@ for (const origin of ORIGINS) {
       const emptyLang = extractFencedBlocks((await exportMarkdown(page)).bytes);
       expect(emptyLang.map((b) => b.language)).toEqual(
         ['text', 'javascript', 'sql', 'yaml', 'json']);
+
+      // AUD-P4C-01: pin the punctuation deletion, not only case/whitespace.
+      // 'C++ (legacy)' must keep the allowed '+' and drop the space and
+      // parentheses. A whitespace-only stripper would leave 'c++(legacy)'; a
+      // stripper that also deleted '+' would leave 'clegacy'.
+      await page.evaluate(() => {
+        const sel = document.querySelector('.notebook-cell .cell-lang-select');
+        sel.add(new Option('c++', 'C++ (legacy)'));
+        sel.value = 'C++ (legacy)';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const punct = extractFencedBlocks((await exportMarkdown(page)).bytes);
+      expect(punct.map((b) => b.language)).toEqual(
+        ['c++legacy', 'javascript', 'sql', 'yaml', 'json']);
       mon.expectNone();
     });
 
