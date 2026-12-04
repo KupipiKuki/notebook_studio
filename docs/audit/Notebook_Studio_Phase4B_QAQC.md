@@ -11,14 +11,14 @@ residual closure), baseline `b2883f5` (Phase 3 complete, Gate G3 declared). The 
 tree was clean at the start and end of the review; the only repository change made by this
 review is this report.
 
-**P4-B QA/QC verdict: PASS WITH FINDINGS (non-blocking).** All six P4-B rows (S5-07..S5-12)
-pass on both browsers and both origins, the byte-exact pre-P4-B control fails all 24
-combinations, the full committed matrix is 580/580, and no hostile content executes in the
-current application. The findings are edge robustness and test-strength gaps: a malformed
-foreign `execution_count` can make a later export schema-invalid, the "decoded 2 MiB" PNG
-claim is an encoded-length approximation, a mid-run `.ipynb` carries a stale count, and
-S5-12 cannot observe two classes of regression (silently accepted invalid PNG; HTML
-executing in a child frame). No finding blocks the P4-B format/output/language evidence.
+**P4-B QA/QC verdict: PASS (amended 2026-12-04; originally PASS WITH FINDINGS).** All six
+original P4-B rows (S5-07..S5-12) and the additive S5-08b mid-run row pass on both browsers
+and both origins, the byte-exact pre-P4-B control fails all 28 combinations, the clean full
+committed matrix is 584/584, and no hostile content executes in the current application.
+The seven original findings (QA-P4B-01..07) are closed by the remediation review in section
+13. Two new non-blocking residual observations (QA-P4B-08/09) and one informational
+observation (QA-P4B-10) are recorded there; none blocks the P4-B format/output/language
+evidence.
 
 **Gate G4 is not declared by this report.** P4-B contributes Jupyter format, schema
 validation, output-preservation and language/polyglot evidence only. P4-C..P4-F remain
@@ -500,3 +500,130 @@ This review adds exactly one file:
 Commit: `QA/QC (independent): Phase 4 P4-B Jupyter report` on branch `wp/phase1`. No app,
 test, fixture, handoff, implementation-record, cycle-log or prior audit file was modified;
 nothing was pushed, merged, reset, cleaned, stashed or switched.
+
+---
+
+## 13. Addendum 2026-12-04 - QA-P4B-01..07 remediation closure
+
+### 13.1 Submission and identity
+
+Review of `aabfedd` ("Phase 4 P4-B QA remediation: counts, PNG decode, mid-run snapshot,
+hostile tests (QA-P4B-01..07)") on top of `1d8cc59` (the original report), `970bcbb` and
+`e874cac`. Working tree clean at the start and end; this addendum modifies only this report.
+
+| Item | Value |
+| --- | --- |
+| HEAD | `aabfeddabf9894265dac946c08882191dd0303ac` |
+| App git blob | `975febf024b698228ee5119c5e536c3f08d4e6ac` |
+| App SHA-256 (CRLF working tree) | `C25876FB0584EBD618BE5F72580DCE9D6D13A655343A0872F3D0DF9EB5AF74F0` |
+| Bytes / CRLF / lines | **225,453 / 5,625 / 5,626** |
+| `git diff 1d8cc59..HEAD` | 5 files, 114 insertions / 19 deletions; app 4 hunks, **16/6**, all P4-B fixes |
+| Prior audit files changed | none (`git diff 1d8cc59..HEAD -- docs/audit` empty) |
+| Record §2.10 | present; matches the `.ipynb` remediation scope below |
+
+The app diff is confined to four P4-B areas: the running-cell `execution_count` guard in
+`buildJupyterNotebook`, the canonical/decoded PNG validation in `importJupyterOutputs`, the
+unknown-language repair order/message, and the code-only integer count check in
+`parseIpynbCells`. No storage key, `schemaVersion`, `.nb`/JSON builder, HTML/Markdown
+export, Studio Bus, P3 lifecycle or persisted cell field changed.
+
+### 13.2 Verification runs
+
+All browser suites were run sequentially with `--workers=4`.
+
+| Check | Result |
+| --- | --- |
+| P4-B matrix | **28/28 passed** (14 Chromium, 14 Firefox; 14 `file`, 14 `http`; S5-07..S5-12 + S5-08b) |
+| Targeted rows | S5-07 **4/4**, S5-08b **4/4**, S5-10 **4/4**, S5-12 **4/4** |
+| Negative control (`0286321b...`, byte-exact P4-A app) | **0/28 passed, 28/28 failed** (14/14 per browser, 14/14 per origin; every row fails 4/4) |
+| P1 import + persistence | **232/232** (116 Chromium, 116 Firefox; 116 `file`, 116 `http`) |
+| P2-A security + strengthening | **82/82** (41/41; 40 `file`, 40 `http`, 2 static) |
+| P3-F static guards | **6/6** (3/3; static) |
+| P4-A regression | **36/36** (18/18; 18/18) |
+| Full committed matrix | **584/584 passed** (292 Chromium, 292 Firefox; 286 `file`, 286 `http`, 12 static) on the clean rerun, 6.4 min |
+| Stability | **140/140 passed** (`--repeat-each=5`; 70/70; 70 `file`, 70 `http`) |
+| Rollback | **2/2 passed** (1 Chromium, 1 Firefox) |
+| `--list` | **584 tests in 14 files** |
+| Inline syntax | **OK (182,255 chars)** |
+| Spec/helper parse | **OK** (`node --check` on the P4-B spec and helper) |
+| `git diff --check` | **clean** |
+
+The first full-matrix attempt was 580/584: four Firefox P4-A rows collected transient
+Google-Fonts CORS/no-DNS console errors in `trackErrors` (S5-02 and S5-04c, `file` and
+`http`); no assertion failed. The clean rerun, with no code change, was 584/584. This is the
+same external-CDN noise seen in the original review, not a P4-B defect.
+
+### 13.3 Finding closure
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| QA-P4B-01 counts | **Closed for the `.ipynb` path** | Fractional code `1.5` and markdown `7` import with prompt `[ ]`; `.ipynb` export counts `[null, null]`, JSON counts `[null, null]`, zero schema errors. S5-10 4/4. |
+| QA-P4B-02 PNG decode | **Closed** | Exact 2 MiB (2,097,152 bytes) accepted; 2 MiB + 1 rejected (1 error); +100 rejected; `AAAAA` and `AAAA=` rejected; `atob`-decoded length checked. |
+| QA-P4B-03 mid-run snapshot | **Closed** | New S5-08b 4/4: pending run exports `execution_count: null` and `outputs: []`; guard present in `buildJupyterNotebook`. |
+| QA-P4B-04 invalid PNG test | **Closed for the named survivor** | Mutant accepting any `image/png` now fails S5-12 4/4. S5-12 asserts two `image/png ignored` repairs. |
+| QA-P4B-05 hostile HTML test | **Closed for the active-iframe survivor** | Mutant importing `text/html` and rendering it in an iframe now fails S5-12 4/4; S5-12 asserts no output iframe. |
+| QA-P4B-06 validator own-property | **Closed** | `toString`/`constructor` root and cell extras are rejected by the helper; S5-07 adds both fixtures; reverting to `in` fails S5-07 4/4. |
+| QA-P4B-07 repair message | **Closed** | Per-cell unknown `ruby` with JavaScript notebook falls back to `javascript`; repair log reads `unknown language "ruby" — javascript`. |
+
+Record §2.10 matches the implemented `.ipynb` behaviour: code-only integer counts,
+canonical/decoded PNG, null running count, two-PNG-repair/no-iframe S5-12, own-property
+validator and actual-fallback repair text. The `.nb` residual below is outside that
+sentence's `.ipynb` import scope.
+
+### 13.4 Mutants rebuilt against the final app
+
+Each mutant was a `%TEMP%` copy run through `NB_APP_PATH`; the repository app blob was
+re-verified afterwards (`975febf0...` / `C25876FB...`).
+
+| Mutant | Expected | Observed | Result |
+| --- | --- | --- | --- |
+| e: accept `text/html` and render it in an iframe (`srcdoc`) | S5-12 | S5-12 **4/4 fail**; other rows pass | **caught** (original active-iframe survivor closed) |
+| e-weaker: accept `text/html` into an html block only | S5-12 | 28/28 passed; restore path uses the HTML placeholder, no iframe or execution | safe placeholder; see QA-P4B-10 |
+| f: accept any `image/png` string | S5-12 | S5-12 **4/4 fail** | **caught** |
+| i: remove the integer count check | S5-10 | S5-10 **4/4 fail** | **caught** |
+| r: remove the `__runState` guard in `buildJupyterNotebook` | S5-08b | S5-08b **4/4 fail** | **caught** |
+| v: revert validator own-property checks to `in` | S5-07 | S5-07 **4/4 fail** (temp helper copy) | **caught** |
+| g: keep canonical/length checks but remove the decoded-2MiB check | S5-12 | S5-12 **4/4 pass** | **new test gap QA-P4B-09** |
+
+The g mutant accepts a canonical 2,796,204-character base64 string decoding to 2,097,153
+bytes (2 MiB + 1); the current app rejects it, but S5-12's "oversized" fixture is
+`'A'.repeat(2,796,211)`, whose length mod 4 is 3 and which is rejected by the canonical
+length check before the decoded-size branch. The app fix is correct; the committed test does
+not pin the decoded-cap branch.
+
+### 13.5 New residual observations (non-blocking)
+
+- **QA-P4B-08 (Low, export hardening):** the `.ipynb` import path is now integer/code-only,
+  but a `.nb`/legacy document with `executionCount: 1.5` still imports through
+  `normalizeCellRaw`'s finite/non-negative rule and exports as `.ipynb`
+  `execution_count: 1.5`; the vendored schema reports `$.cells[0]: oneOf matched 0 schemas`.
+  Recommendation: apply the integer guard in `buildJupyterNotebook` (or normalize `.nb`
+  counts) so every export remains schema-valid regardless of the input path.
+- **QA-P4B-09 (Low, test strength):** S5-12's oversized fixture does not exercise the
+  decoded 2 MiB branch; a canonical 2 MiB + 1 payload is the missing boundary, and the
+  decoded-cap-only mutant g survives 4/4. Recommendation: generate the fixture with
+  `Buffer.alloc(2 * 1024 * 1024 + 1).toString('base64')` and assert its specific
+  `image/png ignored` repair.
+- **QA-P4B-10 (Informational, test scope):** a weaker HTML mutant that only imports
+  `text/html` into an html block (no renderer change) passes S5-12 because the restore path
+  uses the "HTML preview not restored" placeholder; it creates no iframe and executes
+  nothing. This is not the original active-iframe survivor. If the contract requires
+  `text/html` to be ignored rather than placeholder-imported, S5-12 needs an explicit
+  no-html-block/repair assertion.
+
+None of these residuals affects the normal-path P4-B schema/output/language evidence; the
+two application/test-strength items are recommended for the next P4-B touch.
+
+### 13.6 Amended verdict
+
+**P4-B QA/QC verdict: PASS (amended).** QA-P4B-01..07 are verified closed as scoped against
+final app blob `975febf0...`; the original PASS WITH FINDINGS is superseded. The new
+QA-P4B-08/09 residuals are non-blocking and do not reopen the seven findings. Gate G4
+remains undeclared; P4-B contributes only the Jupyter format/validation/output/language
+evidence, and P4-C..P4-F remain.
+
+### 13.7 Committed artifact
+
+This addendum modifies only `docs/audit/Notebook_Studio_Phase4B_QAQC.md`. No app, test,
+fixture, handoff, record, cycle-log or prior audit file was changed; nothing was pushed,
+merged, reset, cleaned, stashed or switched.
