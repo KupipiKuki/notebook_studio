@@ -613,12 +613,12 @@ Independent QA (`docs/audit/Notebook_Studio_Phase3D_QAQC.md`) reviewed `51065de`
 Post-remediation evidence (final app blob `408e1113…`): matrix **24/24**; control **4 failed / 20
 passed** (S4-25 only); stability **120/120**; full matrix **486/486** at `--workers=4`; rollback
 **2/2**; `--list` **486 in 10 files**; inline syntax **163,523 chars**; spec/helpers parse and
-`git diff --check` clean. Mutants: removing `off('change')` is caught (S4-20/S4-24, 150 stale
-handlers); removing the Markdown hide is caught (S4-25); making `disposeOutput` a no-op is caught
-(S4-21). Removing the explicit wrapper-removal line **survives** because `renderCells` clears the
-container, which disconnects every wrapper — that line is defensive and the container clear is the
-effective removal (documented residual). Removing only the reference nulling is likewise not
-observable.
+`git diff --check` clean. Mutants: removing `off('change')` is caught by S4-20/S4-22/S4-24
+(150/150/2 stale handlers); removing the Markdown hide is caught (S4-25); making `disposeOutput` a
+no-op is caught (S4-21). Removing the explicit wrapper-removal line **survives** because
+`renderCells` clears the container, which disconnects every wrapper — that line is defensive and the
+container clear is the effective removal (documented residual). Removing only the reference nulling
+is likewise not observable.
 
 ### 4.9 Auditor remediation (AUD-P3D-01, AUD-P3D-02)
 
