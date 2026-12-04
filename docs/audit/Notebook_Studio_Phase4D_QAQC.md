@@ -713,3 +713,141 @@ git commit -m 'QA/QC (independent): Phase 4 P4-D QA-P4D-01..06 closure'
 No app, test, tool, handoff, record, protocol, cycle-log, prior-report or
 fixture file was modified. Nothing was pushed, merged, reset, cleaned, stashed
 or switched.
+
+---
+
+## 15. Addendum (2026-12-04) - AUD-P4D-01/02 closure on `281f2aa`
+
+**Status: AUD-P4D-01 and AUD-P4D-02 are CLOSED from QA's side; the P4-D verdict
+remains PASS.** The historical QA findings in sections 10 and 14 are retained
+unchanged. Gate G4 is still not declared: P4-E and P4-F remain.
+
+This addendum verifies the remediation commit from the app, test and probe bytes,
+not from the implementation record. All evidence below was produced on the final
+build after the commit.
+
+### B1. Submission and identity
+
+| Item | Value |
+| --- | --- |
+| Remediation commit | `281f2aae6118097f0f85751947f7858a3b80e942` ("Phase 4 P4-D auditor remediation: winner-only replay ack, malformed-entry prune (AUD-P4D-01/02)") |
+| Parent | `583249a` (independent auditor decision); previous app `15da726` / blob `8fe4e8e` |
+| Final app blob | `69a5cfc4e5e90b14a899f91672e008809096cb66` |
+| Final app SHA-256 (CRLF) | `C34CC2F85683D577AE3C91BB7BA6E8E0C51B70BA5B4B4B9875375E8619565F31` |
+| Bytes / CRLF / lines | **238,857 / 5,958 / 5,959** |
+| Commit file set | app, P4-D spec, implementation record, cycle log. **No `docs/audit` file changed**; this report was not touched (`git diff 583249a..281f2aa -- docs/audit` and `git diff dc38689..281f2aa -- docs/audit/Notebook_Studio_Phase4D_QAQC.md` are both empty). |
+| App diff vs `583249a` | **2 hunks, +26 / -13**, only the replay ack and the malformed-entry prune. |
+| Repo blob after all tests/mutants | Re-verified `69a5cfc4...` / `C34CC2F8...`; working tree clean. |
+
+### B2. Change under review
+
+- **AUD-P4D-01 (app).** `deliverBusMessage`'s early processed path now only
+  removes the stale queue entry and returns; it never calls `ackBusMessage`.
+  The winner's delivery ack (written and broadcast after the insert) is the only
+  ack. If the winner crashed after the processed write but before the ack, the
+  sender truthfully stays `Queued...`; no false `Delivered` is produced. The
+  claim/settle, insert, processed marking and queue removal are unchanged.
+- **AUD-P4D-02 (app).** `checkPendingTransfers` now scans the queue once: it
+  keeps foreign-target entries, drops `type:'ack'` entries, drops malformed
+  notebook-target entries (missing/empty string `id` or non-string `content`)
+  with one `Dropped invalid queued transfer (missing id or content)` log, and
+  rewrites the queue if anything was dropped. A following valid notebook entry
+  is still delivered. Foreign/malformed entries are left for their owning app.
+- **Tests.** S5-19 now restores the processed id's queue entry after the normal
+  delivery, focuses both tabs, and asserts the cell count is unchanged, the
+  queue is empty, and the ack count for that id is still exactly 1. S5-21 seeds
+  a missing-id entry and a non-string-content entry ahead of a valid entry and
+  asserts the valid one delivers, the invalids are gone after one boot, a focus
+  replay inserts nothing and does not log again, and the queue is empty.
+
+### B3. AUD-P4D-01 (replay-edge duplicate ack) - CLOSED
+
+- **Committed replay row:** S5-19 passes **4/4** in the matrix (Chromium and
+  Firefox, file and HTTP). Its new segment restores `[msg]` after
+  `processed[msg.id]` exists, dispatches `focus` in both tabs, polls the queue
+  to 0, and asserts `acks.filter(id === msg.id)` is still 1 with the cell count
+  unchanged.
+- **Auditor-probe reproduction (100/100):** I reran the exact scenario at high
+  repeat - Chromium `@file`, `--repeat-each=100` - and got **100/100 passed**,
+  each iteration asserting one cell and exactly one ack after the two-tab
+  replay. This directly counters the auditor's 100/100 duplicate-ack probe on
+  the old build.
+- **Stress:** Chromium file+http `--repeat-each=40` = **80/80 passed**.
+- **Independent mutant (a):** restoring `ackBusMessage(message)` in the early
+  processed path (byte-copy of the final app) makes **S5-19 fail 4/4**. The
+  failure is at the replay assertion (`> 322`) with `Expected length: 1`,
+  `Received length: 2` - exactly the removed line's defect. The insert
+  assertions still pass, so the mutant reproduces the ack redundancy without a
+  duplicate insert.
+
+### B4. AUD-P4D-02 (malformed queued entries) - CLOSED
+
+- **Committed row:** S5-21 passes **4/4** (Chromium/Firefox x file/HTTP) with
+  the new malformed-entry block: `noId` (missing `id`), `badContent` (content
+  `42`), then `good-after-invalid`. It asserts 2 cells (the original + the good
+  entry), a focus replay still 2 cells, an empty queue after the first boot
+  rewrite, and the `Dropped invalid queued transfer` log text.
+- **Independent mutant (b):** reverting `checkPendingTransfers` to the previous
+  plain `readTransferQueue().filter(...).forEach(handleIncomingTransfer)` (no
+  malformed prune, byte-copy of the final app) makes **S5-21 fail 4/4**. The
+  failure is at the new `readQueue(invalid)` assertion (`> 472`) because the two
+  invalid entries remain in the queue; the log-text assertion would also fail.
+- Behavior after the fix: the invalid entries are removed once with one log
+  line each, a focus replay cannot re-log them, and the following valid entry
+  still delivers exactly once.
+
+### B5. Re-verification evidence (final build)
+
+| Check | Result |
+| --- | --- |
+| S5-17/S5-18/S5-19/S5-20/S5-21/S5-22, both browsers x both origins | **24/24 passed** (each row 4/4) |
+| S5-19 replay stress, Chromium file + http, `--repeat-each=40` | **80/80 passed** |
+| S5-19 replay, Chromium `@file`, `--repeat-each=100` | **100/100 passed** (one cell, one ack) |
+| Negative control, byte-exact P4-C blob `4991bdc5` (hash re-verified) | **24/24 failed**; every row 4/4 |
+| Stability `--repeat-each=5`, 4 workers | **120/120 passed** |
+| Full committed matrix, 4 workers | **624/624 passed** |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **624 tests in 16 files** |
+| Inline script syntax | **OK, 195,659 chars** |
+| Spec parse / `git diff --check` | **OK / clean** |
+| Real pinned-Notepad peer probe | **exit 0**; 3 -> 4 tabs, focus stays 4, exact content, `Queued for NOTEPAD (not yet acknowledged)`, queue `[]`; pinned blob `5c30b632...` unchanged |
+
+### B6. Record and documentation consistency
+
+- Record section **4.10** exists and describes the winner-only replay ack, the
+  one-log malformed prune, the S5-19/S5-21 additions and the final identity. It
+  matches the code and tests I read.
+- Record 4.5 row descriptions for S5-19 and S5-21 now state the replay and
+  malformed-entry behavior; the evidence table records 120/120, 624/624,
+  195,659 chars and the final blob, all independently reproduced here.
+- The cycle-log entry describes the same two changes and the final identity.
+- The auditor decision (`583249a`) and the prior QA report (`dc38689`) were not
+  modified by `281f2aa`; the only changed files are the app, the spec, the record
+  and the cycle log.
+
+### B7. Amended verdict
+
+**P4-D QA/QC verdict: PASS (unchanged).** AUD-P4D-01 is closed by the
+winner-only replay ack: the auditor's two-tab processed+queue replay now yields
+exactly one ack (100/100), and restoring the old ack fails S5-19 4/4. AUD-P4D-02
+is closed by the one-shot malformed-entry prune: S5-21 passes 4/4, and removing
+the prune fails it 4/4. The full matrix is 624/624, stability 120/120, the
+control 24/24 failed, and the pinned peer probe is unchanged. QA-P4D-05 remains
+an environmental note only.
+
+**Gate G4 is still not declared by this report.** P4-E (failure UX / HTML
+reopen) and P4-F (static guards / final package) remain; the gate decision
+belongs to the independent auditor.
+
+### B8. Committed artifact
+
+Only this report is modified by this addendum:
+
+```text
+git add docs/audit/Notebook_Studio_Phase4D_QAQC.md
+git commit -m 'QA/QC (independent): Phase 4 P4-D AUD-P4D-01/02 closure'
+```
+
+No app, test, tool, handoff, record, protocol, cycle-log, auditor-decision,
+prior-report or fixture file was modified. Nothing was pushed, merged, reset,
+cleaned, stashed or switched.
