@@ -600,7 +600,8 @@ FINDINGS**.
 - **QA-P4D-01 (Medium, duplicate ack) — CLOSED:** the losing tab's scheduled confirm reached the
   `processed` branch and re-acked after the winner. `confirmBusDelivery` now never acks in that
   branch (the winner already did); a durable replay is re-acked only by the early processed path when
-  a queue entry still exists. Insertion was already at most once. S5-19 stress **80/80**; stability
+  a queue entry still exists (historical; superseded by §4.10, which removes the replay ack
+  entirely). Insertion was already at most once. S5-19 stress **80/80**; stability
   **120/120**.
 - **QA-P4D-02 (Low, real ack shape) — CLOSED:** S5-22 asserts the app's actual ack keys
   (`id,receiverApp,schemaVersion,timestamp,type`, no `targetApp`) and feeds that ack to the v1 guard,
@@ -639,3 +640,96 @@ Post-remediation evidence: S5-19 matrix 4/4 and Chromium stress **80/80** (both 
 P4-D matrix **24/24**; control **24/24 failed**; stability **120/120**; full matrix **624/624** at
 `--workers=4`; rollback **2/2**; `--list` **624 in 16 files**; inline **195,659**; spec parse and
 `git diff --check` clean. Final app identity above (`69a5cfc4…`).
+
+## 5. Batch P4-E — failure UX and export reopen safety (N17, N12)
+
+Status: **P4-E implemented; independent QA/QC and auditor decision pending.** Baseline: P4-D final
+app blob `69a5cfc4…` (commits `281f2aa` / auditor amendment `0bfb367`). Gate G4 remains undeclared.
+
+### 5.1 Scope
+
+Plan §7 bullet 4 (second half: snapshot-safe reopen evidence) and bullet 8 (accurate failure UX for
+clipboard/download/pickers/incompatible formats). Rows S5-23…S5-27 per handoff §9, plus the
+exported-HTML reopen evidence. No P4-F behavior is claimed.
+
+### 5.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `downloadFile` | Returns `{ ok, error }`; validates string inputs; wraps Blob/URL/anchor/click in try/catch/finally; revokes the object URL only after the click attempt; never shows a toast. Browser-level download blocking remains undetectable (documented). |
+| `reportDownloadOutcome` | One export contract: success toast only on `ok`, otherwise `Export failed: <reason>` plus one error-log entry. Used by HTML, Jupyter, JSON and Markdown exports. |
+| Recovery downloads | Only toast success when the download succeeded; otherwise `Recovery backup failed: <reason>` with a log entry. |
+| `deliverSaveSnapshot` | One fallback for every native-save failure branch: success clears the unsaved flag only when the captured snapshot is still current and toasts the saved message; failure shows `Save failed: <reason>`, logs, and keeps the flag. `downloadNotebookBackup` and the no-native save path use the same outcome check. |
+| `copyTextToClipboard` | Detects `navigator.clipboard.writeText`, catches synchronous throws and rejections (no unhandled rejection), shows success only on resolve; used by per-cell Copy and the error-log Copy. |
+| Open picker | A non-cancel `showOpenFilePicker` failure is logged before the hidden-input fallback; cancel stays silent. |
+
+Exports and formats are unchanged otherwise; no storage key/schema, P3 lifecycle, Studio Bus or
+renderer change. No output is persisted.
+
+### 5.3 Behavior notes
+
+- Success is never claimed without a confirmed outcome. A blocked browser download that silently
+  does nothing is not observable and is documented as a limit; a forced throw proves the error path.
+- Clipboard: a denied write, an absent API, or success are distinct honest states; the editor/error
+  text passed to `writeText` is exact.
+- Picker cancel (open or save) is silent: no download, no toast, no state change. A non-cancel save
+  error falls back to a download with an honest result; a non-cancel open error falls back to the
+  hidden input. A read/parse error shows the explicit reason and mutates nothing.
+- A native-save write failure falls back to a download; if that download also fails, the save
+  reports `Save failed: …` and the unsaved-to-file flag stays set.
+- HTML export remains script-free: source/title/language are escaped, HTML/CSS previews are replaced
+  by notes, Markdown output is sanitized, and plots only accept validated `data:image/png;base64`.
+  S5-23c reopens the exported file in a real browser and proves hostile content stays text.
+
+### 5.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P4-E (P4-D final) | `69a5cfc4e5e90b14a899f91672e008809096cb66` | `C34CC2F85683D577AE3C91BB7BA6E8E0C51B70BA5B4B4B9875375E8619565F31` | 238,857 | 5,958 | 5,959 |
+| P4-E candidate | `d08abd8aae0f8e5b6bfd589a96584fd4a47ef753` | `54619A66684AFF59994EA5EB31FF30D0B302B4CBE51FB4234DA11E71BF508426` | 241,879 | 6,047 | 6,048 |
+
+Negative-control app: the byte-exact P4-D file extracted from blob `69a5cfc4…` to
+`%TEMP%\opencode\notebook-studio-pre-p4e.html` (`git hash-object --no-filters` verified).
+
+### 5.5 Tests added (`tests/phase4-e-failure-ux.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, `trackErrors(...).expectNone()`, no
+`.skip`/`.only`, no fixed sleeps. Download, clipboard and picker doubles are labeled test-side API
+boundaries. Ten tests map to the five rows (plus sub-cases and the reopen evidence).
+
+| Row | Assertion |
+| --- | --- |
+| S5-23 | A forced `URL.createObjectURL` throw makes all four exports report `Export failed: forced-object-url`, with one log entry each, no success toast and no anchor click. |
+| S5-23b | On success, the object URL order is create → click → revoke, with exactly one of each and `Exported JSON`. |
+| S5-23c | The exported HTML reopens from a temp `file://` path: title correct, zero scripts/iframes, `window.__pwned` unset, hostile `</pre><script>` and `onerror` text visible as text, and the HTML-preview note present. |
+| S5-24a | A denied clipboard write reports `Copy failed: denied`, records the text, and leaves no unhandled rejection (no page error). |
+| S5-24b | An absent clipboard API reports `Clipboard is unavailable in this browser` and logs once. |
+| S5-24c | A resolving clipboard gets the exact cell text and the error-log message; success toasts only on resolve. |
+| S5-25 | Open and Save-As cancel are silent: no chooser fallback, no download, no toast change, no log entry, no state change. |
+| S5-25b | A non-cancel open error logs and falls back to the hidden input; a non-cancel save error falls back to a download; a parse error is explicit with one log entry and no mutation. |
+| S5-26 | A native write failure falls back to a downloaded snapshot; a write failure plus a download failure shows `Save failed: forced-object-url` and keeps the unsaved flag in storage. |
+| S5-27 | nbformat 3, `formatVersion: 2`, wrong format, NUL/binary, >5 MB and a source-less cell each give one explicit error, one log entry, and no tab/cell change. |
+
+### 5.6 Evidence (P4-E)
+
+| Check | Result |
+| --- | --- |
+| P4-E matrix, Chromium + Firefox, file + http | **40/40 passed** (20 Chromium, 20 Firefox; 20 file, 20 http) |
+| Negative control, byte-exact P4-D app | **20 failed / 20 passed** — S5-23, S5-24a, S5-24b, S5-25b and S5-26 fail on all four combinations; S5-23b/S5-23c/S5-24c/S5-25/S5-27 are documented pre-green locks (the old download order, escaping, success copy, picker cancel and explicit format errors already worked) |
+| P1/P2/P3/P4-A..D regressions | Re-run by the full matrix on the final build |
+| Stability (`--repeat-each=5`, P4-E) | **200/200 passed** at `--workers=4` |
+| Full committed matrix | **664/664 passed** at `--workers=4` on the clean rerun (a first attempt was 656/664 with eight Firefox 60 s CodeMirror boot timeouts; no assertion executed) |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **664 tests in 17 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 198,685 chars; spec parse OK; diff check clean) |
+
+### 5.7 Residuals and limits (P4-E)
+
+- Browser-level download blocking (a download that is silently denied) cannot be detected; only a
+  thrown URL/anchor operation is. Documented.
+- The clipboard doubles exercise the app's contract; real Firefox permission prompts are outside the
+  matrix.
+- The HTML reopen uses a temp file on `file://`; remote hosting is the same static, script-free
+  document.
+- The P4-D control's five passing rows are locks, not weakened assertions; the five failing rows are
+  the non-vacuous discriminators.

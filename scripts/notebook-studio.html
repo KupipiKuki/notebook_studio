@@ -1503,12 +1503,39 @@
     drawer.style.display = shouldOpen ? 'flex' : 'none';
   }
 
+  /**
+   * Phase 4 (N17): one clipboard contract. Detects an unavailable API, catches
+   * a rejection (no unhandled rejection), and shows success only on resolve.
+   */
+  function copyTextToClipboard(text, successMessage) {
+    const value = String(text === undefined || text === null ? '' : text);
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      showToast('Clipboard is unavailable in this browser');
+      logError('Clipboard', 'navigator.clipboard.writeText is unavailable', '');
+      return;
+    }
+    let pending;
+    try {
+      pending = navigator.clipboard.writeText(value);
+    } catch (err) {
+      const reason = (err && err.message) ? err.message : 'clipboard rejected the write';
+      showToast('Copy failed: ' + reason);
+      logError('Clipboard', 'Copy failed: ' + reason, '');
+      return;
+    }
+    Promise.resolve(pending).then(function() {
+      showToast(successMessage);
+    }).catch(function(err) {
+      const reason = (err && err.message) ? err.message : 'clipboard rejected the write';
+      showToast('Copy failed: ' + reason);
+      logError('Clipboard', 'Copy failed: ' + reason, '');
+    });
+  }
+
   // N14: internal helper (no window exposure — copy is reached through the
   // delegated data-error-action listener below).
   function copyErrorText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function() { showToast('Error copied to clipboard'); });
-    }
+    copyTextToClipboard(text, 'Error copied to clipboard');
   }
 
   // N14: one delegated listener for the copy/dismiss buttons. Rows carry only
@@ -2615,8 +2642,14 @@
   function downloadRecoveryBackup() {
     if (!recoveryInfo) return;
     const stamp = recoveryInfo.capturedAt.replace(/[:.]/g, '-');
-    downloadFile(recoveryInfo.raw, 'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
-    showToast('Recovery backup downloaded (exact stored bytes)');
+    const outcome = downloadFile(recoveryInfo.raw,
+      'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
+    if (outcome.ok) {
+      showToast('Recovery backup downloaded (exact stored bytes)');
+    } else {
+      showToast('Recovery backup failed: ' + outcome.error);
+      logError('Recovery', 'Recovery backup failed: ' + outcome.error, '');
+    }
   }
 
   /** Explicitly confirmed discard of the recovered payload; resume normal persistence. */
@@ -2671,8 +2704,14 @@
       return;
     }
     const stamp = envelope.capturedAt.replace(/[:.]/g, '-');
-    downloadFile(envelope.raw, 'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
-    showToast('Preserved storage backup downloaded (exact stored bytes)');
+    const outcome = downloadFile(envelope.raw,
+      'notebook-studio-storage-recovery-' + stamp + '.json', 'application/json');
+    if (outcome.ok) {
+      showToast('Preserved storage backup downloaded (exact stored bytes)');
+    } else {
+      showToast('Recovery backup failed: ' + outcome.error);
+      logError('Recovery', 'Recovery backup failed: ' + outcome.error, '');
+    }
   }
 
   /**
@@ -3049,7 +3088,7 @@
           else if (action === 'send-notepad') {
             sendCellToNotepad(cell, cm);
           } else if (action === 'copy') {
-            navigator.clipboard.writeText(cm.getValue()).then(function() { showToast('Cell code copied to clipboard'); });
+            copyTextToClipboard(cm.getValue(), 'Cell code copied to clipboard');
           } else if (action === 'clear-output') {
             // P3-A (N06): invalidate any in-flight run for this cell before
             // clearing; a late completion must not repopulate the output.
@@ -4449,8 +4488,9 @@
     const fullHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + escapeHtml(nb.name) + '</title>' +
       '<style>body { font-family:system-ui, sans-serif; max-width:900px; margin:40px auto; padding:0 20px; line-height:1.5; color:#0f172a; }</style></head><body>' +
       bodyHtml + '</body></html>';
-    downloadFile(fullHtml, nb.name.replace(/\.[^/.]+$/, '') + '-export.html', 'text/html');
-    showToast('Exported standalone HTML');
+    reportDownloadOutcome(
+      downloadFile(fullHtml, nb.name.replace(/\.[^/.]+$/, '') + '-export.html', 'text/html'),
+      'Exported standalone HTML', 'Export HTML');
   };
 
   document.getElementById('exportIpynb').onclick = function() {
@@ -4459,9 +4499,10 @@
     const nb = getActiveNotebook();
     // Phase 4 (N09): schema-valid nbformat 4.4 with committed outputs and
     // explicit per-cell language metadata (§3.2 of the Phase 4 handoff).
-    downloadFile(JSON.stringify(buildJupyterNotebook(nb), null, 2),
-      nb.name.replace(/\.[^/.]+$/, '') + '.ipynb', 'application/json');
-    showToast('Exported Jupyter Notebook (.ipynb)');
+    reportDownloadOutcome(
+      downloadFile(JSON.stringify(buildJupyterNotebook(nb), null, 2),
+        nb.name.replace(/\.[^/.]+$/, '') + '.ipynb', 'application/json'),
+      'Exported Jupyter Notebook (.ipynb)', 'Export Jupyter');
   };
 
   document.getElementById('exportJson').onclick = function() {
@@ -4470,18 +4511,20 @@
     const nb = getActiveNotebook();
     // N03/P4-A: persisted notebook document only — no rendered output or other
     // transient fields (same mapping as saveState).
-    downloadFile(JSON.stringify(buildNotebookDocument(nb), null, 2),
-      nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
-    showToast('Exported JSON');
+    reportDownloadOutcome(
+      downloadFile(JSON.stringify(buildNotebookDocument(nb), null, 2),
+        nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json'),
+      'Exported JSON', 'Export JSON');
   };
 
   document.getElementById('exportMarkdown').onclick = function() {
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
-    downloadFile(exportMarkdownDocument(nb),
-      nb.name.replace(/\.[^/.]+$/, '') + '.md', 'text/markdown');
-    showToast('Exported Markdown');
+    reportDownloadOutcome(
+      downloadFile(exportMarkdownDocument(nb),
+        nb.name.replace(/\.[^/.]+$/, '') + '.md', 'text/markdown'),
+      'Exported Markdown', 'Export Markdown');
   };
 
   // --------------------------------------------------------------------------
@@ -4527,16 +4570,50 @@
     return md;
   }
 
+  /**
+   * Trigger a browser download and report the truthful outcome.
+   * Returns { ok: true } only after the anchor click was attempted; a blocked
+   * or failed URL/anchor operation returns { ok: false, error }. Browser-level
+   * download blocking is not detectable and is documented as a limit.
+   * Never shows a toast: every caller reports its own success/failure.
+   */
   function downloadFile(content, filename, mimeType) {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    if (typeof content !== 'string' || typeof filename !== 'string' || !filename) {
+      return { ok: false, error: 'invalid download input' };
+    }
+    let url = null;
+    try {
+      const blob = new Blob([content], { type: mimeType || 'application/octet-stream' });
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      try {
+        a.click();
+      } finally {
+        document.body.removeChild(a);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) ? err.message : 'download failed' };
+    } finally {
+      // Revoke only after the click attempt (never before).
+      if (url) {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      }
+    }
+  }
+
+  function reportDownloadOutcome(result, successMessage, label) {
+    if (result.ok) {
+      showToast(successMessage);
+      return true;
+    }
+    const message = 'Export failed: ' + result.error;
+    showToast(message);
+    logError(label || 'Export', message, '');
+    return false;
   }
 
   // --------------------------------------------------------------------------
@@ -4832,6 +4909,7 @@
       handles = await window.showOpenFilePicker({ multiple: false });
     } catch (err) {
       if (err && err.name === 'AbortError') return;
+      logError('Open', 'File picker failed: ' + ((err && err.message) || 'unknown error'), '');
       document.getElementById('fileInput').click();
       return;
     }
@@ -5240,9 +5318,31 @@
     const nb = getActiveNotebook();
     if (!nb) return;
     const fileName = nb.name.endsWith('.nb') || nb.name.endsWith('.json') ? nb.name : nb.name + '.nb';
-    downloadFile(persistedNotebookJson(nb), fileName, 'application/json');
+    const outcome = downloadFile(persistedNotebookJson(nb), fileName, 'application/json');
+    if (!outcome.ok) {
+      showToast('Save failed: ' + outcome.error);
+      logError('Save', 'Save failed: ' + outcome.error, '');
+      return;
+    }
     unsavedNotebookIds.delete(nb.id);
     showToast('Notebook saved and downloaded');
+  }
+
+  /**
+   * Fallback snapshot delivery used by every native-save failure branch.
+   * Clears the unsaved-to-file flag only when the download succeeded and the
+   * captured snapshot is still current. Returns true on a delivered snapshot.
+   */
+  function deliverSaveSnapshot(jsonStr, fileName, notebookId, serialAtSnapshot) {
+    const outcome = downloadFile(jsonStr, fileName, 'application/json');
+    if (!outcome.ok) {
+      showToast('Save failed: ' + outcome.error);
+      logError('Save', 'Save failed: ' + outcome.error, '');
+      return false;
+    }
+    if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId);
+    showToast('Notebook saved and downloaded');
+    return true;
   }
 
   /**
@@ -5275,12 +5375,7 @@
       } catch (err) {
         if (err && err.name === 'AbortError') return;
         showToast('Disk write failed, falling back to download');
-        downloadFile(jsonStr, fileName, 'application/json');
-        // F1: the fallback delivered the captured snapshot — clear the flag
-        // when it is still current. (The cleared set is persisted by the next
-        // saveState(); this branch does not add one.)
-        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId);
-        showToast('Notebook saved and downloaded');
+        deliverSaveSnapshot(jsonStr, fileName, notebookId, serialAtSnapshot);
       }
       return;
     }
@@ -5292,9 +5387,7 @@
       } catch (err) {
         if (err && err.name === 'AbortError') return; // silent cancel: no download, no toast, no state change
         showToast('Save As failed, falling back to download');
-        downloadFile(jsonStr, fileName, 'application/json');
-        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId); // F1: fallback delivered the captured snapshot
-        showToast('Notebook saved and downloaded');
+        deliverSaveSnapshot(jsonStr, fileName, notebookId, serialAtSnapshot);
         return;
       }
       try {
@@ -5304,9 +5397,7 @@
       } catch (err) {
         if (err && err.name === 'AbortError') return;
         showToast('Disk write failed, falling back to download');
-        downloadFile(jsonStr, fileName, 'application/json');
-        if (editSerial === serialAtSnapshot) unsavedNotebookIds.delete(notebookId); // F1: fallback delivered the captured snapshot
-        showToast('Notebook saved and downloaded');
+        deliverSaveSnapshot(jsonStr, fileName, notebookId, serialAtSnapshot);
         return;
       }
       // F5 (auditor §6.7): bind the handle and apply the chosen name ONLY if
@@ -5332,17 +5423,15 @@
     // No native API (or plain save without a bound handle): download fallback
     // with the same captured snapshot and filename. The download is initiated
     // from the bytes captured before any await; the browser state is then
-    // persisted too, but a failed browser write is surfaced honestly and the
-    // dirty state is kept (saveState leaves it dirty on failure).
-    downloadFile(jsonStr, fileName, 'application/json');
-    // F1: this synchronous path delivered the captured snapshot with no
-    // await in between — always clear the per-notebook flag before the
-    // persist below.
-    unsavedNotebookIds.delete(notebookId);
-    if (saveState()) {
-      showToast('Notebook saved and downloaded');
+    // persisted too, but a failed download or browser write is surfaced
+    // honestly and the dirty state is kept.
+    if (deliverSaveSnapshot(jsonStr, fileName, notebookId, serialAtSnapshot)) {
+      if (!saveState()) {
+        showToast('Notebook downloaded, but the browser save failed — your edits are kept; use Save/Export to keep them');
+      }
     } else {
-      showToast('Notebook downloaded, but the browser save failed — your edits are kept; use Save/Export to keep them');
+      // Keep the unsaved flag; persist the rest of the workspace state.
+      saveState();
     }
   }
 
