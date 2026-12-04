@@ -148,8 +148,9 @@ returned **P4-A PASS** with non-blocking findings.
 - **AUD-P4A-02 (Informational, byte exactness) — CLOSED:** S5-01 now asserts `nb.bytes` is
   byte-identical to `json.bytes` in addition to the structural deep equality.
 - **AUD-P4A-03 (Informational, failed-run count) — NOTED:** after a committed run, a later failed run
-  leaves the previous `executionCount` in place while exporting no committed output (an empty output
-  model). This is a documented semantic for P4-B/P4-E to settle; it is not a P4-A format defect.
+  leaves the previous `executionCount` in place while the exported `.nb`/JSON document has no output
+  fields (the internal transient `outputModel` may hold the error block, but the document format never
+  carries output). This is a documented semantic for P4-B/P4-E to settle; it is not a P4-A defect.
 - **AUD-P4A-04 (Informational, duplicate ids in a workspace) — NOTED:** if two notebooks inside one
   imported workspace share an id, both tabs survive; the collision repair regenerates each and
   `activeId` resolves last-wins. No notebook is merged or overwritten.
