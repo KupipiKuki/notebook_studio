@@ -726,7 +726,7 @@ S4-20…S4-25b are P3-D. Governing plan: §6 bullets 6 and 7 and Gate G3. G3 rem
 **C. Pyodide loader timeout.** `PYODIDE_LOAD_TIMEOUT_MS = 30000`;
 `PYODIDE_LOAD_TIMEOUT_ERROR = 'Pyodide load timed out; reload the page'`. `getPyodide` arms a timer
 around the script load + `loadPyodide`; on timeout it hides the banner, records the timeout once in
-the System log (the failed run adds its normal cell error entry), clears
+the Python log (the failed run adds its normal cell error entry), clears
 `pyodideLoadingPromise` (so a retry is possible) and rejects. A late loader success may still set the
 instance; a subsequent run may then succeed. No sink is assigned by the loader.
 
@@ -784,3 +784,97 @@ one cycle-log section; QA then auditor decide P3-E. G3 is not declared by the co
 - a timeout would need to interrupt a synchronous loop (document, do not claim);
 - a row can only pass by relaxing an assertion, adding a fixed test sleep, or skipping;
 - the 120 s per-test budget is exceeded (report; local `test.setTimeout` only).
+
+---
+
+## 17. P3-F addendum — static guards, documentation, final evidence package (G3)
+
+Status: **binding addendum for batch P3-F**, dated December 3, 2026, written on `wp/phase1` after
+P3-E (implementation `68d0841`, QA `3416c4c` PASS WITH FINDINGS, independent auditor `e96c7af`
+APPROVE WITH FINDINGS; G3 not declared). Rows are numbered **S4-31…S4-33** (S4-26…S4-30 are P3-E).
+This is the final Phase 3 batch: it adds source guards, documentation and the final evidence package;
+it must not change the app.
+
+### 17.1 Scope
+
+Plan §6 and Gate G3 evidence package: static guards for the Phase 3 invariants (ownership/commit
+gate, disposal before clear, run-all policy, serialized Pyodide queue, timeouts, SQL cap/reset,
+Markdown gate, single runner frame/BroadcastChannel, no test hooks), test-suite hygiene, and
+documentation/identity consistency. Full matrix, stability, rollback and `--list` are re-run on the
+final candidate for the auditor package.
+
+### 17.2 Design
+
+**A. Static source guards (`tests/phase3-f-static-guards.spec.js`, origin-independent).** The spec
+reads the repository app source and asserts:
+
+1. `disposeCellInstance`/`disposeOutput` exist; `renderCells` calls `disposeCellInstance(inst)`
+   before `cellInstances.clear()`; per-cell Clear Output and Clear All call `disposeOutput`.
+2. `runCell` returns `commitRun(...)`; `commitRun` contains the generation check, the
+   view-changed/edited checks and the `__rendered` duplicate-log guard.
+3. `runAllCells` captures `nb.cells.slice()` and awaits `runCell(...)`; the five summary strings are
+   present; the Stop/`Shift+F5` path exists.
+4. `createOutputContext` takes the `isLive` guard; `runPyodideExclusive` exists.
+5. The single runner frame (`data-nb-js-runner`) and the single `new BroadcastChannel(` appear
+   exactly once.
+6. `JS_RUN_TIMEOUT_MS = 10000`, `PYODIDE_LOAD_TIMEOUT_MS = 30000`, `SQL_ROW_LIMIT = 500`,
+   `Reset SQL Database`, and the Markdown `hasMarkdownSource` gate are present.
+7. No `window.__nb*` test hooks and no `.skip(`/`.only(` in the app.
+
+No UI interaction: this is a source guard, run once per browser project (like the P2-B static row).
+
+**B. Test-suite hygiene (`S4-32`).** Read every `tests/phase3-*.spec.js` and assert no `.skip(`,
+`.only(`, `test.fixme(`, or `page.waitForTimeout(`. The pre-existing helper `switchToTab` 120 ms
+settle is outside the Phase 3 specs and stays as documented harness behavior.
+
+**C. Documentation and identity (`S4-33`).** Compute the app's CRLF SHA-256 and git blob hash (SHA-1
+over `blob <LF-length>\0<LF-content>`) at test time and assert the implementation record contains
+both, plus the final byte/CRLF/line identity. Assert the trust model carries a Phase 3 section
+covering run ownership/generation, the Pyodide queue, run-all policy, teardown/retention, SQL
+scope/reset/cap, and the JS/Pyodide timeouts and documented limits, and that the record keeps the
+"Gate G3 ... undeclared" status until the auditor declares it.
+
+**D. Documentation update.** Extend `docs/security/Notebook_Studio_Trust_Model.md` with a Phase 3
+section and status (implemented through P3-E; P3-F guards; G3 pending the final audit), and update
+the non-guarantees list to the Phase 3 limits (no CPU/time limit; pending Python; synchronous JS
+loop; synchronous `db.exec`; labeled doubles). Record §6 holds the final evidence table and the G3
+evidence map.
+
+**E. No application change.** P3-F must not change `scripts/notebook-studio.html`; the final app
+identity is frozen at the P3-E + P3-D-residual build.
+
+### 17.3 Rows
+
+| Row | Assertion |
+| --- | --- |
+| S4-31 | All source markers/order above are present, the runner frame and BroadcastChannel are single, the constants/strings exist, and there are no app test hooks or kill-switches. |
+| S4-32 | Every Phase 3 spec is free of `.skip`/`.only`/`fixme` and fixed test sleeps. |
+| S4-33 | The record contains the computed app SHA-256 and git blob hash plus the final identity, and the trust model documents the Phase 3 boundaries and limits; G3 is still recorded as undeclared. |
+
+These are static locks: they do not need a `NB_APP_PATH` negative control (the runtime negative
+controls for P3-A…E are already recorded). If a marker is removed, the row fails with the exact
+missing invariant.
+
+### 17.4 Final evidence package
+
+```text
+npx playwright test tests/phase3-f-static-guards.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --project=chromium --project=firefox --workers=4 --reporter=list
+npx playwright test tests/phase3-f-static-guards.spec.js --project=chromium --project=firefox --repeat-each=5 --reporter=list
+npx playwright test tests/phase1-rollback.spec.js --project=chromium --project=firefox --reporter=list
+npx playwright test --list
+node tests/check-inline-syntax.mjs
+```
+
+DoD: S4-31…S4-33 green on both browsers; P3-A…E suites green (P3-A 28, P3-B 24, P3-C 28, P3-D 32,
+P3-E 20); P2-A/P2-B green; full matrix green at `--workers=4` (use it if the CDN stalls); stability
+green or environment-only retries recorded; rollback 2/2; `--list` count recorded; app identity
+unchanged from P3-E (no app edit); record §6 and the trust model updated; one cycle-log section. QA
+then the independent auditor decide P3-F and **G3**. G3 is declared only by the auditor.
+
+### 17.5 Stop conditions (P3-F)
+
+- any P3-F change would modify the app (the final identity must stay frozen);
+- a static guard can only pass by weakening its assertion or by test-only app hooks;
+- a documentation/identity check cannot be made exact (report, do not hardcode a stale figure);
+- the final full matrix cannot be reproduced without counting a timeout/flake as a pass.

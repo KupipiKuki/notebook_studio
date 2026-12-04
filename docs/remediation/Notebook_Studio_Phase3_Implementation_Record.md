@@ -531,7 +531,9 @@ single runner frame/BroadcastChannel, or successful output formatting.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P3-D (P3-C approved) | `1ac6fd30a37f003dc9231433c1147ec84534436d` | `5D0CAC7CCDCDA0A5444AE9B848A77ED9D7F239F24391320BCA5AAE570864B9E8` | 205,218 | 5,152 | 5,153 |
-| P3-D candidate | `511778be5308db66320b0b2dc98784a6daf71412` | `1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6` | 210,242 | 5,270 | 5,271 |
+| P3-D implementation (pre-QA) | `fb6a3610690c3a1a384378d1e52066f524542676` | `2D1D95DEEF3F81286B0F979178AAA4BEE6F04C49663C3172A60B6D307D437637` | 206,797 | 5,193 | 5,194 |
+| P3-D approved (auditor-reviewed) | `43b84e3a53026fa7c7b598312a590eae3b2038a0` | `7203EFD123E64E9E0C2B47DE994EF5244ED63B4C6D9AEA86DCC6C3D7510909D1` | 206,967 | 5,195 | 5,196 |
+| Branch final (P3-E + empty-source fix; see §5.4/§6) | `511778be5308db66320b0b2dc98784a6daf71412` | `1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6` | 210,242 | 5,270 | 5,271 |
 
 Negative-control app: the byte-exact P3-C file extracted from blob `1ac6fd30…` to
 `%TEMP%\opencode\notebook-studio-pre-p3d.html` (`git hash-object --no-filters` verified).
@@ -552,6 +554,7 @@ hook, and DOM frame counts. 50 cycles are real UI operations (adder, action butt
 | S4-24 | Deleting a cell disconnects the old editors' wrappers and detaches their change handlers; one live editor remains and the remaining cell still accepts edits. |
 | S4-25 | Markdown editor hidden after render and after rerenders; dblclick shows it; another rerender keeps it shown; a re-run hides it. |
 | S4-25b | A failed Markdown output (no rendered view) keeps the editor visible across a rerender (AUD-P3D-01). |
+| S4-25c | An empty Markdown source (empty rendered view) keeps the editor visible across a rerender (AUD-P3D-01 residual). |
 
 ### 4.6 Evidence (P3-D)
 
@@ -595,7 +598,8 @@ Independent QA (`docs/audit/Notebook_Studio_Phase3D_QAQC.md`) reviewed `51065de`
   change handlers, and the rows assert wrapper connectivity plus stale-handler counts. The negative
   control is corrected to **4 failed / 20 passed** (S4-25 only; the other rows are bounds that P3-A's
   seed already satisfies). The pre-remediation P3-D build (blob `fb6a3610…`, the version QA reviewed)
-  included that call; the final candidate is `408e1113…`.
+  included that call; the candidate at that QA pass was `408e1113…` (the later P3-D fixes produced
+  `43b84e3a…`, and the branch final after P3-E is `511778be…`).
 - **QA-P3D-02 (Low, test completeness):** S4-24 now asserts the deleted editors' wrappers are
   disconnected and their change handlers detached (via the tracker), not a disposal-call count.
 - **QA-P3D-03 (Low, evidence limits):** the 50-cycle retention result is DOM/wrapper/handler/global
@@ -661,7 +665,7 @@ S4-26…S4-30 (S4-20…S4-25b are P3-D).
 | `SQL_ROW_LIMIT` / `executeSql` | Each result renders at most 500 rows; when truncated, append `… N more rows not shown (limit 500)`; the query still executes fully (`db.exec` stays synchronous). |
 | `resetSqlDatabase` + palette | Closes the shared DB (`close()`), nulls `sqlJsDb`/`sqlJsInitPromise`, toasts `SQL database reset`; added as the **Reset SQL Database** command in the Run category. |
 | `JS_RUN_TIMEOUT_MS` / `runInJsSandbox` / `markJsRunnerDead(reason)` | Host timer per run (10 s). On timeout: remove the pending entry, reject with `JavaScript execution timed out; reload the page`, and mark the realm dead so later runs get `JavaScript sandbox was terminated; reload the page` until reload. The single frame is not recreated. |
-| `PYODIDE_LOAD_TIMEOUT_MS` / `getPyodide` | Loader wait bounded at 30 s; on timeout hide the banner, record the timeout once in the System log (the failed run adds its normal cell error entry), clear `pyodideLoadingPromise` (retry possible), reject with `Pyodide load timed out; reload the page`. A late load success may still set the instance. |
+| `PYODIDE_LOAD_TIMEOUT_MS` / `getPyodide` | Loader wait bounded at 30 s; on timeout hide the banner, record the timeout once in the Python log (the failed run adds its normal cell error entry), clear `pyodideLoadingPromise` (retry possible), reject with `Pyodide load timed out; reload the page`. A late load success may still set the instance. |
 
 No new persisted field, storage key, schema, export, Studio Bus, worker, dependency or test hook.
 P3-A/B/C/D semantics and successful output formatting are unchanged; the SQL cap only truncates
@@ -741,9 +745,9 @@ sleeps).
 Independent QA (`docs/audit/Notebook_Studio_Phase3E_QAQC.md`) returned **PASS WITH FINDINGS**
 (informational only).
 
-- **QA-P3E-01 (Informational, logging):** a timeout records a System/timer entry and the failed run
-  also adds its normal cell entry, so the user-visible Error Log has two rows. The functional
-  contract is met; the addendum/record wording now says "records the timeout once in the System log
+- **QA-P3E-01 (Informational, logging):** a timeout records a log entry (Python for the loader,
+  System for the JS deadline) and the failed run adds its normal cell entry; the functional
+  contract is met; the addendum/record wording now says "records the timeout once in the Python log
   (the failed run adds its normal cell error entry)" instead of "logs once".
 - **QA-P3E-02 (Informational, docs):** handoff §16.3 named the stale pre-remediation blob
   `408e1113…`; corrected to the actual P3-E parent `43b84e3a…`.
