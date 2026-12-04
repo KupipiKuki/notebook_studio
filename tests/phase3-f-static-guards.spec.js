@@ -44,6 +44,7 @@ test.describe('phase3-f-static-guards', () => {
     expect(commitWindow).toContain('error.__rendered !== true');
     expect(app).toContain('return commitRun(');
     expect(app).toContain('function createOutputContext(outputEl, inst, isLive)');
+    expect(app).toContain('createOutputContext(inst.outputEl, inst, isLive)');
     expect(app).toContain('const snapshot = nb.cells.slice()');
     expect(app).toContain('Run all stopped: notebook changed');
     expect(app).toContain('Run all cancelled after ');
@@ -111,6 +112,7 @@ test.describe('phase3-f-static-guards', () => {
     expect(record).toContain(crlfWithCommas);
     expect(record).toContain(linesWithCommas);
     expect(record).toContain('G3 remains undeclared');
+    expect(record).not.toContain('G3: DECLARED');
 
     const trust = readFileSync(
       path.resolve(docs, 'security', 'Notebook_Studio_Trust_Model.md'), 'utf8');
@@ -120,7 +122,8 @@ test.describe('phase3-f-static-guards', () => {
       expect(trustLower, marker).toContain(marker);
     }
     expect(trustLower).toContain('run ownership');
-    expect(trust.replace(/\s+/g, ' ')).toContain('declared only by the independent auditor');
+    expect(trust.replace(/\s+/g, ' ')).toContain('Gate G3 is declared only by the independent auditor');
+    expect(trust).not.toContain('G3: DECLARED');
 
     const handoff = readFileSync(
       path.resolve(docs, 'remediation', 'Notebook_Studio_Phase3_Handoff.md'), 'utf8');

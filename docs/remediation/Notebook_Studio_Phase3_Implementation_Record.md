@@ -836,11 +836,13 @@ No application change: the final app identity is frozen at the P3-E + P3-D-resid
 Independent QA (`docs/audit/Notebook_Studio_Phase3F_QAQC.md`) returned **PASS WITH FINDINGS**; no
 app change was involved.
 
-- **QA-P3F-01 (Low, guard strength):** S4-31 now asserts `createOutputContext(..., isLive)`, all five
-  run-all summary strings, and checks the commit/disposal markers inside function windows instead
-  of only as global substrings.
+- **QA-P3F-01 (Low, guard strength):** S4-31 now asserts `createOutputContext(outputEl, inst, isLive)`
+  and the call-site `createOutputContext(inst.outputEl, inst, isLive)`, all five run-all summary
+  strings, and checks the commit/disposal markers inside function windows instead of only as global
+  substrings.
 - **QA-P3F-02 (Low, docs identity):** S4-33 now pins the CRLF-pair and line counts, each trust-model
-  Phase 3 coverage marker, and the undeclared-G3 status in the record/trust model.
+  Phase 3 coverage marker, and the undeclared-G3 status in the record/trust model; it also rejects a
+  premature gate-declaration claim.
 - **QA-P3F-03 (Informational, hygiene):** the spec-hygiene scan now includes the guard spec itself
   by building the forbidden literals dynamically, so the static spec no longer excludes itself.
 
