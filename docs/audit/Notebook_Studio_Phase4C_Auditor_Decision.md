@@ -285,3 +285,73 @@ exist. This report is a P4-C decision, not a Gate G4 declaration.
   was pushed, merged, reset, cleaned, stashed or switched.
 
 **P4-C: PASS (approved with non-blocking findings AUD-P4C-01/02). Gate G4: NOT DECLARED.**
+
+---
+
+## Addendum (2026-12-04) — AUD-P4C-01 closure on `e1734f7`
+
+**Amended P4-C decision: PASS. Gate G4: NOT DECLARED.** The coder remediated the punctuation-coverage
+recommendation in AUD-P4C-01. I reviewed `e2b36cc` ("Phase 4 P4-C auditor remediation: punctuation
+probe closes AUD-P4C-01"), its documentation correction `e1734f7` ("Docs: correct P4-C
+punctuation-probe wording and note R-P4C-02") and QA closure `5c38901`, all on top of `d82835c` (this
+decision) and `21d54c4` (P4-C). `git show --stat e2b36cc` changes four files (spec +14, handoff,
+record, cycle log); `git show --stat e1734f7` changes three documentation files; `5c38901` changes only
+the QA report. `git diff ca280b3..HEAD -- scripts/notebook-studio.html` is empty; the app remains blob
+`4991bdc5844e6858b0eb875545e517f6e01d699d`, SHA-256
+`16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D`, 227,227 bytes / 5,668 CRLF /
+5,669 lines. The working tree was clean at the start and end.
+
+### A1. Remediation diff review
+
+`tests/phase4-c-markdown.spec.js` adds 14 lines to S5-15. After the existing `Weird Lang` and empty
+probes, the real language `<select>` is driven to a synthetic `C++ (legacy)` option and the export must
+produce `c++legacy`: the allowed `+` is kept, while the space and parentheses are deleted. This directly
+exercises punctuation deletion rather than only case/whitespace. The handoff Addendum D was corrected to
+state that the probe pins the allowed `+` and the deletion of spaces/parentheses, and that `.`, `-` and
+`_` are **not** exercised by this synthetic value (R-P4C-02). The record §3.8/§3.9 and cycle log record
+the closure and R-P4C-02 consistently.
+
+### A2. Independently reproduced closure evidence
+
+| Check | Result |
+| --- | --- |
+| S5-15 targeted | **4/4 passed** (2 Chromium, 2 Firefox; 2 `file`, 2 `http`) |
+| P4-C matrix | **16/16** (8 Chromium, 8 Firefox; 8 `file`, 8 `http`); each row 4/4 |
+| Negative control (`6b8e5258...`, byte-exact P4-B app) | **12 failed / 4 passed** — S5-13/15/16 fail 4/4; S5-14 passes 4/4; no timeout counted as a pass |
+| Full matrix | **600/600** at `--workers=4` (300 Chromium, 300 Firefox; 294 `file`, 294 `http`, 12 static; 6.5 min) |
+| Rollback | **2/2** on the clean retry; earlier attempts hit only external Google-Fonts/DNS console noise, no assertion failure |
+| Test list / inline / spec parse / diff check | **600 in 15 files** / **OK (184,029 chars)** / **OK** / **clean** |
+| App identity after all work | blob/SHA/bytes/CRLF/lines unchanged from §1 |
+
+### A3. Mutant verification and finding status
+
+Two app copies were built in `%TEMP%` and run through `NB_APP_PATH`; the repository blob was re-verified
+afterwards.
+
+| Mutant | Change | Result |
+| --- | --- | --- |
+| Whitespace-only strip | Lowercase/trim and delete only whitespace | **S5-15 fails 4/4** — the punctuation survives and the `c++legacy` assertion fails |
+| Allowed class without `+` | Keep `a-z0-9_.-` but not `+` | **S5-15 fails 4/4** — emits `clegacy` instead of `c++legacy` |
+
+- **AUD-P4C-01 (Informational, punctuation coverage): CLOSED.** The `C++ (legacy)` probe makes the
+  allowed `+` and the deletion of spaces/parentheses load-bearing; both independent mutants fail S5-15
+  4/4. No app change was needed.
+- **AUD-P4C-02 (Informational, test-side reader): remains documented.** The extractor still cannot
+  distinguish a fenced block embedded inside a Markdown cell; the app emits such Markdown verbatim and
+  correctly, and the limitation comment remains. No app or gate defect.
+- **R-P4C-02 (Informational, unusual punctuation): remains documented.** The probe does not exercise
+  the literal `.`, `-` or `_` of the allowed class. Addendum D and the record’s R-P4C-02 note now say
+  this explicitly and do **not** claim those characters are pinned. One wording phrase in record
+  §3.9 (“the full character class load-bearing for `+`, spaces and parentheses”) is slightly broad;
+  the immediately following R-P4C-02 bullet qualifies it correctly. This is documentation-only and
+  does not affect the closure.
+
+### A4. Amended decision
+
+**P4-C: PASS (amended; AUD-P4C-01 CLOSED; AUD-P4C-02 and R-P4C-02 remain Informational and
+documented). Gate G4: NOT DECLARED.** P4-D, P4-E and P4-F remain; this addendum amends the P4-C
+decision only and is not a Gate G4 declaration.
+
+**Commit:** the only repository change in this amendment is this decision document, committed alone as
+`Audit (independent, amendment): Phase 4 P4-C AUD-P4C-01 closed`. No push, merge, reset, clean, stash
+or switch.
