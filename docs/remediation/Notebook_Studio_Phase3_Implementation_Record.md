@@ -756,3 +756,72 @@ Post-QA evidence on the final candidate (`511778be…`, P3-E plus the P3-D empty
 matrix **20/20**; control **16/4**; P3-A 28/28; P3-B 24/24; P3-C 28/28; P3-D 32/32; P2-B 66/66;
 P2-A 82/82; stability **100/100**; full matrix **514/514**; rollback 2/2; list 514/11; inline 167,058;
 diff check clean.
+
+## 6. Batch P3-F — static guards, documentation, final evidence package
+
+Status: **P3-F implemented; independent QA/QC and the final auditor decision (including G3) pending.**
+Binding addendum: `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §17 (committed `007f7f0`).
+P3-A…E are approved by the independent auditor; this batch does not change the app.
+
+### 6.1 Scope
+
+Static source guards for the Phase 3 invariants, test-suite hygiene, documentation/identity
+consistency, and the final full-matrix/stability/rollback package for the auditor. Rows
+S4-31…S4-33.
+
+### 6.2 Change register
+
+| Area | Change |
+| --- | --- |
+| `tests/phase3-f-static-guards.spec.js` | Origin-independent source guards (S4-31), Phase 3 spec hygiene (S4-32) and record/trust-model identity consistency (S4-33). |
+| `docs/security/Notebook_Studio_Trust_Model.md` | Phase 3 status/title and a new §5 covering ownership, queue, run-all, teardown/retention, SQL scope/reset/cap, timeouts and documented limits; P2-B pending-vector bullets updated to the P3-E bounds. |
+| Record/cycle log | This section and the final evidence; no app or test behavior change. |
+
+No application change: the final app identity is frozen at the P3-E + P3-D-residual build.
+
+### 6.3 Static guards
+
+- Disposal before clear; `disposeOutput` on every clear path.
+- Commit gate markers (generation, view/instance, edited source, `__rendered`).
+- `runCell` returns `commitRun`; run-all uses `nb.cells.slice()` with the exact summary strings.
+- One Pyodide queue; 10 s JS / 30 s Pyodide timeouts; 500-row SQL cap; Reset SQL Database; Markdown
+  source gate.
+- One runner frame and one BroadcastChannel; no `window.__nb*` hooks; no `.skip(`/`.only(` in the app.
+- Phase 3 specs: no `.skip`/`.only`/`fixme`/`waitForTimeout(`.
+- Record contains the computed app SHA-256 and git blob hash plus the final byte count; the trust
+  model documents the Phase 3 boundaries/limits and the G3 status.
+
+### 6.4 Final evidence
+
+| Check | Result |
+| --- | --- |
+| P3-F static guards | **6/6 passed** (3 rows × Chromium + Firefox) |
+| P3-A..E regressions | P3-A **28/28**, P3-B **24/24**, P3-C **28/28**, P3-D **32/32**, P3-E **20/20** (in the full matrix and standalone) |
+| P2-B / P2-A | **66/66** / **82/82** |
+| Full committed matrix | **520/520 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P3-F) | **30/30 passed** |
+| Rollback / `--list` | **2/2** / **520 tests in 12 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 167,058 chars; spec parse OK; diff check clean) |
+
+### 6.5 G3 evidence map
+
+- **Rapid run/re-run, tab switches, deletion, clear:** P3-A S4-01…S4-06 (byte-exact pre-P3
+  negative control), P3-C S4-15/S4-16.
+- **Concurrent Python / unambiguous sinks / inspector / installer:** P3-B S4-07…S4-12 (pre-P3-B
+  control; de-queued/no-seq mutants caught).
+- **50 render cycles / retained listeners, instances, iframes:** P3-D S4-20…S4-24 with harness
+  wrappers/handlers and global-listener bounds; one runner frame and one BroadcastChannel (S4-23).
+- **Cell lifecycle truth:** P3-C S4-13/S4-14/S4-17/S4-18/S4-19; P3-D S4-25/S4-25b/S4-25c.
+- **Runtime limits:** P3-E S4-26…S4-30 (SQL scope/reset/cap; JS/Pyodide timeouts; documented
+  Python/sync limits).
+- **Frozen invariants:** P3-F S4-31…S4-33.
+
+### 6.6 Residuals
+
+- Retention is bounded DOM/wrapper/handler/listener accounting, not heap/GC proof; reference
+  nulling and the explicit wrapper removal are code-reviewed/defensive.
+- No CPU/memory cap; a synchronous JS loop blocks the renderer; Python/SQL are not cancellable; a
+  pending Python run blocks later Pyodide work (JS stays responsive).
+- Real Pyodide/matplotlib/sql.js, WebKit and native pickers remain outside the matrix (labeled
+  doubles).
+- G3 is declared only by the independent auditor after this package is verified.

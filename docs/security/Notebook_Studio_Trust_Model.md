@@ -1,10 +1,11 @@
-# Notebook Studio — trust model (Phase 2, P2-A + P2-B baseline)
+# Notebook Studio — trust model (Phase 3 baseline on Phase 2)
 
-Status: **P2-B implemented; independent QA PASS; independent auditor decision recorded and Gate G2
-declared for the committed Chromium + Firefox matrix**
-(`docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`; coder batch of December 2, 2026; branch
-`wp/phase1`; implementation record:
-`docs/remediation/Notebook_Studio_Phase2B_Implementation_Record.md`). P2-A (N02, N03, N12, N14,
+Status: **Phase 3 implemented through P3-F (static guards and documentation); P3-A/B/C/D/E
+approved by the independent auditor; P3-F and Gate G3 await the final independent audit**
+(`docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md`; branch `wp/phase1`, December 3,
+2026). Phase 2 remains the security baseline below (P2-B implemented; independent QA PASS;
+independent auditor decision recorded and Gate G2 declared for the committed Chromium + Firefox
+matrix — `docs/audit/Notebook_Studio_Phase2B_Auditor_Decision.md`). P2-A (N02, N03, N12, N14,
 resize bounds) was approved by the independent auditor (decision amendment, commit `36865c9` /
 `c971427`); the boundaries below are implemented and covered by `tests/phase2-security.spec.js`
 (S2-01..S2-12), `tests/phase2-qa-strengthening.spec.js` and — for JavaScript execution isolation —
@@ -131,16 +132,17 @@ Rules:
     globals; `referrerpolicy=no-referrer` suppresses the Referer. `navigate-to` is not implemented,
     so no CSP-only fix exists. Every other egress mechanism (fetch/XHR/WebSocket/EventSource/beacon/
     image/import()/external scripts/workers/iframes) is CSP-blocked.
-  - No CPU/time/memory limit: a runaway cell can still block the main thread (Phase 3).
+  - No CPU/time/memory limit: a runaway cell can still block the main thread. Phase 3 (P3-E) bounds
+    only pending JS runs (10 s) and the Pyodide loader (30 s); it adds no CPU/memory cap.
   - The runner realm is shared with user code; user code can interfere with its own protocol
     messages. It cannot reach the host. **A cell can also sabotage its own realm (e.g. patch
-    `Promise.prototype.then`) so its own and later runs never post a result and the prompts stay
-    `[*]` until reload (AUD-P2B-04)** — inside this same residual: the host stays responsive, no
-    host fallback, other cell languages work, reload restores; a Phase 3 lifecycle/timeout item
-    distinct from the host-side detach row below. No fix is claimed.
-  - **A host-side detach of the runner during an in-flight run leaves that run pending until
-    reload (QA-P2B-07)**: it is not reachable from cell code (opaque origin) and is a lifecycle/
-    timeout item for Phase 3.
+    `Promise.prototype.then`) so its own and later runs never post a result** — this pending-run
+    vector is now bounded by the P3-E 10 s host timeout: the run fails, the realm is marked dead
+    fail-closed, later runs are rejected until reload, the host stays responsive and reload
+    restores. No fallback exists.
+  - **A host-side detach of the runner during an in-flight run** is likewise bounded by the P3-E
+    10 s pending-run timeout (run fails, realm dead until reload); it remains unreachable from cell
+    code (opaque origin).
   - Sandbox runtime errors drive O(messages) host-side error-log DOM work (rows capped at 50 by
     `MAX_LOG_ENTRIES`); pre-existing and identical on the pre-P2-B app — Phase 3 availability item
     (QA-P2B-06, informational).
@@ -157,3 +159,40 @@ Rules:
 - The native OS file pickers and the CDN-hosted dependencies are outside automated control.
 - No claim is made about browsers or origins outside the committed Chromium + Firefox matrix.
 - Security is established by the Phase 2 runtime fixtures, not by this document.
+
+## 5. Phase 3 execution and lifecycle boundaries (N06/N07/N18/N19)
+
+Implemented and covered by the Phase 3 specs on Chromium + Firefox, `file://` + loopback HTTP
+(fresh contexts, synthetic storage):
+
+- **Run ownership (P3-A, S4-01..S4-06):** every run owns a monotonic per-cell generation plus the
+  notebook id, live instance and source snapshot. A superseded, edited, switched, deleted or cleared
+  run commits nothing (no output, prompt, counter, log, save or inspector refresh). `[*]`/`[!]` are
+  durable transient state across rerenders; Clear invalidates in-flight runs. No new persisted field.
+- **Serialized Pyodide work (P3-B, S4-07..S4-12):** cell runs, inspector snapshots and micropip
+  installs share one queue, so the single stdout/stderr sink has one owner; the inspector is
+  newest-wins; a loader failure leaves no sink; the installer cannot interleave.
+- **Run-all policy (P3-C, S4-13..S4-19):** a fixed cell snapshot; deleted cells skipped explicitly;
+  a notebook switch stops the batch; failures continue with a truthful `X of Y failed` summary; Stop
+  and `Shift+F5` cancel between cells; JSON/YAML/Markdown failures surface as `[!]` with one visible
+  error line and one log entry.
+- **Teardown and retention (P3-D, S4-20..S4-25c):** one disposal path (change handler off, wrapper
+  removal, references nulled), preview iframe documents blanked on clear/rerender, Markdown editing
+  visibility preserved (failed/empty outputs keep the editor). 50-cycle bounds: one live editor per
+  cell, no change handler on a detached editor, bounded global listeners, one runner frame and one
+  BroadcastChannel. Retention is DOM/wrapper/handler/listener accounting, not heap/GC proof.
+- **SQL (P3-E, S4-26..S4-27):** one app-wide sql.js database shared by every notebook/cell; the
+  palette **Reset SQL Database** closes it; each result renders at most 500 rows with a truncation
+  note. `db.exec` is synchronous and not cancellable.
+- **Timeouts (P3-E, S4-28..S4-29):** a pending JS run fails after 10 s and the realm is marked dead
+  fail-closed (later runs rejected until reload; the single frame is not recreated); the Pyodide
+  loader is bounded at 30 s and a retry can load cleanly. A **synchronous** JS loop still blocks the
+  shared renderer thread; Python/SQL have no hard timeout or cancellation.
+- **Static guards (P3-F, S4-31..S4-33):** source guards freeze the above invariants (ownership gate,
+  disposal order, run-all snapshot, queue, timeouts, SQL cap/reset, Markdown gate, single
+  frame/channel, no test hooks), the Phase 3 specs are checked for `.skip`/`.only`/fixed sleeps, and
+  the record identity is checked against the computed app hash.
+
+Real Pyodide/matplotlib and real sql.js remain outside the committed matrix (labeled doubles);
+WebKit and native OS pickers remain outside, as in Phase 2. Gate G3 is declared only by the
+independent auditor after P3-F verification.
