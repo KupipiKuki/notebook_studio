@@ -171,6 +171,7 @@ for (const origin of ORIGINS) {
 
         const second = await exportJson(page2);
         const secondDoc = JSON.parse(second.bytes);
+        expect(second.bytes).toBe(first.bytes); // byte-exact round trip
         expect(secondDoc).toEqual(firstDoc);
         expect(secondDoc.id).toBe('nb-roundtrip');
         expect(secondDoc.cells.map((c) => c.id)).toEqual(firstDoc.cells.map((c) => c.id));
