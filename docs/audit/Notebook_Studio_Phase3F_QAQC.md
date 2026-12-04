@@ -289,3 +289,90 @@ limits are for the auditor to weigh.
 git add docs/audit/Notebook_Studio_Phase3F_QAQC.md
 git commit -m 'QA/QC (independent): Phase 3 P3-F final guards report'
 ```
+
+---
+
+## Addendum (2026-12-03) - QA remediation closure on `c9cb1ef`
+
+**QA-P3F-01: CLOSED. QA-P3F-02: CLOSED. QA-P3F-03: CLOSED. P3-F QA/QC verdict: PASS.**
+
+The coder's remediation is `14c5fc2` (guards/docs) plus `c9cb1ef` (call-site isLive and
+premature-G3-claim locks), on top of `88c5d04` (this report) and `29bb72a` (P3-F). The application
+is still byte-identical: blob `511778be5308db66320b0b2dc98784a6daf71412`, SHA-256
+`1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6`, 210,242 bytes, 5,270 CRLF
+pairs, 5,271 lines. `git diff --quiet 29bb72a..HEAD -- scripts/notebook-studio.html` exits 0
+(empty). The coder did not modify this QA report (`git diff 88c5d04..HEAD -- docs/audit/...` empty).
+
+### A1. Guard changes verified
+
+- **S4-31** now asserts the `createOutputContext(outputEl, inst, isLive)` signature and the runCell
+  call site `createOutputContext(inst.outputEl, inst, isLive)` (lines 46-47), all five run-all
+  summary strings (stopped, cancelled, failed, success/skipped; lines 49-53), and scopes the
+  commit-gate markers and the disposal-before-clear order to function windows (lines 27-44).
+- **S4-33** now pins the computed CRLF-pair count and line count (lines 102-113), six trust-model
+  coverage markers (`run ownership`, `queue`, `run-all`, `teardown`, `sql`, `timeout`; lines
+  119-123), the normalized auditor-only G3 sentence (line 125) and rejects the literal
+  `G3: DECLARED` in both documents (lines 115/126).
+- **S4-32** now scans `phase3-f-static-guards.spec.js` itself and all other `phase3-*.spec.js`
+  files, building the forbidden literals dynamically so the guard's own source does not self-match
+  (lines 76-89).
+
+### A2. Evidence
+
+| Check | Result |
+| --- | --- |
+| P3-F static guards, both browsers | **6/6 passed** |
+| Full matrix, `--workers=4`, no concurrent suite | **520/520 passed** (5.8 m) |
+| Static stability, `--repeat-each=5` | **30/30 passed** |
+| Rollback | **2/2 passed** |
+| `--list` | **520 tests in 12 files** |
+| Inline syntax | **OK (167,058 chars)** |
+| Spec/helpers/config parse | **0 failures** |
+| `git diff --check` | **exit 0** |
+
+### A3. Mutant closure (temp repo copy, not the working tree)
+
+| Probe | Change | Result |
+| --- | --- | --- |
+| a | `runCell` calls `createOutputContext(inst.outputEl, inst, null)` | **S4-31 fails** at line 47 |
+| b1 | Record and trust changed to `Gate G3: DECLARED` | **S4-33 fails** at record line 115 |
+| b2 | Trust-only `Gate G3: DECLARED` | **S4-33 fails** at trust line 125 |
+| c | Trust model replaced by a five-word stub | **S4-33 fails** at the coverage-marker loop (line 122) |
+| d | `test.only('S4-31...` added to the static spec itself | **S4-32 fails** at line 86 |
+
+The repository app was re-verified at blob `511778be...` / SHA-256 `1976EFE2...` after the probes.
+
+### A4. Residual limitations (informational, not blocking)
+
+- **Literal/status anchor.** The premature-declaration lock is exact: the record must contain
+  `G3 remains undeclared` and must not contain `G3: DECLARED`. The required `G3 remains undeclared`
+  anchor currently comes from the earlier P3-D section (record line 653), not §6. An adversarial
+  paraphrase that declares the gate in §6 without that exact literal (e.g. changing the §6 status
+  to "Gate G3 is DECLARED", no colon) still leaves S4-33 green; that probe was run and passed.
+  The committed documents themselves remain undeclared and the trust model still carries the
+  auditor-only sentence, so this is a static-guard limit, not a documentation defect. A stricter
+  future guard would scope the status check to §6 or match a case-insensitive
+  `declared|not declared` pattern.
+- **Disposal wording.** S4-31 scopes the `renderCells` disposal-before-clear order and the
+  `commitRun` markers, but the two `disposeOutput(...)` assertions remain global substring checks.
+  The record's "commit/disposal markers inside function windows" is therefore slightly broader
+  than the implementation; the required probes are still caught.
+
+### A5. Documentation and G3 status
+
+The trust model still states the auditor-only rule; record §6.7 and the cycle-log entry record the
+remediation and the unchanged identity (with the two literal/wording limits noted in A4); no
+document asserts a premature gate declaration. **Gate G3 remains NOT DECLARED.** The G3-readiness summary in Section 10 is unchanged:
+the evidence supports the rapid-run, concurrent-Python, tab-switch, deletion, 50-cycle, exact-trace
+and bounded-retention clauses, with the documented retention/runtime limits, and the auditor owns
+the decision.
+
+### A6. Repository state
+
+Only this report is modified by the closure commit. Nothing was pushed, merged, reset, cleaned,
+stashed or switched.
+
+```text
+git add docs/audit/Notebook_Studio_Phase3F_QAQC.md
+git commit -m 'QA/QC (independent): Phase 3 P3-F guard closure'
+```
