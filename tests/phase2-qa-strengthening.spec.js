@@ -265,7 +265,7 @@ for (const origin of ORIGINS) {
         await page.click('#exportJson');
       });
       const parsedJson = JSON.parse(jsonDl.bytes);
-      expect(Object.keys(parsedJson).sort()).toEqual(['cells', 'id', 'name']);
+      expect(Object.keys(parsedJson).sort()).toEqual(['cells', 'format', 'formatVersion', 'id', 'name']);
       parsedJson.cells.forEach((c) => {
         expect(Object.keys(c).sort()).toEqual(PERSISTED_KEYS);
         TRANSIENT_KEYS.forEach((k) => expect(k in c).toBe(false));
@@ -277,7 +277,7 @@ for (const origin of ORIGINS) {
         await page.click('#btnSaveNotebook');
       });
       const parsedNb = JSON.parse(nbDl.bytes);
-      expect(Object.keys(parsedNb).sort()).toEqual(['cells', 'id', 'name']);
+      expect(Object.keys(parsedNb).sort()).toEqual(['cells', 'format', 'formatVersion', 'id', 'name']);
       parsedNb.cells.forEach((c) => {
         expect(Object.keys(c).sort()).toEqual(PERSISTED_KEYS);
         TRANSIENT_KEYS.forEach((k) => expect(k in c).toBe(false));

@@ -416,7 +416,7 @@ for (const origin of ORIGINS) {
         await page.click('#exportJson');
       });
       const parsed = JSON.parse(dl.bytes);
-      expect(Object.keys(parsed).sort()).toEqual(['cells', 'id', 'name']);
+      expect(Object.keys(parsed).sort()).toEqual(['cells', 'format', 'formatVersion', 'id', 'name']);
       // Key-level transience (QA-P2A-08): exactly the persisted key set, and
       // no transient key on any cell (replaces the brittle whole-download
       // substring ban).

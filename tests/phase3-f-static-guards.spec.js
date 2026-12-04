@@ -5,7 +5,6 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -90,19 +89,15 @@ test.describe('phase3-f-static-guards', () => {
   });
 
   test('S4-33 N06: record identity and Phase 3 documentation are consistent', () => {
-    const appBytes = readFileSync(appPath);
-    const sha = createHash('sha256').update(appBytes).digest('hex').toUpperCase();
-    const text = appBytes.toString('utf8');
-    const lf = Buffer.from(text.replace(/\r\n/g, '\n'), 'utf8');
-    const blob = createHash('sha1')
-      .update('blob ' + lf.length + '\0')
-      .update(lf)
-      .digest('hex');
-    const bytesWithCommas = String(appBytes.length).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const crlfWithCommas = String((text.match(/\r\n/g) || []).length)
-      .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const linesWithCommas = String(text.split(/\r\n|\n/).length)
-      .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    // Phase 4 re-anchor: the Phase 3 record describes the frozen Phase 3 app
+    // (blob 511778be..., SHA-256 1976EFE2..., 210,242 bytes / 5,270 CRLF /
+    // 5,271 lines). Live-app identity is checked by the Phase 4 guard (S5-29),
+    // so Phase 4 changes cannot invalidate the historical Phase 3 record.
+    const sha = '1976EFE2B6F1625FD05450479855C2720FDE7A3C99C80EC76893F0E9CD4371D6';
+    const blob = '511778be5308db66320b0b2dc98784a6daf71412';
+    const bytesWithCommas = '210,242';
+    const crlfWithCommas = '5,270';
+    const linesWithCommas = '5,271';
 
     const record = readFileSync(
       path.resolve(docs, 'remediation', 'Notebook_Studio_Phase3_Implementation_Record.md'), 'utf8');

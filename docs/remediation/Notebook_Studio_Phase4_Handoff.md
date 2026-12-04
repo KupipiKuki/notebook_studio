@@ -543,8 +543,10 @@ browser runs with the committed matrix.
 - **P4-A** control: the Phase 3 final app, blob
   `511778be5308db66320b0b2dc98784a6daf71412`, extracted byte-exactly with
   `git cat-file blob … > %TEMP%\opencode\notebook-studio-pre-p4.html` and verified with
-  `git hash-object --no-filters` (`511778be…`). Expect S5-01/02/04 to fail (no format/version,
-  version ignored); S5-03/05/06 are documented pre-green locks.
+  `git hash-object --no-filters` (`511778be…`). Expect S5-01/04/05 to fail (no format/version,
+  version ignored, stale count). S5-02 is a pre-green round-trip lock (the legacy importer already
+  preserved id/name/cells); S5-03a/S5-03b and S5-06 are documented locks. Observed: 12 failed / 16
+  passed (Addendum B).
 - **P4-B** control: the P4-A candidate blob recorded in the P4-A record. Expect S5-08/09/11 to fail
   (no outputs/language metadata/round trip); S5-07 also fails on the pre-P4 export because markdown
   cells carry `outputs`/`execution_count`; S5-10 fails (Python default); S5-12 is a pre-green lock.
@@ -684,3 +686,22 @@ Stop and report (do not weaken or skip) if:
 | S5-28 | P4-F | Static source guards |
 | S5-29 | P4-F | Docs/protocol identity |
 | S5-30 | P4-F | Spec hygiene |
+
+## 17. Addendum A — P4-A snapshot clarification (2026-12-03)
+
+`runCell` clears `cell.outputModel` and the output DOM at run start (P3-A). An export issued while a
+run is pending therefore has **no output for that running cell** — by design, so a partial stream or
+a stale prior output can never be exported. The Phase 4 document builder also withholds that cell's
+`executionCount` (`null`) until `commitRun`, because a count without its committed output would be a
+stale snapshot. Other cells keep their last committed output and count. S5-05 asserts exactly this:
+no `[*]`, no partial stream, `executionCount: null` for the running cell, committed outputs of other
+cells preserved, and exports never write the document envelope into workspace storage.
+
+## 18. Addendum B — P4-A control classification (2026-12-03)
+
+Observed on the byte-exact Phase 3 app (`511778be…`), both browsers and both origins: **12 failed /
+16 passed**. S5-01, S5-04 and S5-05 fail on all four combinations; S5-02 passes on all four as a
+**pre-green lock** because the pre-P4 importer already preserved `id`/`name`/`cells` and the legacy
+shape round-trips (the new document envelope is what S5-01/S5-04 test); S5-03a/S5-03b and S5-06 pass
+as locks of existing behavior. The non-vacuous discriminators are S5-01, S5-04 and S5-05; no row was
+weakened or skipped.

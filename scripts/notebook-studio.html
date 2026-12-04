@@ -2102,6 +2102,10 @@
   const RECOVERY_KEY = 'np_notebook_state_recovery';
   const SCHEMA_VERSION = 1;
   const MAX_SUPPORTED_SCHEMA_VERSION = 1;
+  // Phase 4 (N08): the exported .nb/.json *document* format is separate from
+  // the workspace storage envelope above (whose schemaVersion stays 1).
+  const NB_FORMAT = 'notebook-studio';
+  const NB_FORMAT_VERSION = 1;
   // Import limits (documented in docs/remediation/Notebook_Studio_Phase1_Implementation_Record.md)
   const MAX_IMPORT_CHARS = 5 * 1024 * 1024; // 5,242,880 characters
   const MAX_IMPORT_CELLS = 5000;
@@ -4303,13 +4307,10 @@
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
-    // N03: persisted notebook shape only — no rendered output or other
+    // N03/P4-A: persisted notebook document only — no rendered output or other
     // transient fields (same mapping as saveState).
-    downloadFile(JSON.stringify({
-      id: nb.id,
-      name: nb.name,
-      cells: nb.cells.map(toPersistedCell)
-    }, null, 2), nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
+    downloadFile(JSON.stringify(buildNotebookDocument(nb), null, 2),
+      nb.name.replace(/\.[^/.]+$/, '') + '.json', 'application/json');
     showToast('Exported JSON');
   };
 
@@ -4669,7 +4670,20 @@
   function applyImportedNotebooks(result, fileName) {
     // Keep any unsaved live text of the current active notebook in the model.
     syncActiveEditorsToModel();
-    result.notebooks.forEach(function(nb) { notebooks.push(nb); });
+    // P4-A: an imported document may carry its own notebook id (exact JSON
+    // round trip). Preserve it unless it collides with an already open
+    // notebook — then regenerate and record a repair.
+    const existingIds = new Set(notebooks.map(function(n) { return n.id; }));
+    result.notebooks.forEach(function(nb) {
+      if (existingIds.has(nb.id)) {
+        const collided = nb.id;
+        nb.id = uid();
+        result.repairs = result.repairs || [];
+        result.repairs.push('notebook id collision (' + collided + ') — regenerated');
+      }
+      existingIds.add(nb.id);
+      notebooks.push(nb);
+    });
     let importedActiveId = null;
     if (result.activeId && result.notebooks.some(function(n) { return n.id === result.activeId; })) {
       importedActiveId = result.activeId;
@@ -4697,6 +4711,28 @@
       showToast('Opened "' + fileName + '" in memory — browser save failed');
     }
     return importedActiveId;
+  }
+
+  /**
+   * Phase 4 (N08): validate an exported document envelope before cells are
+   * touched. A missing format/formatVersion is a legacy document (accepted);
+   * a present-but-unknown pair is rejected atomically.
+   */
+  function notebookDocumentError(parsed) {
+    const hasFormat = Object.prototype.hasOwnProperty.call(parsed, 'format');
+    const hasVersion = Object.prototype.hasOwnProperty.call(parsed, 'formatVersion');
+    if (!hasFormat && !hasVersion) return null; // legacy document
+    if (!hasFormat) return 'notebook has a formatVersion but no format';
+    if (parsed.format !== NB_FORMAT) {
+      return 'Unsupported notebook format: ' + String(parsed.format);
+    }
+    if (!hasVersion) return 'notebook format is missing formatVersion';
+    const v = parsed.formatVersion;
+    if (typeof v !== 'number' || !isFinite(v) || Math.floor(v) !== v ||
+        v < 1 || v > NB_FORMAT_VERSION) {
+      return 'Unsupported notebook formatVersion: ' + String(v);
+    }
+    return null;
   }
 
   /**
@@ -4745,6 +4781,10 @@
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return { ok: false, error: 'JSON root must be an object' };
+      }
+      if (isNbJson) {
+        const envelopeError = notebookDocumentError(parsed);
+        if (envelopeError) return { ok: false, error: envelopeError };
       }
       if (Array.isArray(parsed.cells)) {
         if (parsed.cells.length > MAX_IMPORT_CELLS) {
@@ -4819,13 +4859,26 @@
   }
 
   /**
-   * Serialize the active notebook once for a .nb download (fallback path).
-   * Live editors are synchronized first so the bytes are the live snapshot.
-   * F1: a delivered .nb download clears the active notebook's unsaved-to-file
-   * flag (the browser persist of the cleared set follows on the next
-   * saveState()). Markdown/HTML/.ipynb exports deliberately do NOT clear it —
-   * they are not a restorable notebook file.
+   * Phase 4 (N08): one exported document shape for both .nb and .json.
+   * The key order is part of the round-trip contract (§3.1 of the Phase 4
+   * handoff). A running cell exports its committed snapshot only: its
+   * execution count is withheld until commitRun, because run start clears the
+   * committed output and a count without output would be a stale snapshot.
    */
+  function buildNotebookDocument(nb) {
+    return {
+      format: NB_FORMAT,
+      formatVersion: NB_FORMAT_VERSION,
+      id: nb.id,
+      name: nb.name,
+      cells: nb.cells.map(function(cell) {
+        const persisted = toPersistedCell(cell);
+        if (cell.__runState === 'running') persisted.executionCount = null;
+        return persisted;
+      })
+    };
+  }
+
   /**
    * The persisted notebook shape for a .nb / JSON download (native save and
    * fallback). Cells are mapped through toPersistedCell so transient render
@@ -4834,9 +4887,17 @@
    * round-trip semantics are unchanged.
    */
   function persistedNotebookJson(nb) {
-    return JSON.stringify({ id: nb.id, name: nb.name, cells: nb.cells.map(toPersistedCell) }, null, 2);
+    return JSON.stringify(buildNotebookDocument(nb), null, 2);
   }
 
+  /**
+   * Serialize the active notebook once for a .nb download (fallback path).
+   * Live editors are synchronized first so the bytes are the live snapshot.
+   * F1: a delivered .nb download clears the active notebook's unsaved-to-file
+   * flag (the browser persist of the cleared set follows on the next
+   * saveState()). Markdown/HTML/.ipynb exports deliberately do NOT clear it —
+   * they are not a restorable notebook file.
+   */
   function downloadNotebookBackup() {
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
