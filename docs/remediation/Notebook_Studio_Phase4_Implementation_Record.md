@@ -458,10 +458,14 @@ returned **P4-C PASS** with two informational findings.
 
 - **AUD-P4C-01 (Informational, punctuation coverage) — CLOSED:** S5-15 adds the `C++ (legacy)` →
   `c++legacy` probe (above). The shipped normalizer was already correct; the probe makes the full
-  character class load-bearing.
+  character class load-bearing for `+`, spaces and parentheses.
 - **AUD-P4C-02 (Informational, test-side reader) — NOTED:** an embedded fenced code block inside a
   Markdown cell would be misread by the extractor; the app emits Markdown verbatim and correct. The
   reader carries an explicit limitation comment and the fixtures avoid that shape.
+- **R-P4C-02 (Informational, unusual punctuation) — NOTED:** the `C++ (legacy)` probe does not
+  exercise the literal `.`, `-` or `_` of the allowed class. No canonical language uses them, the
+  shipped normalizer keeps them, and this is coverage depth only; the handoff wording was corrected
+  to say so.
 
 Post-auditor evidence (application unchanged, blob `4991bdc5…`): S5-15 targeted 4/4; matrix
 **16/16**; control **12 failed / 4 passed** (unchanged classification); stability **80/80**; full

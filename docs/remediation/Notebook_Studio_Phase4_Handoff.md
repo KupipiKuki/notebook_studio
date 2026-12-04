@@ -732,8 +732,9 @@ canonical language because storage and `.ipynb` import normalize, so the helper 
 To keep it load-bearing and testable, S5-15 drives the real language `<select>` to (a) a synthetic
 non-canonical option (`Weird Lang`), (b) the empty value the DOM resolves for a non-option string, and
 (c) `C++ (legacy)`, asserting `weirdlang`, `text` and `c++legacy` respectively. The last probe pins
-both the allowed `+`/`.` and the deletion of spaces and parentheses, so a whitespace-only-strip
-normalizer fails. No app test hook is used.
+the allowed `+` and the deletion of spaces and parentheses, so a whitespace-only-strip normalizer
+fails; `.`, `-` and `_` are not exercised by this synthetic value (app class unchanged, documented as
+R-P4C-02). No app test hook is used.
 
 The strengthened S5-15 also changes the **control classification** for P4-C: the byte-exact P4-B app
 now fails S5-13, S5-15 and S5-16 (S5-14 remains a verbatim-markdown lock), i.e. 12 failed / 4 passed
