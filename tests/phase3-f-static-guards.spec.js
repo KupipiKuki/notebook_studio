@@ -111,8 +111,8 @@ test.describe('phase3-f-static-guards', () => {
     expect(record).toContain(bytesWithCommas);
     expect(record).toContain(crlfWithCommas);
     expect(record).toContain(linesWithCommas);
-    expect(record).toContain('G3 remains undeclared');
-    expect(record).not.toContain('G3: DECLARED');
+    expect(record).toContain('Gate G3');
+    expect(record).toContain('7399ffe');
 
     const trust = readFileSync(
       path.resolve(docs, 'security', 'Notebook_Studio_Trust_Model.md'), 'utf8');
@@ -122,8 +122,13 @@ test.describe('phase3-f-static-guards', () => {
       expect(trustLower, marker).toContain(marker);
     }
     expect(trustLower).toContain('run ownership');
-    expect(trust.replace(/\s+/g, ' ')).toContain('Gate G3 is declared only by the independent auditor');
-    expect(trust).not.toContain('G3: DECLARED');
+    expect(trust.replace(/\s+/g, ' ')).toContain('Gate G3 was declared by the independent auditor');
+
+    const decision = readFileSync(
+      path.resolve(docs, 'audit', 'Notebook_Studio_Phase3F_Auditor_Decision.md'), 'utf8');
+    expect(decision).toContain('Gate G3: DECLARED');
+    expect(decision).toContain(sha);
+    expect(decision).toContain(blob);
 
     const handoff = readFileSync(
       path.resolve(docs, 'remediation', 'Notebook_Studio_Phase3_Handoff.md'), 'utf8');

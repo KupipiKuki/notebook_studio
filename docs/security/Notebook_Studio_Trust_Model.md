@@ -1,7 +1,9 @@
 # Notebook Studio — trust model (Phase 3 baseline on Phase 2)
 
-Status: **Phase 3 implemented through P3-F (static guards and documentation); P3-A/B/C/D/E
-approved by the independent auditor; P3-F and Gate G3 await the final independent audit**
+Status: **Phase 3 implemented through P3-F (static guards and documentation); P3-A/B/C/D/E and
+P3-F approved by the independent auditor; Gate G3 DECLARED by that independent audit
+(`docs/audit/Notebook_Studio_Phase3F_Auditor_Decision.md`, commit `7399ffe`) for the committed
+Chromium + Firefox (`file://` + loopback HTTP) matrix, with the scope limits in that decision.**
 (`docs/remediation/Notebook_Studio_Phase3_Implementation_Record.md`; branch `wp/phase1`, December 3,
 2026). Phase 2 remains the security baseline below (P2-B implemented; independent QA PASS;
 independent auditor decision recorded and Gate G2 declared for the committed Chromium + Firefox
@@ -194,5 +196,7 @@ Implemented and covered by the Phase 3 specs on Chromium + Firefox, `file://` + 
   the record identity is checked against the computed app hash.
 
 Real Pyodide/matplotlib and real sql.js remain outside the committed matrix (labeled doubles);
-WebKit and native OS pickers remain outside, as in Phase 2. Gate G3 is declared only by the
-independent auditor after P3-F verification.
+WebKit and native OS pickers remain outside, as in Phase 2. Gate G3 was declared by the independent
+auditor (`7399ffe`) for the committed Chromium + Firefox (`file://` + loopback HTTP) matrix; the
+scope limits in that decision (no heap/GC proof, no CPU/memory cap, no synchronous-JS interruption,
+no Python/SQL cancellation or hard timeout, real runtimes and WebKit outside) apply.

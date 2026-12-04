@@ -759,9 +759,11 @@ diff check clean.
 
 ## 6. Batch P3-F — static guards, documentation, final evidence package
 
-Status: **P3-F implemented; independent QA/QC and the final auditor decision (including G3) pending.**
-Binding addendum: `docs/remediation/Notebook_Studio_Phase3_Handoff.md` §17 (committed `007f7f0`).
-P3-A…E are approved by the independent auditor; this batch does not change the app.
+Status: **P3-F implemented; independent QA PASS; independent auditor decision APPROVE WITH FINDINGS
+and **Gate G3 DECLARED** (`7399ffe`) for the committed Chromium + Firefox matrix, with that decision's
+scope limits.** Binding addendum:
+`docs/remediation/Notebook_Studio_Phase3_Handoff.md` §17 (committed `007f7f0`). This batch does not
+change the app.
 
 ### 6.1 Scope
 
@@ -851,3 +853,20 @@ Post-remediation evidence (no app change; blob `511778be…`): static guards **6
 inline **167,058**; spec parse and `git diff --check` clean. The guard mutant checks (removed
 `disposeOutput`, `hasMarkdownSource`, runner marker; `.only`; fixed sleep; altered record identity)
 fail in a temporary repo copy, not the working tree.
+
+### 6.8 Gate G3 declaration (independent auditor)
+
+The independent auditor declared **Gate G3** for the committed Chromium + Firefox (`file://` +
+loopback HTTP) matrix in `docs/audit/Notebook_Studio_Phase3F_Auditor_Decision.md` (commit `7399ffe`),
+on the frozen app blob `511778be…`. The declaration covers the plan's §6 clause (rapid run/re-run,
+concurrent Python, tab switches, cell deletion, 50 render cycles; no misattribution, bounded retained
+detached listeners/instances/iframes; exact traces and retention checks). Its scope limits are
+authoritative: no heap/GC-level retention proof, no CPU/memory cap, no interruption of a synchronous
+JS loop, no Python/SQL cancellation or hard timeout, no per-notebook Python/SQL isolation, real
+Pyodide/matplotlib/sql.js and WebKit outside (labeled doubles), native pickers/CDN-denied operation
+outside; shared app-wide Python `__main__`/sql.js/JS state and stale side effects remain documented,
+switch-away-and-back is identity-based, and a late Pyodide loader success may still set the instance.
+
+The decision also records three informational P3-F findings (the historical `G3 remains undeclared`
+anchor, the `.slice()` behavioral scope, and the self-inclusive `test.only` caveat); all are test/docs
+residuals, not application defects. This record and the trust model now reflect the declaration.
