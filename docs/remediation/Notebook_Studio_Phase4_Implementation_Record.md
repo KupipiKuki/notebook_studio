@@ -532,7 +532,8 @@ exports, import, renderers, storage keys other than the one documented addition,
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P4-D (P4-C final) | `4991bdc5844e6858b0eb875545e517f6e01d699d` | `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D` | 227,227 | 5,668 | 5,669 |
-| P4-D candidate | `fffd580f19c28e1e768aceb97c3db26cb64663fd` | `AD2FA5692E5DEAA312531EF8DD59565797B4F7230875488FDA2C1BF5C7736D3D` | 237,826 | 5,939 | 5,940 |
+| P4-D candidate (QA-reviewed) | `fffd580f19c28e1e768aceb97c3db26cb64663fd` | `AD2FA5692E5DEAA312531EF8DD59565797B4F7230875488FDA2C1BF5C7736D3D` | 237,826 | 5,939 | 5,940 |
+| P4-D final (QA remediation) | `8fe4e8e4514c6712019001b5fae00ceb8d778ed2` | `3D2AF717CB5155D2450AD1B360C66F7D6CB1C755B5CCA8A6A69388376BDE88D2` | 238,242 | 5,945 | 5,946 |
 
 Negative-control app: the byte-exact P4-C file extracted from blob `4991bdc5…` to
 `%TEMP%\opencode\notebook-studio-pre-p4d.html` (`git hash-object --no-filters` verified).
@@ -566,10 +567,10 @@ BroadcastChannel probe is a labeled test-side peer, not an app hook.
 | P4-B regression | **28/28 passed** (ditto) |
 | P4-C regression | **16/16 passed** (ditto) |
 | Stability (`--repeat-each=5`, P4-D) | **120/120 passed** at `--workers=4` |
-| Full committed matrix | **624/624 passed** at `--workers=4` |
+| Full committed matrix | **624/624 passed** at `--workers=4` on the clean rerun (a first attempt was 603/624 with 21 Firefox font-CDN CORS console errors; no assertion executed) |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **624 tests in 16 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 194,628 chars; spec/probe parse OK; diff check clean) |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 195,044 chars; spec/probe parse OK; diff check clean) |
 
 ### 4.7 Residuals and limits (P4-D)
 
@@ -589,3 +590,31 @@ status. Probe on the P4-D candidate with the pinned Notepad Studio file (blob `5
 before → 4 after, content `console.log("BUS-PROBE");` exact, focus replay stayed 4, shared queue
 `[]`, sender `Queued for NOTEPAD (not yet acknowledged)`, probe exit 0. Recorded in the protocol
 document Addendum A.
+
+### 4.9 QA remediation (QA-P4D-01..06)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase4D_QAQC.md`, `806bf32`) returned **PASS WITH
+FINDINGS**.
+
+- **QA-P4D-01 (Medium, duplicate ack) — CLOSED:** the losing tab's scheduled confirm reached the
+  `processed` branch and re-acked after the winner. `confirmBusDelivery` now never acks in that
+  branch (the winner already did); a durable replay is re-acked only by the early processed path when
+  a queue entry still exists. Insertion was already at most once. S5-19 stress **80/80**; stability
+  **120/120**.
+- **QA-P4D-02 (Low, real ack shape) — CLOSED:** S5-22 asserts the app's actual ack keys
+  (`id,receiverApp,schemaVersion,timestamp,type`, no `targetApp`) and feeds that ack to the v1 guard,
+  which ignores it.
+- **QA-P4D-03 (Low, read-time pruning) — CLOSED:** S5-21 seeds an expired and a fresh foreign-target
+  entry; only the expired one is pruned on read (the app never handles the foreign target), which
+  distinguishes read-time pruning from the receive-time expiry check.
+- **QA-P4D-04 (Informational, docs) — CLOSED:** the protocol §2.1 notebook excerpt is labeled
+  condensed, and handoff Addendum E (also protocol Addendum B) documents the `claims` bucket.
+- **QA-P4D-05 (Informational, font noise) — NOTED:** Firefox `fonts.gstatic.com` CORS errors can fail
+  otherwise-green rows through `trackErrors`; clean reruns are recorded, and no timeout is counted as
+  a pass.
+- **QA-P4D-06 (Informational, coverage) — CLOSED:** S5-17 adds the `text → markdown` normalization and
+  the 10-item cap; S5-21 adds inbound-oversize rejection (removed, logged, no insert).
+
+Post-remediation evidence (final identity above): S5-19 stress **80/80**; matrix **24/24**; control
+**24/24 failed**; stability **120/120**; full matrix **624/624** on the clean rerun; rollback **2/2**;
+`--list` **624 in 16 files**; inline **195,044**; spec/probe parse and `git diff --check` clean.

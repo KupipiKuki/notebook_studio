@@ -5615,10 +5615,15 @@
     if (busInFlight[message.id]) return;
     const state = readBusState();
     if (state.processed[message.id]) {
-      // Already delivered by this origin: re-ack so a waiting sender settles,
-      // remove the stale queue entry, and never insert again.
+      // A replay (restart/focus) may still need to settle a waiting sender, but
+      // only when a durable queue entry still exists. A concurrent losing tab
+      // whose scheduled confirm lands after the winner's processed write must
+      // not emit a second ack: the winner already acked.
+      const queued = readTransferQueue().some(function(item) {
+        return item && item.id === message.id;
+      });
       removeTransferQueueEntry(message.id);
-      ackBusMessage(message);
+      if (queued) ackBusMessage(message);
       return;
     }
     const claimed = state.claims[message.id];
@@ -5646,7 +5651,8 @@
         writeBusState(state);
       }
       removeTransferQueueEntry(message.id);
-      ackBusMessage(message);
+      // Never ack here: this tab lost the race and the winner already acked.
+      // A durable replay is re-acked by the early processed path instead.
       return;
     }
     if (!state.claims[message.id] || state.claims[message.id].by !== BUS_TAB_ID) {

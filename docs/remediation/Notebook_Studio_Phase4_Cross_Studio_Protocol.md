@@ -34,6 +34,8 @@ Notebook Studio is the subject; its current (v1) app blob at the time of this co
 
 ### 2.1 Notebook Studio (subject, current v1) — `scripts/notebook-studio.html` L5378–L5453
 
+Condensed excerpt (comments and formatting omitted; the peers below are quoted verbatim):
+
 ```js
 const studioBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('gemini_studio_bus') : null;
 const TRANSFER_QUEUE_KEY = 'gemini_studio_transfer_queue_v1';
@@ -228,3 +230,10 @@ byte-for-byte, the shared queue entry was consumed, a focus replay inserted noth
 truthfully reported `Queued…` rather than claiming delivery because a v1 peer never acks. The peer
 file was read at the pinned commit and served from the same loopback origin; no peer file was
 modified.
+
+## Addendum B — v2 state buckets (2026-12-03)
+
+The handoff §3.4 names `{ processed, acks }`; the implemented `gemini_studio_bus_state_v2` value also
+carries a transient `claims` bucket (`{ by, at }` per id, pruned after 5 s) used by the claim/settle
+step. `processed` and `acks` expire after 7 days; the key is written lazily on the first
+receive/ack, never on boot.

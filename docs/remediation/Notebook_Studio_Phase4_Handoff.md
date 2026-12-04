@@ -740,3 +740,10 @@ The strengthened S5-15 also changes the **control classification** for P4-C: the
 now fails S5-13, S5-15 and S5-16 (S5-14 remains a verbatim-markdown lock), i.e. 12 failed / 4 passed
 across Chromium + Firefox and `file://` + HTTP. This is expected and desirable: the row is now a
 non-vacuous discriminator for the info-string normalizer rather than a canonical-language lock.
+
+## 21. Addendum E — v2 bus state bucket clarification (2026-12-03)
+
+The §3.4 state value is `{ processed: { id: { at, by } }, acks: { id: { at, by } },
+claims: { id: { at, by } } }`. `claims` is the transient claim bucket used by the claim/settle step
+(pruned after 5 s); `processed` and `acks` expire after 7 days. `gemini_studio_bus_state_v2` remains
+the only new storage key and is written lazily on the first receive/ack.

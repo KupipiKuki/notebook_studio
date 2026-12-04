@@ -207,6 +207,26 @@ for (const origin of ORIGINS) {
       const queue = await readQueue(page);
       expect(queue).toHaveLength(1);
       expect(queue[0]).toEqual(msg);
+
+      // text/missing/unknown transfers normalize to markdown (prose is never
+      // mislabelled Python). Drive the real language control, as in P4-C.
+      await page.evaluate(() => {
+        const sel = document.querySelectorAll('.notebook-cell .cell-lang-select')[1];
+        sel.add(new Option('text', 'text'));
+        sel.value = 'text';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await sendFirstCellToNotepad(page, 1);
+      await expect.poll(async () => (await probe(page)).sent.length, { timeout: 15000 })
+        .toBe(2);
+      expect((await probe(page)).sent[1].language).toBe('markdown');
+
+      // The queue keeps its documented 10-item cap; the oldest entry drops.
+      const firstId = msg.id;
+      for (let i = 0; i < 9; i++) await sendFirstCellToNotepad(page, 1);
+      const capped = await readQueue(page);
+      expect(capped).toHaveLength(10);
+      expect(capped.some((m) => m.id === firstId)).toBe(false);
       mon.expectNone();
     });
 
@@ -379,6 +399,54 @@ for (const origin of ORIGINS) {
         await expiredCtx.close();
       }
 
+      // Read-time pruning: a foreign-target expired entry is removed even
+      // though this app never handles it, while a fresh foreign entry stays.
+      const pruneCtx = await page.context().browser().newContext();
+      try {
+        const prune = await pruneCtx.newPage();
+        const monPrune = h.trackErrors(prune, origin);
+        const foreignExpired = v2Message('foreign-expired', 'x');
+        foreignExpired.targetApp = 'notepad';
+        foreignExpired.timestamp = Date.now() - TTL_MS - 1000;
+        foreignExpired.expiresAt = Date.now() - 1000;
+        const foreignFresh = v2Message('foreign-fresh', 'y');
+        foreignFresh.targetApp = 'notepad';
+        await h.seedStorage(prune, {
+          np_notebook_state: JSON.stringify(workspace([cell('m', 'javascript', 'return 0;')])),
+          gemini_studio_transfer_queue_v1: JSON.stringify([foreignExpired, foreignFresh]),
+        });
+        await prune.goto(appUrl, { timeout: 60000 });
+        await h.waitForApp(prune);
+        await expect.poll(() => h.cellCount(prune), { timeout: 10000 }).toBe(1);
+        const remaining = await readQueue(prune);
+        expect(remaining.map((m) => m.id)).toEqual(['foreign-fresh']);
+        monPrune.expectNone();
+      } finally {
+        await pruneCtx.close();
+      }
+
+      // An inbound oversized item is rejected (removed + logged), never
+      // inserted, without waiting for a sender-side validation.
+      const overCtx = await page.context().browser().newContext();
+      try {
+        const over = await overCtx.newPage();
+        const monOver = h.trackErrors(over, origin);
+        const oversized = v2Message('over-1', 'x'.repeat(100001));
+        await h.seedStorage(over, {
+          np_notebook_state: JSON.stringify(workspace([cell('m', 'javascript', 'return 0;')])),
+          gemini_studio_transfer_queue_v1: JSON.stringify([oversized]),
+        });
+        await over.goto(appUrl, { timeout: 60000 });
+        await h.waitForApp(over);
+        await expect.poll(() => h.cellCount(over), { timeout: 10000 }).toBe(1);
+        expect(await readQueue(over)).toEqual([]);
+        const logText = await over.locator('#errorLogList').textContent();
+        expect(logText).toContain('Rejected oversized transfer over-1');
+        monOver.expectNone();
+      } finally {
+        await overCtx.close();
+      }
+
       // Fresh processed record: same id is deduped (no insert), queue removed.
       const freshCtx = await page.context().browser().newContext();
       try {
@@ -442,7 +510,26 @@ for (const origin of ORIGINS) {
       await expect.poll(() => h.cellCount(page), { timeout: 15000 }).toBe(2);
       const state = await readState(page);
       expect(state.processed['v1-1']).toBeTruthy();
-      expect((await probe(page)).acks.filter((x) => x.id === 'v1-1')).toHaveLength(1);
+      const acks = (await probe(page)).acks.filter((x) => x.id === 'v1-1');
+      expect(acks).toHaveLength(1);
+      const realAck = acks[0];
+      expect(Object.keys(realAck).sort()).toEqual(
+        ['id', 'receiverApp', 'schemaVersion', 'timestamp', 'type']);
+      expect(realAck.type).toBe('ack');
+      expect(realAck.schemaVersion).toBe(2);
+      // The app's real ack has no targetApp, so a v1 receiver's guard ignores
+      // it instead of inserting a phantom document.
+      expect(realAck.targetApp).toBeUndefined();
+      const ackInserted = await page.evaluate((ack) => {
+        const inserted = [];
+        function v1Receive(payload) {
+          if (!payload || payload.targetApp !== 'notepad') return;
+          inserted.push(payload);
+        }
+        v1Receive(ack);
+        return inserted.length;
+      }, realAck);
+      expect(ackInserted).toBe(0);
       expect(await readQueue(page)).toEqual([]);
 
       // A v2 outbound message is accepted by the pinned v1 receiver's exact
