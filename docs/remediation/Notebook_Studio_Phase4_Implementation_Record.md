@@ -234,8 +234,8 @@ the additive S5-08b mid-run snapshot row.
 
 | Row | Assertion |
 | --- | --- |
-| S5-07 | Mixed export validates with zero errors; markdown cells have no outputs/execution_count; code cells do; five invalid fixtures (nbformat 3/4.5, bogus cell_type, markdown with outputs, non-array outputs) are rejected. |
-| S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV and HTML preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
+| S5-07 | Mixed export validates with zero errors; markdown cells have no outputs/execution_count; code cells do; invalid fixtures (nbformat 3/4.5/missing, bogus cell_type, markdown with outputs, code missing outputs, outputs object, bad output_type, missing language_info.name, inherited-key extras) are rejected. |
+| S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV, and HTML **and CSS** preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
 | S5-08b | A pending run exports `execution_count: null` and `outputs: []` (never a stale count). |
 | S5-09 | Mixed notebook omits language_info/kernelspec and declares polyglot/languages/per-cell language/cellId; Python-only, JS-only and markdown-only metadata are honest. |
 | S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; fractional code counts and markdown counts import as null; a legacy `.nb` with a fractional count also normalizes to null in JSON and `.ipynb`; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
@@ -316,3 +316,25 @@ The QA closure found two new low test/edge residuals and one informational item.
 
 Post-residual evidence (final identity below): matrix **28/28**; control **28/28 failed**; stability
 **140/140**; full matrix **584/584**; rollback **2/2**; `--list` **584 in 14 files**; inline **182,734**.
+
+### 2.12 Auditor remediation (AUD-P4B-01..04)
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase4B_Auditor_Decision.md`, `8167247`)
+returned **P4-B PASS** with non-blocking findings.
+
+- **AUD-P4B-01 (Low, coverage) — CLOSED:** S5-08 now runs and validates a CSS cell as well as an HTML
+  cell; both must produce the explicit `HTML/CSS preview omitted…` note, so a CSS-only branch drop is
+  caught.
+- **AUD-P4B-02 (Informational, failed-run count) — NOTED:** after a committed run and a later failed
+  run, `.ipynb` exports the previous `execution_count` with the error text; schema-valid, and the
+  documented P4-A AUD-P4A-03 semantics remain for P4-E.
+- **AUD-P4B-03 (Informational, negative-set breadth) — CLOSED:** S5-07 now also rejects a missing
+  `nbformat`, a code cell without `outputs`, a bad `output_type`, and a `language_info` missing
+  `name`, in addition to the inherited-key fixtures. The helper was already independently
+  non-vacuous.
+- **AUD-P4B-04 (Informational, comparative round trip) — NOTED:** S5-11 compares exports; the normal
+  output mapping is independently asserted by S5-08.
+
+Post-auditor evidence (application unchanged, blob `6b8e5258…`): matrix **28/28**; control **28/28
+failed**; full matrix **584/584** at `--workers=4`; stability **140/140** at `--workers=4`; rollback
+**2/2**; `--list` **584 in 14 files**; inline **182,734**.

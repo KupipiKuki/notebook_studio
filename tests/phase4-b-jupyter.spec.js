@@ -162,10 +162,18 @@ for (const origin of ORIGINS) {
         { ...doc, cells: [{ cell_type: 'markdown', metadata: {}, source: '# x', outputs: [] }] },
         { ...doc, cells: [{ cell_type: 'code', metadata: {}, source: '', outputs: {},
           execution_count: null }] },
+        { ...doc, cells: [{ cell_type: 'code', metadata: {}, source: '',
+          execution_count: null }] },
+        { ...doc, cells: [{ cell_type: 'code', metadata: {}, source: '', execution_count: null,
+          outputs: [{ output_type: 'bogus', data: {}, metadata: {} }] }] },
+        { ...doc, metadata: { language_info: { version: '3.12' } } },
         { ...doc, toString: 'inherited-key-probe' },
         { ...doc, cells: [{ cell_type: 'markdown', metadata: {}, source: '# x',
           toString: 'inherited-key-probe' }] },
       ];
+      const noNbformat = { ...doc };
+      delete noNbformat.nbformat;
+      bad.push(noNbformat);
       for (const candidate of bad) {
         expect(validateNbformat(candidate).length).toBeGreaterThan(0);
       }
@@ -184,13 +192,15 @@ for (const origin of ORIGINS) {
         cell('py', 'python', "import matplotlib.pyplot as plt\nplt.plot([1, 2])\nprint('PY-OUT')"),
         cell('sq', 'sql', 'SELECT * FROM t;'),
         cell('ht', 'html', '<b>preview</b>'),
+        cell('cs', 'css', '.p4b { color: rgb(1, 2, 3); }'),
       ]));
 
-      for (let i = 0; i < 4; i++) await runAndWait(page, i);
+      for (let i = 0; i < 5; i++) await runAndWait(page, i);
       expect(await cellPrompt(page, 0).textContent()).toBe('[1]');
       expect(await cellPrompt(page, 1).textContent()).toBe('[2]');
       expect(await cellPrompt(page, 2).textContent()).toBe('[3]');
       expect(await cellPrompt(page, 3).textContent()).toBe('[4]');
+      expect(await cellPrompt(page, 4).textContent()).toBe('[5]');
 
       const doc = JSON.parse((await exportIpynb(page)).bytes);
       expect(validateNbformat(doc)).toEqual([]);
@@ -212,6 +222,10 @@ for (const origin of ORIGINS) {
 
       const html = flattenOutputs(doc.cells[3].outputs);
       expect(html).toContainEqual({ kind: 'text',
+        text: 'HTML/CSS preview omitted from .ipynb export (not portable)' });
+
+      const css = flattenOutputs(doc.cells[4].outputs);
+      expect(css).toContainEqual({ kind: 'text',
         text: 'HTML/CSS preview omitted from .ipynb export (not portable)' });
 
       const bytes = JSON.stringify(doc);
