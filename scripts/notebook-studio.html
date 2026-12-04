@@ -5375,17 +5375,50 @@
   };
 
   // --------------------------------------------------------------------------
-  // Stage 4.2: Cross-Studio BroadcastChannel & Transfer Queue (gemini_studio_bus)
+  // --------------------------------------------------------------------------
+  // Stage 4.2 / Phase 4 P4-D (N10): versioned cross-studio bus (v2).
+  //
+  // The channel, queue key and JSON-array queue shape are frozen so the
+  // released v1 peers keep interoperating (see
+  // docs/remediation/Notebook_Studio_Phase4_Cross_Studio_Protocol.md). v2 adds
+  // a schema version, sender identity, size/expiry metadata, acknowledgement-
+  // gated status truthfulness, and a durable at-most-once claim/processed set
+  // in one new private key. A v1 peer is a valid receiver whose delivery stays
+  // unacknowledged; a v1 message is normalized and deduped like a v2 one.
   // --------------------------------------------------------------------------
   const studioBus = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('gemini_studio_bus') : null;
   const TRANSFER_QUEUE_KEY = 'gemini_studio_transfer_queue_v1';
+  const BUS_STATE_KEY = 'gemini_studio_bus_state_v2';
   const STUDIO_APP = 'notebook';
+  const BUS_SCHEMA_VERSION = 2;
+  const BUS_MAX_CONTENT_CHARS = 100000;
+  const BUS_MESSAGE_TTL_MS = 600000;      // 10 min undelivered
+  const BUS_PROCESSED_TTL_MS = 604800000; // 7 days
+  const BUS_ACK_TIMEOUT_MS = 3000;
+  const BUS_CLAIM_SETTLE_MS = 60;
+  const BUS_CLAIM_STALE_MS = 5000;        // a crashed claim can be retried
+  const BUS_QUEUE_LIMIT = 10;
+  const BUS_TAB_ID = uid();
+  const pendingBusAcks = {};
+  const busInFlight = {};
 
   function readTransferQueue() {
     try {
       const raw = localStorage.getItem(TRANSFER_QUEUE_KEY);
       const list = raw ? JSON.parse(raw) : [];
-      return Array.isArray(list) ? list : [];
+      if (!Array.isArray(list)) return [];
+      const now = Date.now();
+      // Expired v2 entries are not delivered; v1 entries have no expiresAt.
+      const filtered = list.filter(function(item) {
+        if (!item || typeof item !== 'object') return false;
+        return !(typeof item.expiresAt === 'number' && isFinite(item.expiresAt) &&
+          item.expiresAt <= now);
+      });
+      if (filtered.length !== list.length) {
+        // Prune on read so an expired item cannot be replayed on the next focus.
+        try { localStorage.setItem(TRANSFER_QUEUE_KEY, JSON.stringify(filtered)); } catch (e) {}
+      }
+      return filtered;
     } catch (e) {
       return [];
     }
@@ -5393,26 +5426,255 @@
 
   function writeTransferQueue(list) {
     try {
-      localStorage.setItem(TRANSFER_QUEUE_KEY, JSON.stringify(list.slice(-10)));
+      localStorage.setItem(TRANSFER_QUEUE_KEY, JSON.stringify(list.slice(-BUS_QUEUE_LIMIT)));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function removeTransferQueueEntry(id) {
+    return writeTransferQueue(readTransferQueue().filter(function(item) {
+      return item && item.id !== id;
+    }));
+  }
+
+  function readBusState() {
+    const state = { processed: {}, acks: {}, claims: {} };
+    try {
+      const raw = localStorage.getItem(BUS_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          ['processed', 'acks', 'claims'].forEach(function(bucket) {
+            if (parsed[bucket] && typeof parsed[bucket] === 'object' &&
+                !Array.isArray(parsed[bucket])) {
+              state[bucket] = parsed[bucket];
+            }
+          });
+        }
+      }
     } catch (e) {}
+    pruneBusState(state, Date.now());
+    return state;
+  }
+
+  function pruneBusState(state, now) {
+    ['processed', 'acks'].forEach(function(bucket) {
+      Object.keys(state[bucket]).forEach(function(id) {
+        const rec = state[bucket][id];
+        if (!rec || typeof rec.at !== 'number' || !isFinite(rec.at) ||
+            now - rec.at > BUS_PROCESSED_TTL_MS) {
+          delete state[bucket][id];
+        }
+      });
+    });
+    Object.keys(state.claims).forEach(function(id) {
+      const rec = state.claims[id];
+      if (!rec || typeof rec.at !== 'number' || !isFinite(rec.at) ||
+          now - rec.at > BUS_CLAIM_STALE_MS) {
+        delete state.claims[id];
+      }
+    });
+  }
+
+  function writeBusState(state) {
+    pruneBusState(state, Date.now());
+    try {
+      localStorage.setItem(BUS_STATE_KEY, JSON.stringify(state));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Transfers are prose by default: text/missing/unknown must never be
+  // mislabelled Python (the import path keeps its own python default).
+  function normalizeBusLanguage(raw) {
+    const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (v === 'md' || v === 'markdown') return 'markdown';
+    if (v === 'py' || v === 'python3' || v === 'python') return 'python';
+    if (v === 'js' || v === 'node' || v === 'nodejs' || v === 'javascript') return 'javascript';
+    if (v === 'yml' || v === 'yaml') return 'yaml';
+    if (v === 'html' || v === 'css' || v === 'json' || v === 'sql') return v;
+    return 'markdown';
+  }
+
+  function buildBusTransfer(targetApp, payload) {
+    if (typeof targetApp !== 'string' || !targetApp) return { error: 'no target Studio' };
+    const content = typeof payload.content === 'string' ? payload.content : null;
+    if (content === null) return { error: 'content is not text' };
+    if (content.length > BUS_MAX_CONTENT_CHARS) {
+      return { error: 'content is ' + content.length + ' characters (limit ' +
+        BUS_MAX_CONTENT_CHARS + ')' };
+    }
+    const timestamp = Date.now();
+    return { message: {
+      schemaVersion: BUS_SCHEMA_VERSION,
+      id: uid(),
+      senderApp: STUDIO_APP,
+      targetApp: targetApp,
+      title: (typeof payload.title === 'string' && payload.title) ? payload.title : 'Untitled',
+      language: normalizeBusLanguage(payload.language),
+      content: content,
+      contentLength: content.length,
+      timestamp: timestamp,
+      expiresAt: timestamp + BUS_MESSAGE_TTL_MS,
+      ackRequested: true
+    } };
+  }
+
+  function settleBusAck(id) {
+    const pending = pendingBusAcks[id];
+    if (!pending) return;
+    delete pendingBusAcks[id];
+    showToast('Delivered to ' + String(pending.target).toUpperCase());
+  }
+
+  function handleBusAck(payload) {
+    if (!payload || payload.type !== 'ack') return;
+    if (typeof payload.id !== 'string' || !payload.id) return;
+    settleBusAck(payload.id);
   }
 
   function sendToStudio(targetApp, payload) {
-    const message = {
-      id: uid(),
-      targetApp: targetApp,
-      title: payload.title,
-      language: payload.language || 'python',
-      content: payload.content,
-      timestamp: Date.now()
-    };
+    const built = buildBusTransfer(targetApp, payload || {});
+    if (built.error) {
+      showToast('Transfer failed: ' + built.error);
+      logError('Studio Bus', 'Transfer failed: ' + built.error, '');
+      return;
+    }
+    const message = built.message;
     const queue = readTransferQueue();
     queue.push(message);
-    writeTransferQueue(queue);
+    if (!writeTransferQueue(queue)) {
+      showToast('Transfer failed: browser storage is unavailable');
+      logError('Studio Bus', 'Transfer queue write failed', '');
+      return;
+    }
     if (studioBus) {
       try { studioBus.postMessage(message); } catch (e) {}
     }
-    showToast('Sent "' + message.title + '" to ' + targetApp.toUpperCase() + ' Studio!');
+    pendingBusAcks[message.id] = { target: targetApp };
+    showToast('Sending \u2026');
+    setTimeout(function() {
+      if (!pendingBusAcks[message.id]) return;
+      // A live ack may have been missed; the durable record is authoritative.
+      if (readBusState().acks[message.id]) {
+        settleBusAck(message.id);
+        return;
+      }
+      delete pendingBusAcks[message.id];
+      showToast('Queued for ' + targetApp.toUpperCase() + ' (not yet acknowledged)');
+    }, BUS_ACK_TIMEOUT_MS);
+  }
+
+  function normalizeIncomingBus(payload) {
+    if (typeof payload.id !== 'string' || !payload.id) return { error: 'missing id' };
+    if (typeof payload.content !== 'string') return { error: 'content is not text' };
+    const timestamp = (typeof payload.timestamp === 'number' && isFinite(payload.timestamp))
+      ? payload.timestamp : Date.now();
+    const expiresAt = (typeof payload.expiresAt === 'number' && isFinite(payload.expiresAt))
+      ? payload.expiresAt : timestamp + BUS_MESSAGE_TTL_MS;
+    return { message: {
+      schemaVersion: BUS_SCHEMA_VERSION,
+      id: payload.id,
+      senderApp: (typeof payload.senderApp === 'string' && payload.senderApp)
+        ? payload.senderApp : 'legacy',
+      targetApp: STUDIO_APP,
+      title: (typeof payload.title === 'string' && payload.title)
+        ? payload.title : 'Untitled',
+      language: normalizeBusLanguage(payload.language),
+      content: payload.content,
+      timestamp: timestamp,
+      expiresAt: expiresAt
+    } };
+  }
+
+  function ackBusMessage(message) {
+    const state = readBusState();
+    state.acks[message.id] = { at: Date.now(), by: BUS_TAB_ID };
+    writeBusState(state);
+    if (studioBus) {
+      try {
+        studioBus.postMessage({
+          schemaVersion: BUS_SCHEMA_VERSION,
+          type: 'ack',
+          id: message.id,
+          receiverApp: STUDIO_APP,
+          timestamp: Date.now()
+        });
+      } catch (e) {}
+    }
+  }
+
+  function deliverBusMessage(message) {
+    // One confirmation per id per tab: boot and a focus replay can both see the
+    // same queued item before the first settle completes. The processed check
+    // already prevents a second insert; this also prevents a second ack.
+    if (busInFlight[message.id]) return;
+    const state = readBusState();
+    if (state.processed[message.id]) {
+      // Already delivered by this origin: re-ack so a waiting sender settles,
+      // remove the stale queue entry, and never insert again.
+      removeTransferQueueEntry(message.id);
+      ackBusMessage(message);
+      return;
+    }
+    const claimed = state.claims[message.id];
+    if (claimed && claimed.by !== BUS_TAB_ID) return; // another tab owns it
+    state.claims[message.id] = { by: BUS_TAB_ID, at: Date.now() };
+    if (!writeBusState(state)) {
+      logError('Studio Bus', 'Could not persist the delivery claim for ' + message.id, '');
+      return;
+    }
+    busInFlight[message.id] = true;
+    // Let a competing tab's claim land before re-reading the single winner.
+    setTimeout(function() {
+      delete busInFlight[message.id];
+      confirmBusDelivery(message);
+    }, BUS_CLAIM_SETTLE_MS);
+  }
+
+  function confirmBusDelivery(message) {
+    // Recovery mode cannot persist a delivery, so it must not consume it.
+    if (recoveryInfo) return;
+    const state = readBusState();
+    if (state.processed[message.id]) {
+      if (state.claims[message.id] && state.claims[message.id].by === BUS_TAB_ID) {
+        delete state.claims[message.id];
+        writeBusState(state);
+      }
+      removeTransferQueueEntry(message.id);
+      ackBusMessage(message);
+      return;
+    }
+    if (!state.claims[message.id] || state.claims[message.id].by !== BUS_TAB_ID) {
+      return; // lost the claim race; the winner inserts
+    }
+    const nb = getActiveNotebook();
+    if (!nb) {
+      delete state.claims[message.id];
+      writeBusState(state);
+      return; // retry later; nothing is marked, acked or removed
+    }
+    // Structural insert: snapshot live editors first (existing rule).
+    syncActiveEditorsToModel();
+    const cell = createCell(message.language, message.content,
+      message.language === 'markdown' ? 'markdown' : 'code');
+    nb.cells.push(cell);
+    recordChange();
+    renderCells();
+    const inst = cellInstances.get(cell.id);
+    if (inst && inst.card && inst.card.scrollIntoView) {
+      inst.card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    state.processed[message.id] = { at: Date.now(), by: BUS_TAB_ID };
+    delete state.claims[message.id];
+    writeBusState(state);
+    removeTransferQueueEntry(message.id);
+    ackBusMessage(message);
+    showToast('Imported "' + (message.title || 'Untitled') + '" from Studio Bus');
   }
 
   function sendCellToNotepad(cell, cm) {
@@ -5421,30 +5683,39 @@
   }
 
   function handleIncomingTransfer(payload) {
-    if (!payload || payload.targetApp !== STUDIO_APP) return;
-    const queue = readTransferQueue().filter(function(item) { return item.id !== payload.id; });
-    writeTransferQueue(queue);
-    const nb = getActiveNotebook();
-    if (!nb) return;
-    // Structural operation that rebuilds the DOM: sync live editors first
-    // so an in-progress edit is not discarded by the rebuild below.
-    syncActiveEditorsToModel();
-    const lang = payload.language || 'python';
-    const newCell = createCell(lang, payload.content || '', lang === 'markdown' ? 'markdown' : 'code');
-    nb.cells.push(newCell);
-    recordChange();
-    renderCells();
-    const inst = cellInstances.get(newCell.id);
-    if (inst && inst.card && inst.card.scrollIntoView) {
-      inst.card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    if (payload.type === 'ack') {
+      handleBusAck(payload);
+      return;
     }
-    showToast('Imported "' + (payload.title || 'Untitled') + '" from Studio Bus');
+    if (payload.targetApp !== STUDIO_APP) return;
+    // Recovery mode has a mutable in-memory workspace but cannot persist it;
+    // leaving the item queued lets a later retry deliver exactly once.
+    if (recoveryInfo) return;
+    const normalized = normalizeIncomingBus(payload);
+    if (normalized.error) {
+      logError('Studio Bus', 'Ignored transfer: ' + normalized.error, '');
+      return;
+    }
+    const message = normalized.message;
+    if (message.expiresAt <= Date.now()) {
+      removeTransferQueueEntry(message.id);
+      return;
+    }
+    if (message.content.length > BUS_MAX_CONTENT_CHARS) {
+      removeTransferQueueEntry(message.id);
+      logError('Studio Bus', 'Rejected oversized transfer ' + message.id, '');
+      return;
+    }
+    deliverBusMessage(message);
   }
 
   function checkPendingTransfers() {
     readTransferQueue()
-      .filter(function(item) { return item.targetApp === STUDIO_APP; })
-      .forEach(handleIncomingTransfer);
+      .filter(function(item) {
+        return item && item.targetApp === STUDIO_APP && item.type !== 'ack';
+      })
+      .forEach(function(item) { handleIncomingTransfer(item); });
   }
 
   if (studioBus) {

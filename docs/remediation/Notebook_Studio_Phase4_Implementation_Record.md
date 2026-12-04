@@ -471,3 +471,121 @@ Post-auditor evidence (application unchanged, blob `4991bdc5…`): S5-15 targete
 **16/16**; control **12 failed / 4 passed** (unchanged classification); stability **80/80**; full
 matrix **600/600** at `--workers=4`; rollback **2/2**; `--list` **600 in 15 files**; inline
 **184,029**; spec parse and `git diff --check` clean.
+
+## 4. Batch P4-D — Studio Bus v2 and at-most-once delivery (N10)
+
+Status: **P4-D implemented; independent QA/QC and auditor decision pending.** Baseline: P4-C final
+app blob `4991bdc5…` (commit `9fd51c4`), with the pinned cross-studio comparison committed as
+`49d24ec` (`docs/remediation/Notebook_Studio_Phase4_Cross_Studio_Protocol.md`) before any P4-D code.
+Gate G4 remains undeclared.
+
+### 4.1 Scope
+
+Plan §7 bullets 5–7: a versioned Studio Bus payload (schema, unique id, sender/receiver, language
+normalization, size limit, acknowledgement, de-duplication, expiry), truthful delivery status,
+reconciliation with the released v1 peers, and the pinned protocol comparison. Rows S5-17…S5-22 per
+handoff §8. No P4-E/P4-F behavior is claimed.
+
+### 4.2 Change register (`scripts/notebook-studio.html`, bus section only)
+
+| Area | Change |
+| --- | --- |
+| Constants | `BUS_SCHEMA_VERSION = 2`, `BUS_STATE_KEY = 'gemini_studio_bus_state_v2'` (the only new storage key), 100,000-char content limit, 10-min message TTL, 7-day processed/ack TTL, 3 s ack timeout, 60 ms claim settle, 5 s stale-claim retry, 10-item queue cap. `TRANSFER_QUEUE_KEY` and the channel are unchanged. |
+| `readTransferQueue` / `writeTransferQueue` | Keep the JSON-array shape and the 10-item cap; expired `expiresAt` entries are filtered and pruned on read, and writes prune too. v1 entries (no `expiresAt`) are untouched. |
+| `readBusState` / `writeBusState` / `pruneBusState` | New private key holding `{ processed, acks, claims }`; processed/ack records expire after 7 days, stale claims after 5 s. Written lazily on the first receive/ack. |
+| `normalizeBusLanguage` | Transfers: `md/markdown → markdown`, `py/python3/python → python`, `js/node/nodejs → javascript`, `yml → yaml`, `html/css/json/sql` pass, and text/missing/unknown → `markdown` (prose is never mislabelled Python). Import keeps its own Python default. |
+| `buildBusTransfer` / `sendToStudio` | Validate target/content/length before any write; build `{schemaVersion,id,senderApp,targetApp,title,language,content,contentLength,timestamp,expiresAt,ackRequested}`; queue, broadcast, show `Sending …`, and arm the ack watch. Over-limit or a failed queue write is an explicit error with no broadcast. |
+| Ack watch / `handleBusAck` | `Delivered to <TARGET>` only after a live or durable ack; otherwise after 3 s the truthful `Queued for <TARGET> (not yet acknowledged)`. |
+| `handleIncomingTransfer` | Ignores acks as transfers, requires `targetApp === 'notebook'`, normalizes v1 messages (missing `schemaVersion`, `timestamp`/`expiresAt` defaults), drops expired/oversized items, and leaves the item queued in recovery mode. |
+| `deliverBusMessage` / `confirmBusDelivery` | Durable claim → 60 ms settle → confirm the claim → insert one cell → mark processed → remove the queue entry → ack. A processed id is re-acked and removed without inserting. One in-tab in-flight guard prevents a boot+focus double ack. A missing notebook releases the claim and retries later. |
+| `ackBusMessage` | Writes `acks[id]` durably and broadcasts `{schemaVersion:2,type:'ack',id,receiverApp,timestamp}`; the ack has no `targetApp`, so every v1 receiver's guard ignores it. |
+
+No change to run generations/commit gate, the Pyodide queue, run-all, teardown, SQL scope/timeouts,
+exports, import, renderers, storage keys other than the one documented addition, or
+`np_notebook_state.schemaVersion` (stays 1). No output persistence.
+
+### 4.3 Behavior notes
+
+- **At most once per origin**: the durable `processed` set and the claim settle are the authority; a
+  duplicate broadcast, a focus replay, or a restart cannot insert the same id again. The claim is a
+  best-effort single-winner protocol over localStorage (no CAS) and is guaranteed only within one
+  origin/browser profile; this is documented, not implied.
+- **Truthful status**: a queue write or broadcast is never "Delivered". A v1 peer that never acks is a
+  valid receiver and the sender stays `Queued…`.
+- **Legacy acceptance**: a message with no `schemaVersion` is normalized and deduped like a v2 one; a
+  v2 message is accepted by a v1 receiver because the six legacy fields remain and unknown fields are
+  ignored (pinned peer excerpts in the protocol document).
+- **Recovery mode**: the app has an in-memory workspace but cannot persist it, so a transfer is left
+  queued (not claimed, acked, processed or removed) and retries after recovery is resolved. This is
+  the S5-20 forced-failure path.
+- **Oversized inbound**: a message over 100,000 chars is removed from the queue, logged, and never
+  inserted; the outbound contract is the primary size gate.
+- **Same-origin scope**: channel, queue and state are per origin; cross-app delivery requires a shared
+  origin (loopback HTTP). `file://` documents are opaque origins in the tested Chromium, so the
+  single-app store works but cross-file delivery is not guaranteed. Cross-browser profiles are out of
+  scope.
+- **Ack trust**: delivery status is only as truthful as the same-origin receiver that acks; the bus is
+  a same-origin integration surface, not an authenticated channel.
+
+### 4.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P4-D (P4-C final) | `4991bdc5844e6858b0eb875545e517f6e01d699d` | `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D` | 227,227 | 5,668 | 5,669 |
+| P4-D candidate | `fffd580f19c28e1e768aceb97c3db26cb64663fd` | `AD2FA5692E5DEAA312531EF8DD59565797B4F7230875488FDA2C1BF5C7736D3D` | 237,826 | 5,939 | 5,940 |
+
+Negative-control app: the byte-exact P4-C file extracted from blob `4991bdc5…` to
+`%TEMP%\opencode\notebook-studio-pre-p4d.html` (`git hash-object --no-filters` verified).
+
+### 4.5 Tests added (`tests/phase4-d-studio-bus.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, `trackErrors(...).expectNone()`, no
+`.skip`/`.only`, no fixed sleeps (the 3 s ack timeout is a real contract wait via `expect.poll`). The
+BroadcastChannel probe is a labeled test-side peer, not an app hook.
+
+| Row | Assertion |
+| --- | --- |
+| S5-17 | The broadcast has exactly the v2 fields (unique id, `senderApp: notebook`, target, normalized language, title, content, `contentLength`, timestamp, `expiresAt = timestamp + 10 min`, `ackRequested: true`); the queue holds the same object; a 100,001-char cell fails explicitly with no queue write and no broadcast. |
+| S5-18 | Immediately after send the status is `Sending …` and never `Delivered`; an ack for that id gives `Delivered to NOTEPAD`; a send with no ack gives `Queued for NOTEPAD (not yet acknowledged)` after 3 s and stays queued. |
+| S5-19 | One injected v2 message with two notebook tabs open inserts exactly one cell in the persisted workspace, one processed record, one ack, and an empty queue; focus replay in both tabs inserts nothing. |
+| S5-20 | In recovery mode the item stays queued, unacked and unprocessed with no insert; resolving recovery through the real palette action and focusing retries and delivers exactly once. |
+| S5-21 | A queued message delivers on boot; the same id replayed after a restart is deduped/removed/re-acked without an insert; an expired item is dropped on read; a fresh processed record blocks delivery, and a record past the 7-day TTL no longer does. |
+| S5-22 | A v1-shaped message is normalized, delivered once and acked; a v2 outbound message is accepted by the pinned v1 receiver handler shape (one insertion, fields preserved) and the ack is ignored by the v1 `targetApp` guard; the channel and queue key are unchanged. |
+
+### 4.6 Evidence (P4-D)
+
+| Check | Result |
+| --- | --- |
+| P4-D matrix, Chromium + Firefox, file + http | **24/24 passed** (12 Chromium, 12 Firefox; 12 file, 12 http) |
+| Negative control, byte-exact P4-C app | **24/24 failed** (all six rows on all four combinations; the strongest control in Phase 4) |
+| P1 import + persistence regression | **232/232 passed** (the full matrix re-ran them on the final build) |
+| P2-A regression | **82/82 passed** (ditto) |
+| P2-B isolation regression | **66/66 passed** (ditto) |
+| P3-F static guards | **6/6 passed** (ditto) |
+| P4-A regression | **36/36 passed** (ditto) |
+| P4-B regression | **28/28 passed** (ditto) |
+| P4-C regression | **16/16 passed** (ditto) |
+| Stability (`--repeat-each=5`, P4-D) | **120/120 passed** at `--workers=4` |
+| Full committed matrix | **624/624 passed** at `--workers=4` |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **624 tests in 16 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 194,628 chars; spec/probe parse OK; diff check clean) |
+
+### 4.7 Residuals and limits (P4-D)
+
+- The claim/settle single-winner protocol is best-effort over localStorage (no atomic CAS); the
+  durable processed set makes duplicates extremely unlikely but cannot be a distributed guarantee.
+  Scope is one origin/browser profile.
+- A v1 peer is a valid receiver but cannot ack; its deliveries are intentionally shown as queued.
+- Inbound messages over the size limit are dropped (logged) rather than delivered.
+- The ack status is only as truthful as the same-origin peer that sends it.
+- The real v1↔v2 browser probe result is recorded in the protocol document addendum (see §4.8).
+
+### 4.8 Cross-studio live probe
+
+`tests/tools/bus-peer-probe.mjs` serves the notebook app and a pinned peer app from one loopback
+origin, sends one notebook cell, and asserts exactly one document plus the unacknowledged sender
+status. Probe on the P4-D candidate with the pinned Notepad Studio file (blob `5c30b632…`): 3 tabs
+before → 4 after, content `console.log("BUS-PROBE");` exact, focus replay stayed 4, shared queue
+`[]`, sender `Queued for NOTEPAD (not yet acknowledged)`, probe exit 0. Recorded in the protocol
+document Addendum A.

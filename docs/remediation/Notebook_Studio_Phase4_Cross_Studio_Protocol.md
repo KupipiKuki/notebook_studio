@@ -196,3 +196,35 @@ window.addEventListener('focus', checkPendingTransfers);
 Any future message-shape change must be additive or coordinated in all three repositories. The
 channel name, queue key, and JSON-array queue shape are frozen for Phase 4 and must not change without
 a coordinated peer release.
+
+## Addendum A — live v1 peer probe (2026-12-03)
+
+Executed against the P4-D candidate (app blob `fffd580f19c28e1e768aceb97c3db26cb64663fd`) and the
+pinned Notepad Studio file at `%TEMP%\opencode\p4d-protocol\notepad-studio-pinned.html` (blob
+`5c30b632…`):
+
+```text
+node tests/tools/bus-peer-probe.mjs scripts/notebook-studio.html C:\Users\jmc53\AppData\Local\Temp\opencode\p4d-protocol\notepad-studio-pinned.html notepad
+```
+
+Observed (probe exit 0):
+
+```json
+{
+  "peerTarget": "notepad",
+  "tabsBefore": 3,
+  "tabsAfter": 4,
+  "activeTitle": "⚡javascript_cell.txt✕",
+  "content": "console.log(\"BUS-PROBE\");",
+  "senderStatus": "Queued for NOTEPAD (not yet acknowledged)",
+  "tabsAfterFocus": 4,
+  "queueAfterDelivery": "[]",
+  "passed": true
+}
+```
+
+This confirms the v2 sender delivered one document to the real v1 peer, the content survived
+byte-for-byte, the shared queue entry was consumed, a focus replay inserted nothing, and the v2 sender
+truthfully reported `Queued…` rather than claiming delivery because a v1 peer never acks. The peer
+file was read at the pinned commit and served from the same loopback origin; no peer file was
+modified.
