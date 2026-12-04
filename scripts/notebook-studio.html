@@ -4479,17 +4479,53 @@
     // Snapshot: synchronize the live editor into the model before exporting.
     syncActiveEditorsToModel();
     const nb = getActiveNotebook();
-    let md = '# ' + nb.name + '\n\n';
-    nb.cells.forEach(function(c) {
-      if (c.type === 'markdown') {
-        md += c.content + '\n\n';
-      } else {
-        md += String.fromCharCode(96,96,96) + c.language + '\n' + c.content + '\n' + String.fromCharCode(96,96,96) + '\n\n';
-      }
-    });
-    downloadFile(md, nb.name.replace(/\.[^/.]+$/, '') + '.md', 'text/markdown');
+    downloadFile(exportMarkdownDocument(nb),
+      nb.name.replace(/\.[^/.]+$/, '') + '.md', 'text/markdown');
     showToast('Exported Markdown');
   };
+
+  // --------------------------------------------------------------------------
+  // Phase 4 (N13): adaptive Markdown export.
+  //
+  // The fence is one backtick longer than the longest backtick run in the
+  // cell, so code containing ``` (or longer runs) stays one exact fenced
+  // block. Markdown cells are emitted verbatim; .md import is unchanged (a
+  // documented lossy interchange format).
+  // --------------------------------------------------------------------------
+  function longestBacktickRun(content) {
+    const matches = String(content || '').match(
+      new RegExp(String.fromCharCode(96) + '+', 'g'));
+    let longest = 0;
+    if (matches) {
+      matches.forEach(function(run) {
+        if (run.length > longest) longest = run.length;
+      });
+    }
+    return longest;
+  }
+
+  function chooseMarkdownFence(content) {
+    return String.fromCharCode(96).repeat(Math.max(3, longestBacktickRun(content) + 1));
+  }
+
+  function normalizeFenceLanguage(language) {
+    const cleaned = String(language || '').trim().toLowerCase().replace(/[^a-z0-9_+.-]/g, '');
+    return cleaned || 'text';
+  }
+
+  function exportMarkdownDocument(nb) {
+    let md = '# ' + nb.name + '\n\n';
+    nb.cells.forEach(function(cell) {
+      if (cell.type === 'markdown') {
+        md += cell.content + '\n\n';
+      } else {
+        const fence = chooseMarkdownFence(cell.content);
+        md += fence + normalizeFenceLanguage(cell.language) + '\n' +
+          cell.content + '\n' + fence + '\n\n';
+      }
+    });
+    return md;
+  }
 
   function downloadFile(content, filename, mimeType) {
     const blob = new Blob([content], { type: mimeType });

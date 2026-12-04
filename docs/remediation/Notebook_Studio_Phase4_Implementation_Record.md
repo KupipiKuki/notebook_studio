@@ -338,3 +338,84 @@ returned **P4-B PASS** with non-blocking findings.
 Post-auditor evidence (application unchanged, blob `6b8e5258…`): matrix **28/28**; control **28/28
 failed**; full matrix **584/584** at `--workers=4`; stability **140/140** at `--workers=4`; rollback
 **2/2**; `--list` **584 in 14 files**; inline **182,734**.
+
+## 3. Batch P4-C — adaptive Markdown fences and exact text (N13)
+
+Status: **P4-C implemented; independent QA/QC and auditor decision pending.** Baseline: P4-B final
+app blob `6b8e5258…` (commit `e7b1383`), P4-B approved by the independent auditor (`8a01dfb`). Gate
+G4 remains undeclared.
+
+### 3.1 Scope
+
+Plan §7 bullet 3: Markdown fences must adapt to user content (including embedded triple backticks)
+and exact code/markdown text must survive the export. Rows S5-13…S5-16 per handoff §7. `.md` import
+is unchanged (documented lossy interchange); no new runtime/build dependency.
+
+### 3.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| `longestBacktickRun` / `chooseMarkdownFence` | Fence length is `max(3, longest backtick run + 1)`, so an embedded ``` (or longer) run cannot close the block. |
+| `normalizeFenceLanguage` | Info string is lowercased and restricted to `[a-z0-9_+.-]`, falling back to `text`. |
+| `exportMarkdownDocument` | One builder: `# name\n\n`, Markdown cells verbatim + `\n\n`, code cells with the adaptive fence + info string + content + fence + `\n\n`. |
+| `exportMarkdown` handler | Uses `exportMarkdownDocument`; the fixed 3-backtick construction is gone. |
+
+No change to the `.nb`/JSON/Jupyter/HTML exports, import behavior, storage keys/`schemaVersion`, the
+P3 lifecycle or the Studio Bus.
+
+### 3.3 Behavior notes
+
+- Code text is emitted byte-for-byte between the fence lines; Markdown cell source is emitted
+  verbatim with no fence or escaping.
+- `.md` import remains “any other text → one Markdown cell”, so Markdown is a documented lossy
+  interchange format: fences preserve code text and language, not notebook/cell identity or metadata.
+- The live editor normalizes CRLF to LF; the export snapshots the editor text. Exactness is therefore
+  defined on the editor's LF text (blank lines, trailing newline, Unicode, backtick runs). CRLF
+  preservation is not claimed (handoff Addendum C).
+
+### 3.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P4-C (P4-B final) | `6b8e5258fe28398a9a8d2ed15d7e38d642e2e6b2` | `CCA99E921A69EB7265F877C917F2100C160BCE2C29368124377AA2F50F1ED520` | 225,932 | 5,632 | 5,633 |
+| P4-C candidate | `4991bdc5844e6858b0eb875545e517f6e01d699d` | `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D` | 227,227 | 5,668 | 5,669 |
+
+Negative-control app: the byte-exact P4-B file extracted from blob `6b8e5258…` to
+`%TEMP%\opencode\notebook-studio-pre-p4c.html` (`git hash-object --no-filters` verified; 220,300 bytes
+in LF form).
+
+### 3.5 Tests added (`tests/phase4-c-markdown.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage,
+`trackErrors(...).expectNone()`, no `.skip`/`.only`, no fixed sleeps. The test-side fence reader is
+not an app API.
+
+| Row | Assertion |
+| --- | --- |
+| S5-13 | A cell containing a ``` run gets a 4-backtick fence and exact content; an inline 5-run gets a 6-backtick fence and exact content. |
+| S5-14 | A Markdown cell (inline backticks, HTML-looking text, trailing spaces) is emitted verbatim with no fence added. |
+| S5-15 | Canonical languages appear as the info strings for python/javascript/sql/yaml/json; fences are 3 for simple content; info strings match `[a-z0-9_+.-]`. |
+| S5-16 | Full fixture (5-run line, trailing newline, empty cell, blank line, Unicode, SQL, Markdown): every code cell extracts exactly and markdown appears verbatim. |
+
+### 3.6 Evidence (P4-C)
+
+| Check | Result |
+| --- | --- |
+| P4-C matrix, Chromium + Firefox, file + http | **16/16 passed** (8 Chromium, 8 Firefox; 8 file, 8 http) |
+| Negative control, byte-exact P4-B app | **8 failed / 8 passed** — S5-13 and S5-16 fail on every combination (fixed 3-backtick fence truncates/exposes runs); S5-14/S5-15 pass as documented locks (markdown verbatim, canonical languages) |
+| P1 import + persistence regression | **232/232 passed** |
+| P2-A regression | **82/82 passed** |
+| P3-F static guards | **6/6 passed** |
+| P4-A regression | **36/36 passed** |
+| P4-B regression | **28/28 passed** |
+| Stability (`--repeat-each=5`, P4-C) | **80/80 passed** at `--workers=1` (4- and 2-worker attempts hit Firefox font-CDN CORS console noise only; zero assertion failures) |
+| Full committed matrix | **600/600 passed** at `--workers=4` |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **600 tests in 15 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 184,029 chars; spec parse OK; diff check clean) |
+
+### 3.7 Residuals and limits (P4-C)
+
+- `.md` import does not reconstruct cells; Markdown remains a lossy interchange format.
+- CodeMirror normalizes CRLF to LF; no CRLF-preservation claim is made.
+- The fence/info rules are for exported Markdown only; HTML/Jupyter are unchanged in this batch.

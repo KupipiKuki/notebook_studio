@@ -714,3 +714,10 @@ four as a **pre-green lock** because the pre-P4 importer already preserved `id`/
 legacy shape round-trips (the new document envelope is what S5-01/S5-04 test); S5-03a/S5-03b and
 S5-06 pass as locks of existing behavior. The non-vacuous discriminators are S5-01, S5-04, S5-04b,
 S5-04c and S5-05; no row was weakened or skipped.
+
+## 19. Addendum C — P4-C CRLF clarification (2026-12-03)
+
+The live editor (CodeMirror) normalizes CRLF line endings to LF, and every export snapshots the
+editor text. S5-16 therefore verifies exactness on the editor's LF text (backtick runs, blank lines,
+trailing newline, Unicode) and the record documents CRLF normalization as existing input behavior.
+No CRLF-preservation claim is made for the Markdown (or any other) export.
