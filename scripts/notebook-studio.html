@@ -2184,7 +2184,11 @@
       type: cell.type,
       language: cell.language,
       content: cell.content,
-      executionCount: cell.executionCount
+      // Phase 4 (N09): counts are non-negative integers; a fractional/invalid
+      // legacy count never reaches storage or an export.
+      executionCount: (typeof cell.executionCount === 'number' &&
+        isFinite(cell.executionCount) && Math.floor(cell.executionCount) === cell.executionCount &&
+        cell.executionCount >= 0) ? cell.executionCount : null
     };
   }
 
@@ -2407,7 +2411,8 @@
     if (!language) language = 'python'; // documented default for missing/unknown language
     const type = language === 'markdown' ? 'markdown' : 'code';
     let executionCount = null;
-    if (typeof raw.executionCount === 'number' && isFinite(raw.executionCount) && raw.executionCount >= 0) {
+    if (typeof raw.executionCount === 'number' && isFinite(raw.executionCount) &&
+        Math.floor(raw.executionCount) === raw.executionCount && raw.executionCount >= 0) {
       executionCount = raw.executionCount;
     }
     // Transient fields (output, lastExecutionTime, isEditingMd) are dropped by
@@ -4414,7 +4419,9 @@
           // the output model), so the document must not claim a stale count.
           execution_count: (cell.__runState !== 'running' &&
             typeof cell.executionCount === 'number' &&
-            isFinite(cell.executionCount) && cell.executionCount >= 0)
+            isFinite(cell.executionCount) &&
+            Math.floor(cell.executionCount) === cell.executionCount &&
+            cell.executionCount >= 0)
             ? cell.executionCount : null,
           outputs: buildJupyterOutputs(cell)
         };

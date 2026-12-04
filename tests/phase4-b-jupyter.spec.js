@@ -366,6 +366,28 @@ for (const origin of ORIGINS) {
       expect(countsJson.cells[0].executionCount).toBe(null);
       expect(countsJson.cells[1].executionCount).toBe(null);
 
+      // A fractional count from a legacy .nb document is normalized to null on
+      // import and on both exports (the Jupyter document stays schema-valid).
+      const fracDoc = {
+        format: 'notebook-studio',
+        formatVersion: 1,
+        id: 'frac-nb',
+        name: 'frac.nb',
+        cells: [{ id: 'fr', type: 'code', language: 'python', content: 'x = 1',
+          executionCount: 1.5 }],
+      };
+      await importDocument(page, 'frac.nb', JSON.stringify(fracDoc));
+      await expect.poll(() => h.activeTabName(page), { timeout: 15000 }).toBe('frac.nb');
+      expect(await cellPrompt(page, 0).textContent()).toBe('[ ]');
+      const fracJson = JSON.parse((await h.captureDownload(page, async () => {
+        await page.click('#btnExportMenu');
+        await page.click('#exportJson');
+      })).bytes);
+      expect(fracJson.cells[0].executionCount).toBe(null);
+      const fracIpynb = JSON.parse((await exportIpynb(page)).bytes);
+      expect(validateNbformat(fracIpynb)).toEqual([]);
+      expect(fracIpynb.cells[0].execution_count).toBe(null);
+
       // Atomic rejection: nbformat 3 and a missing nbformat must not mutate
       // the workspace or import a partial notebook.
       const tabsBeforeBad = await h.tabCount(page);
@@ -439,7 +461,7 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       await page.goto(appUrl, { timeout: 60000 });
       await h.waitForApp(page);
-      const oversized = 'A'.repeat(Math.ceil(2 * 1024 * 1024 * 4 / 3) + 8);
+      const oversized = 'A'.repeat(Math.ceil((2 * 1024 * 1024 + 1) / 3) * 4);
       const hostile = ipynbDoc([
         {
           cell_type: 'code',

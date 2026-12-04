@@ -219,7 +219,7 @@ or the Studio Bus.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P4-B (P4-A final) | `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88` | `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF` | 213,241 | 5,338 | 5,339 |
-| P4-B candidate | `975febf024b698228ee5119c5e536c3f08d4e6ac` | `C25876FB0584EBD618BE5F72580DCE9D6D13A655343A0872F3D0DF9EB5AF74F0` | 225,453 | 5,625 | 5,626 |
+| P4-B candidate | `6b8e5258fe28398a9a8d2ed15d7e38d642e2e6b2` | `CCA99E921A69EB7265F877C917F2100C160BCE2C29368124377AA2F50F1ED520` | 225,932 | 5,632 | 5,633 |
 
 Negative-control app: the byte-exact P4-A file extracted from blob `0286321b…` to
 `%TEMP%\opencode\notebook-studio-pre-p4b.html` (`git hash-object --no-filters` verified; 207,903 bytes
@@ -238,9 +238,9 @@ the additive S5-08b mid-run snapshot row.
 | S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV and HTML preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
 | S5-08b | A pending run exports `execution_count: null` and `outputs: []` (never a stale count). |
 | S5-09 | Mixed notebook omits language_info/kernelspec and declares polyglot/languages/per-cell language/cellId; Python-only, JS-only and markdown-only metadata are honest. |
-| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; fractional code counts and markdown counts import as null; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
+| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; fractional code counts and markdown counts import as null; a legacy `.nb` with a fractional count also normalizes to null in JSON and `.ipynb`; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
 | S5-11 | Export→import→export validates; source/language/cellId/executionCount and normalized text/PNG outputs are equal; the second-generation export is byte-stable. |
-| S5-12 | Hostile `text/html`, invalid and oversized `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders, no iframe is created, two PNG repairs are logged; no script executes. |
+| S5-12 | Hostile `text/html`, invalid and oversized (canonical base64 decoding to 2 MiB + 1) `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders, no iframe is created, two PNG repairs are logged; no script executes. |
 
 ### 2.7 Authorized prior-test update
 
@@ -259,11 +259,11 @@ transient-field bans are unchanged. This is the handoff §12.3 item 2b contract 
 | P2-A regression (incl. updated QA-S2-03) | **82/82 passed** |
 | P3-F static guards | **6/6 passed** |
 | P4-A regression | **36/36 passed** on the clean rerun (one chain attempt hit four Firefox 60 s boot timeouts; the full 580 matrix was green) |
-| Stability (`--repeat-each=5`, P4-B) | **140/140 passed** |
+| Stability (`--repeat-each=5`, P4-B) | **140/140 passed** at `--workers=4` (10-worker attempts hit Firefox font-CDN CORS console noise; no assertion failures) |
 | Full committed matrix | **584/584 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **584 tests in 14 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 182,255 chars; spec/helper parse OK; diff check clean) |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 182,734 chars; spec/helper parse OK; diff check clean) |
 
 ### 2.9 Residuals and limits (P4-B)
 
@@ -298,4 +298,21 @@ FINDINGS**; no application defect beyond the noted edge cases.
 
 Post-remediation evidence (final identity below): matrix **28/28**; control **28/28 failed**;
 stability **140/140**; full matrix **584/584** at `--workers=4`; rollback **2/2**; `--list` **584 in
-14 files**; inline **182,255**; spec/helper parse and `git diff --check` clean.
+14 files**; inline **182,734**; spec/helper parse and `git diff --check` clean.
+
+### 2.11 QA closure residuals (QA-P4B-08/09/10)
+
+The QA closure found two new low test/edge residuals and one informational item.
+
+- **QA-P4B-08 (Low, legacy counts) — CLOSED:** `normalizeCellRaw`, `toPersistedCell` and the
+  Jupyter builder now require a non-negative integer `executionCount`. A legacy `.nb` with `1.5`
+  imports as no count and exports as `null` in JSON/`.nb`/`.ipynb`; S5-10 covers it.
+- **QA-P4B-09 (Low, test strength) — CLOSED:** the S5-12 oversized fixture is now canonical base64
+  of length 2,796,204 decoding to 2,097,153 bytes (2 MiB + 1), so the decoded-size branch is
+  exercised rather than the earlier length/format rejection.
+- **QA-P4B-10 (Informational, import-only HTML) — NOTED:** the app ignores `text/html` entirely (no
+  block); a weaker mutant that imports it as an `html` block would only reach the restore
+  placeholder (no iframe, no execution), so the strict "ignored" behavior is the implemented one.
+
+Post-residual evidence (final identity below): matrix **28/28**; control **28/28 failed**; stability
+**140/140**; full matrix **584/584**; rollback **2/2**; `--list` **584 in 14 files**; inline **182,734**.
