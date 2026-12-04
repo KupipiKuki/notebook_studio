@@ -497,7 +497,7 @@ handoff §8. No P4-E/P4-F behavior is claimed.
 | `buildBusTransfer` / `sendToStudio` | Validate target/content/length before any write; build `{schemaVersion,id,senderApp,targetApp,title,language,content,contentLength,timestamp,expiresAt,ackRequested}`; queue, broadcast, show `Sending …`, and arm the ack watch. Over-limit or a failed queue write is an explicit error with no broadcast. |
 | Ack watch / `handleBusAck` | `Delivered to <TARGET>` only after a live or durable ack; otherwise after 3 s the truthful `Queued for <TARGET> (not yet acknowledged)`. |
 | `handleIncomingTransfer` | Ignores acks as transfers, requires `targetApp === 'notebook'`, normalizes v1 messages (missing `schemaVersion`, `timestamp`/`expiresAt` defaults), drops expired/oversized items, and leaves the item queued in recovery mode. |
-| `deliverBusMessage` / `confirmBusDelivery` | Durable claim → 60 ms settle → confirm the claim → insert one cell → mark processed → remove the queue entry → ack. A processed id is re-acked and removed without inserting. One in-tab in-flight guard prevents a boot+focus double ack. A missing notebook releases the claim and retries later. |
+| `deliverBusMessage` / `confirmBusDelivery` | Durable claim → 60 ms settle → confirm the claim → insert one cell → mark processed → remove the queue entry → ack. A processed id is removed without inserting and is never re-acked: the winner's ack is the only ack, so a replay in one or two tabs cannot add another. One in-tab in-flight guard prevents a boot+focus double confirm; malformed queued notebook entries are dropped after one log. A missing notebook releases the claim and retries later. |
 | `ackBusMessage` | Writes `acks[id]` durably and broadcasts `{schemaVersion:2,type:'ack',id,receiverApp,timestamp}`; the ack has no `targetApp`, so every v1 receiver's guard ignores it. |
 
 No change to run generations/commit gate, the Pyodide queue, run-all, teardown, SQL scope/timeouts,
@@ -534,6 +534,7 @@ exports, import, renderers, storage keys other than the one documented addition,
 | Pre-P4-D (P4-C final) | `4991bdc5844e6858b0eb875545e517f6e01d699d` | `16FC7C46AA2B000BC7DF7D2BE5C366C7F9F5F9B7C0D3F206CA998E34596C312D` | 227,227 | 5,668 | 5,669 |
 | P4-D candidate (QA-reviewed) | `fffd580f19c28e1e768aceb97c3db26cb64663fd` | `AD2FA5692E5DEAA312531EF8DD59565797B4F7230875488FDA2C1BF5C7736D3D` | 237,826 | 5,939 | 5,940 |
 | P4-D final (QA remediation) | `8fe4e8e4514c6712019001b5fae00ceb8d778ed2` | `3D2AF717CB5155D2450AD1B360C66F7D6CB1C755B5CCA8A6A69388376BDE88D2` | 238,242 | 5,945 | 5,946 |
+| P4-D final (auditor remediation) | `69a5cfc4e5e90b14a899f91672e008809096cb66` | `C34CC2F85683D577AE3C91BB7BA6E8E0C51B70BA5B4B4B9875375E8619565F31` | 238,857 | 5,958 | 5,959 |
 
 Negative-control app: the byte-exact P4-C file extracted from blob `4991bdc5…` to
 `%TEMP%\opencode\notebook-studio-pre-p4d.html` (`git hash-object --no-filters` verified).
@@ -548,9 +549,9 @@ BroadcastChannel probe is a labeled test-side peer, not an app hook.
 | --- | --- |
 | S5-17 | The broadcast has exactly the v2 fields (unique id, `senderApp: notebook`, target, normalized language, title, content, `contentLength`, timestamp, `expiresAt = timestamp + 10 min`, `ackRequested: true`); the queue holds the same object; a 100,001-char cell fails explicitly with no queue write and no broadcast. |
 | S5-18 | Immediately after send the status is `Sending …` and never `Delivered`; an ack for that id gives `Delivered to NOTEPAD`; a send with no ack gives `Queued for NOTEPAD (not yet acknowledged)` after 3 s and stays queued. |
-| S5-19 | One injected v2 message with two notebook tabs open inserts exactly one cell in the persisted workspace, one processed record, one ack, and an empty queue; focus replay in both tabs inserts nothing. |
+| S5-19 | One injected v2 message with two notebook tabs open inserts exactly one cell in the persisted workspace, one processed record, one ack, and an empty queue; focus replay in both tabs inserts nothing; a two-tab replay of the processed id with its queue entry restored neither inserts nor acks again. |
 | S5-20 | In recovery mode the item stays queued, unacked and unprocessed with no insert; resolving recovery through the real palette action and focusing retries and delivers exactly once. |
-| S5-21 | A queued message delivers on boot; the same id replayed after a restart is deduped/removed/re-acked without an insert; an expired item is dropped on read; a fresh processed record blocks delivery, and a record past the 7-day TTL no longer does. |
+| S5-21 | A queued message delivers on boot; the same id replayed after a restart is deduped/removed without a second insert or ack; an expired item is dropped on read; a fresh processed record blocks delivery and a record past the 7-day TTL no longer does; a foreign-target expired entry is pruned while a fresh one survives; malformed notebook entries are dropped once and logged; an inbound oversized item is removed/logged and never inserted. |
 | S5-22 | A v1-shaped message is normalized, delivered once and acked; a v2 outbound message is accepted by the pinned v1 receiver handler shape (one insertion, fields preserved) and the ack is ignored by the v1 `targetApp` guard; the channel and queue key are unchanged. |
 
 ### 4.6 Evidence (P4-D)
@@ -618,3 +619,23 @@ FINDINGS**.
 Post-remediation evidence (final identity above): S5-19 stress **80/80**; matrix **24/24**; control
 **24/24 failed**; stability **120/120**; full matrix **624/624** on the clean rerun; rollback **2/2**;
 `--list` **624 in 16 files**; inline **195,044**; spec/probe parse and `git diff --check` clean.
+
+### 4.10 Auditor remediation (AUD-P4D-01/02)
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase4D_Auditor_Decision.md`, `583249a`)
+returned **P4-D PASS** with two findings.
+
+- **AUD-P4D-01 (Low, replay-edge duplicate ack) — CLOSED:** two tabs replaying an already-processed
+  id while its queue entry existed could both ack. The early processed path now removes the stale
+  entry and never acks; the winner's delivery ack is the only ack. S5-19 restores the processed id's
+  queue entry and focuses both tabs, asserting no insert and still exactly one ack; the Chromium
+  stress is **80/80**. If the winner crashed before acking, the sender truthfully stays queued.
+- **AUD-P4D-02 (Informational, malformed queued entries) — CLOSED:** `checkPendingTransfers` drops
+  malformed notebook-target entries once (one log entry, queue rewrite) so a focus replay cannot log
+  them again; a following valid entry still delivers. S5-21 covers a missing id and a non-string
+  content.
+
+Post-remediation evidence: S5-19 matrix 4/4 and Chromium stress **80/80** (both origins, repeat 40);
+P4-D matrix **24/24**; control **24/24 failed**; stability **120/120**; full matrix **624/624** at
+`--workers=4`; rollback **2/2**; `--list` **624 in 16 files**; inline **195,659**; spec parse and
+`git diff --check` clean. Final app identity above (`69a5cfc4…`).

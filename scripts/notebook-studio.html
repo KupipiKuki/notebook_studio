@@ -5615,15 +5615,11 @@
     if (busInFlight[message.id]) return;
     const state = readBusState();
     if (state.processed[message.id]) {
-      // A replay (restart/focus) may still need to settle a waiting sender, but
-      // only when a durable queue entry still exists. A concurrent losing tab
-      // whose scheduled confirm lands after the winner's processed write must
-      // not emit a second ack: the winner already acked.
-      const queued = readTransferQueue().some(function(item) {
-        return item && item.id === message.id;
-      });
+      // Already delivered by this origin. Remove any stale queue entry and
+      // never insert or ack again: the winner's ack is the only ack. A replay
+      // (restart/focus, possibly in two tabs) must not emit a second ack. If
+      // the winner crashed before acking, the sender truthfully stays queued.
       removeTransferQueueEntry(message.id);
-      if (queued) ackBusMessage(message);
       return;
     }
     const claimed = state.claims[message.id];
@@ -5717,11 +5713,28 @@
   }
 
   function checkPendingTransfers() {
-    readTransferQueue()
-      .filter(function(item) {
-        return item && item.targetApp === STUDIO_APP && item.type !== 'ack';
-      })
-      .forEach(function(item) { handleIncomingTransfer(item); });
+    const raw = readTransferQueue();
+    // Drop malformed notebook-target entries once (they can never be
+    // delivered), and re-write the queue so a focus replay cannot log them
+    // again. Foreign-target entries are left for their owning app.
+    const kept = [];
+    raw.forEach(function(item) {
+      if (!item || typeof item !== 'object') return;
+      if (item.targetApp !== STUDIO_APP) {
+        kept.push(item);
+        return;
+      }
+      if (item.type === 'ack') return;
+      if (typeof item.id !== 'string' || !item.id || typeof item.content !== 'string') {
+        logError('Studio Bus', 'Dropped invalid queued transfer (missing id or content)', '');
+        return;
+      }
+      kept.push(item);
+    });
+    if (kept.length !== raw.length) writeTransferQueue(kept);
+    kept.filter(function(item) {
+      return item.targetApp === STUDIO_APP && item.type !== 'ack';
+    }).forEach(function(item) { handleIncomingTransfer(item); });
   }
 
   if (studioBus) {

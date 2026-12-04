@@ -306,6 +306,22 @@ for (const origin of ORIGINS) {
         await expect.poll(() => storedCellCount(a), { timeout: 10000 }).toBe(before + 1);
         expect(JSON.parse(await h.readStorage(a, 'np_notebook_state'))
           .notebooks[0].cells.filter((c) => c.content === 'return 42;')).toHaveLength(1);
+
+        // AUD-P4D-01: two tabs replaying an already-processed id while its
+        // queue entry exists must neither insert nor ack again. The winner's
+        // ack is the only ack.
+        const acksBefore = (await probe(a)).acks.filter((x) => x.id === msg.id).length;
+        expect(acksBefore).toBe(1);
+        await a.evaluate((m) => {
+          localStorage.setItem('gemini_studio_transfer_queue_v1', JSON.stringify([m]));
+        }, msg);
+        await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await b.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await expect.poll(() => storedCellCount(a), { timeout: 10000 }).toBe(before + 1);
+        await expect.poll(async () => (await readQueue(a)).length, { timeout: 10000 }).toBe(0);
+        expect((await probe(a)).acks.filter((x) => x.id === msg.id)).toHaveLength(1);
+        expect(JSON.parse(await h.readStorage(a, 'np_notebook_state'))
+          .notebooks[0].cells.filter((c) => c.content === 'return 42;')).toHaveLength(1);
         monA.expectNone();
         monB.expectNone();
       } finally {
@@ -423,6 +439,42 @@ for (const origin of ORIGINS) {
         monPrune.expectNone();
       } finally {
         await pruneCtx.close();
+      }
+
+      // Malformed notebook-target entries are dropped once and logged, never
+      // delivered; a following valid entry still delivers.
+      const invalidCtx = await page.context().browser().newContext();
+      try {
+        const invalid = await invalidCtx.newPage();
+        const monInvalid = h.trackErrors(invalid, origin);
+        const noId = {
+          schemaVersion: 2,
+          senderApp: 'notepad',
+          targetApp: 'notebook',
+          title: 'no-id.js',
+          language: 'javascript',
+          content: 'return 9;',
+          timestamp: Date.now(),
+          expiresAt: Date.now() + TTL_MS,
+        };
+        const badContent = v2Message('bad-content', 42);
+        const good = v2Message('good-after-invalid', 'return 15;');
+        await h.seedStorage(invalid, {
+          np_notebook_state: JSON.stringify(workspace([cell('m', 'javascript', 'return 0;')])),
+          gemini_studio_transfer_queue_v1: JSON.stringify([noId, badContent, good]),
+        });
+        await invalid.goto(appUrl, { timeout: 60000 });
+        await h.waitForApp(invalid);
+        await expect.poll(() => h.cellCount(invalid), { timeout: 15000 }).toBe(2);
+        // A focus replay must not deliver the invalid entries or insert again.
+        await invalid.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await expect.poll(() => h.cellCount(invalid), { timeout: 10000 }).toBe(2);
+        expect(await readQueue(invalid)).toEqual([]);
+        const logText = await invalid.locator('#errorLogList').textContent();
+        expect(logText).toContain('Dropped invalid queued transfer');
+        monInvalid.expectNone();
+      } finally {
+        await invalidCtx.close();
       }
 
       // An inbound oversized item is rejected (removed + logged), never
