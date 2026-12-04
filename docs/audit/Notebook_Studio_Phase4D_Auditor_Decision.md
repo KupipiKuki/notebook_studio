@@ -304,3 +304,79 @@ evidence exist. This report is a P4-D decision, not a Gate G4 declaration.
   modified; nothing was pushed, merged, reset, cleaned, stashed or switched.
 
 **P4-D: PASS (approved with non-blocking findings AUD-P4D-01/02). Gate G4: NOT DECLARED.**
+
+---
+
+## Addendum (2026-12-04) — AUD-P4D-01/02 closure on `281f2aa`
+
+**Amended P4-D decision: PASS. Gate G4: NOT DECLARED.** The coder remediated both findings. I reviewed
+commit `281f2aae6118097f0f85751947f7858a3b80e942` ("Phase 4 P4-D auditor remediation: winner-only
+replay ack, malformed-entry prune (AUD-P4D-01/02)") and QA closure `b6e83e787ab0f24dbfd65cbc7299c579817040bf`,
+on top of `583249a` (this decision) and `dc38689`. `git show --stat 281f2aa` changes the app, P4-D spec,
+record and cycle log. `git diff 583249a..HEAD -- scripts/notebook-studio.html` is confined to the two
+remediated behaviors. The final app is blob `69a5cfc4e5e90b14a899f91672e008809096cb66`, SHA-256
+`C34CC2F85683D577AE3C91BB7BA6E8E0C51B70BA5B4B4B9875375E8619565F31`, 238,857 bytes / 5,958 CRLF /
+5,959 lines. The working tree was clean at the start and end.
+
+### A1. Remediation diff review
+
+- **AUD-P4D-01:** the early processed path in `deliverBusMessage` now removes the stale queue entry and
+  returns without calling `ackBusMessage`. The winner's delivery ack is the only ack. A replay with a
+  processed id, even with its queue entry restored and both tabs focused, inserts nothing and adds no
+  ack. If the winner crashed before acking, the sender truthfully remains queued.
+- **AUD-P4D-02:** `checkPendingTransfers` now rewrites the queue after dropping malformed
+  notebook-target entries once (missing/empty `id` or non-string `content`), logs one error, leaves
+  foreign-target entries untouched, and still delivers a following valid entry. S5-21 covers a missing
+  id and non-string content.
+
+The new S5-19 and S5-21 assertions are test-only; no other app behavior changed. The record §4.10
+accurately documents both closures. The historical §4.9 sentence (“a durable replay is re-acked only
+by the early processed path when a queue entry still exists”) describes the pre-remediation state and
+is superseded by §4.10; it should be read as history, not current behavior.
+
+### A2. Independently reproduced closure evidence
+
+| Check | Result |
+| --- | --- |
+| Two-tab processed replay probe | **100/100 iterations with zero new acks**; one cell remained, queue removed, no duplicate insert. Previous build gave two acks in 100/100. |
+| S5-19 + S5-21 targeted | **8/8 passed** (S5-19 4/4, S5-21 4/4; 4 Chromium, 4 Firefox; 4 `file`, 4 `http`) |
+| P4-D matrix | **24/24** (12 Chromium, 12 Firefox; 12 `file`, 12 `http`); each row 4/4 |
+| Negative control (`4991bdc5...`, byte-exact P4-C app) | **24/24 failed** — 12/12 per browser and per origin |
+| Stability | **120/120** at `--workers=4` |
+| S5-19 stress | **80/80** (Chromium, both origins, repeat 40) |
+| Full matrix | **624/624** at `--workers=4` (312 Chromium, 312 Firefox; 306 `file`, 306 `http`, 12 static; 7.1 min) |
+| Rollback | **2/2** |
+| Test list / inline / spec/probe parse / diff check | **624 in 16 files** / **OK (195,659 chars)** / **OK** / **clean** |
+| Live peer probe | **exit 0** — one Notepad tab, exact content, `Queued for NOTEPAD (not yet acknowledged)`, focus replay unchanged, queue `[]`; pinned peer blob still `5c30b632...` |
+| App identity after all work | blob/SHA/bytes/CRLF/lines unchanged from the addendum header |
+
+### A3. Mutant verification
+
+| Mutant | Change | Result |
+| --- | --- | --- |
+| Restore early processed-path ack | `ackBusMessage(message)` in the processed branch | **S5-19 fails 4/4** — two ack broadcasts observed |
+| Stop pruning malformed entries | Keep malformed notebook-target entries in the queue | **S5-21 fails 4/4** — malformed entries remain instead of `[]` |
+
+The repository app blob was re-verified as `69a5cfc4...` after both mutants. No app, test or tool file
+was edited by this review.
+
+### A4. Finding status and wording
+
+- **AUD-P4D-01 (Low, replay-edge duplicate ack): CLOSED.** The early processed path never acks; the
+  two-tab replay probe produced no new ack in 100/100 iterations, S5-19 passes 4/4 and the 80-run
+  stress is green. The no-double-insert and truthful-status properties remain intact.
+- **AUD-P4D-02 (Informational, malformed queue entries): CLOSED.** Malformed notebook-target entries
+  are dropped once, logged once, the queue is rewritten, and a following valid entry still delivers;
+  S5-21 passes 4/4 and the mutant that keeps malformed entries fails 4/4.
+- **QA-P4D-01..04/06:** closed as scoped; **QA-P4D-05** remains the environmental font/network note.
+- Record §4.10 is accurate and consistent with the code. The older §4.9 sentence is superseded by
+  §4.10; it is historical text, not a current-behavior claim.
+
+### A5. Amended decision
+
+**P4-D: PASS (amended; AUD-P4D-01 and AUD-P4D-02 CLOSED). Gate G4: NOT DECLARED.** P4-E and P4-F
+remain; this addendum amends the P4-D decision only and is not a Gate G4 declaration.
+
+**Commit:** the only repository change in this amendment is this decision document, committed alone as
+`Audit (independent, amendment): Phase 4 P4-D AUD-P4D-01/02 closed`. No push, merge, reset, clean,
+stash or switch.
