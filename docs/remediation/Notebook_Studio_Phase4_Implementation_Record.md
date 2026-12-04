@@ -136,3 +136,24 @@ bytes): matrix **36/36**; control **20 failed / 16 passed**; stability **180/180
 **556/556** at `--workers=4`; rollback **2/2**; `--list` **556 in 13 files**; inline **170,052**;
 spec parse and `git diff --check` clean. P1 232/232, P2-A 82/82 and P3-F 6/6 remain green on the same
 app; the full matrix re-runs them.
+
+### 1.10 Auditor remediation (AUD-P4A-01..04)
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase4A_Auditor_Decision.md`, `c863676`)
+returned **P4-A PASS** with non-blocking findings.
+
+- **AUD-P4A-01 (Low, coverage) — CLOSED:** S5-04 now also imports a document with `format` but no
+  `formatVersion`, a `formatVersion` but no `format`, and `formatVersion` `1.5`, `null` and `true`;
+  each is rejected atomically with the exact message.
+- **AUD-P4A-02 (Informational, byte exactness) — CLOSED:** S5-01 now asserts `nb.bytes` is
+  byte-identical to `json.bytes` in addition to the structural deep equality.
+- **AUD-P4A-03 (Informational, failed-run count) — NOTED:** after a committed run, a later failed run
+  leaves the previous `executionCount` in place while exporting no committed output (an empty output
+  model). This is a documented semantic for P4-B/P4-E to settle; it is not a P4-A format defect.
+- **AUD-P4A-04 (Informational, duplicate ids in a workspace) — NOTED:** if two notebooks inside one
+  imported workspace share an id, both tabs survive; the collision repair regenerates each and
+  `activeId` resolves last-wins. No notebook is merged or overwritten.
+
+Post-auditor evidence (app unchanged, blob `0286321b…`): matrix **36/36**; control **20 failed / 16
+passed**; stability **180/180**; full matrix **556/556** at `--workers=4`; rollback **2/2**;
+`--list` **556 in 13 files**; inline **170,052**; spec parse and `git diff --check` clean.

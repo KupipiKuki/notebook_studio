@@ -121,6 +121,7 @@ for (const origin of ORIGINS) {
       const parsedNb = JSON.parse(nb.bytes);
 
       expect(parsedJson).toEqual(parsedNb);
+      expect(nb.bytes).toBe(json.bytes); // same document bytes, different filename
       expect(Object.keys(parsedJson)).toEqual(['format', 'formatVersion', 'id', 'name', 'cells']);
       expect(parsedJson.format).toBe('notebook-studio');
       expect(parsedJson.formatVersion).toBe(1);
@@ -238,6 +239,13 @@ for (const origin of ORIGINS) {
         { doc: { ...base, formatVersion: 2 }, fragment: 'Unsupported notebook formatVersion: 2' },
         { doc: { ...base, formatVersion: '1' }, fragment: 'Unsupported notebook formatVersion: 1' },
         { doc: { ...base, formatVersion: 0 }, fragment: 'Unsupported notebook formatVersion: 0' },
+        { doc: { ...base, formatVersion: 1.5 }, fragment: 'Unsupported notebook formatVersion: 1.5' },
+        { doc: { ...base, formatVersion: null }, fragment: 'Unsupported notebook formatVersion: null' },
+        { doc: { ...base, formatVersion: true }, fragment: 'Unsupported notebook formatVersion: true' },
+        { doc: { format: 'notebook-studio', id: 'x', name: 'x.nb', cells: [] },
+          fragment: 'missing formatVersion' },
+        { doc: { formatVersion: 1, id: 'x', name: 'x.nb', cells: [] },
+          fragment: 'formatVersion but no format' },
         { doc: { format: 'other', formatVersion: 1, id: 'x', name: 'x.nb', cells: [] },
           fragment: 'Unsupported notebook format: other' },
         { doc: { ...base, formatVersion: 1, cells: {} },
