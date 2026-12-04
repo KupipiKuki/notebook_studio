@@ -5045,7 +5045,8 @@
         const png = data['image/png'];
         if (typeof png === 'string') {
           const b64 = png.replace(/\s+/g, '');
-          if (/^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length <= 3 * 1024 * 1024) {
+          const maxBase64 = Math.ceil(JUPYTER_MAX_PNG_BYTES * 4 / 3) + 4;
+          if (/^[A-Za-z0-9+/]+={0,2}$/.test(b64) && b64.length <= maxBase64) {
             blocks.push({ type: 'plot', src: 'data:image/png;base64,' + b64 });
             supported = true;
           } else {
@@ -5129,6 +5130,10 @@
       if (c.cell_type === 'code') {
         const blocks = importJupyterOutputs(c.outputs, repairs, 'cell ' + i);
         if (blocks.length) cell.outputModel = { blocks: blocks };
+      }
+      if (c.attachments && typeof c.attachments === 'object' &&
+          Object.keys(c.attachments).length) {
+        repairs.push('cell ' + i + ': attachments not imported');
       }
       cells.push(cell);
     }

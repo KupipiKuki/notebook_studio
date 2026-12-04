@@ -200,7 +200,7 @@ or the Studio Bus.
   (failed-run count retained) is unchanged and still noted for P4-E.
 - Import restores supported outputs into the transient `outputModel` (visible until reload, never
   persisted); unsupported/oversized/hostile payloads are ignored with a repair entry and never
-  rendered.
+  rendered. The PNG cap is enforced against the decoded 2 MiB limit.
 - A `.ipynb` with `nbformat !== 4` is rejected atomically; a minor version below 4 is accepted for
   import (the existing 4.2 fixture), while export is 4.4.
 
@@ -219,7 +219,7 @@ or the Studio Bus.
 | | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P4-B (P4-A final) | `0286321bc7c0511a4fbd7c3a714ec0fa935a1a88` | `E0D6B02D956CCCBA104DB9AF376AEF81065045AEC0676FB148D3186063F0CBFF` | 213,241 | 5,338 | 5,339 |
-| P4-B candidate | `fdc6edc0ae5e0ff6fb12b1737634d94024f5d20e` | `00B53E90E8817B7BC9449A95167CD74C68621B315F200DBE4035E4B195ABD1A7` | 224,621 | 5,610 | 5,611 |
+| P4-B candidate | `ea5e788920e55f055e2e7c13af5ea34cd91b932a` | `02BA394B1CF4DA347347ADCFB9BC6102DB6420D2EAB81045D6AB2D58ADF6E20D` | 224,879 | 5,615 | 5,616 |
 
 Negative-control app: the byte-exact P4-A file extracted from blob `0286321b…` to
 `%TEMP%\opencode\notebook-studio-pre-p4b.html` (`git hash-object --no-filters` verified; 207,903 bytes
@@ -236,7 +236,7 @@ API-boundary doubles; schema validation is offline against the vendored file.
 | S5-07 | Mixed export validates with zero errors; markdown cells have no outputs/execution_count; code cells do; five invalid fixtures (nbformat 3/4.5, bogus cell_type, markdown with outputs, non-array outputs) are rejected. |
 | S5-08 | JS stdout/stderr/return, Python stdout/return/plot, SQL table→TSV and HTML preview→note are preserved; no `outputModel`/`lastExecutionTime`/data-URL leakage. |
 | S5-09 | Mixed notebook omits language_info/kernelspec and declares polyglot/languages/per-cell language/cellId; Python-only, JS-only and markdown-only metadata are honest. |
-| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair. |
+| S5-10 | Our export re-imports with exact languages/cell ids/source; foreign language_info/kernelspec map JS/SQL; unknown notebook language → python + one repair; raw → markdown + one repair; nbformat 3 and a missing nbformat are rejected atomically with no tab change. |
 | S5-11 | Export→import→export validates; source/language/cellId/executionCount and normalized text/PNG outputs are equal; the second-generation export is byte-stable. |
 | S5-12 | Hostile `text/html`, invalid/oversized `image/png`, `application/javascript` and `error` outputs are ignored; only the valid PNG renders; no script executes; repairs logged. |
 
@@ -256,18 +256,21 @@ transient-field bans are unchanged. This is the handoff §12.3 item 2b contract 
 | P1 import + persistence regression | **232/232 passed** |
 | P2-A regression (incl. updated QA-S2-03) | **82/82 passed** |
 | P3-F static guards | **6/6 passed** |
-| P4-A regression | **36/36 passed** |
+| P4-A regression | **36/36 passed** on the clean rerun (one chain attempt hit four Firefox 60 s boot timeouts; the full 580 matrix was green) |
 | Stability (`--repeat-each=5`, P4-B) | **120/120 passed** |
 | Full committed matrix | **580/580 passed** at `--workers=4` |
 | Rollback compatibility | **2/2 passed** |
 | `npx playwright test --list` | **580 tests in 14 files** |
-| Inline syntax / spec parse / `git diff --check` | OK (inline script 181,423 chars; spec parse OK; diff check clean) |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 181,681 chars; spec parse OK; diff check clean) |
 
 ### 2.9 Residuals and limits (P4-B)
 
 - Output support is text/PNG only: tables flatten to TSV, code-cell markdown output flattens to text,
   HTML/CSS previews become a note; foreign `text/html`/`text/markdown`/JSON MIME payloads are ignored.
 - Jupyter cell ids (nbformat 4.5) are not used; identity rides in `metadata.notebook_studio.cellId`.
+- Single-language notebooks in languages other than Python/JavaScript omit `language_info`/`kernelspec`
+  and rely on the explicit `metadata.notebook_studio` declaration.
+- Foreign markdown attachments are not imported; they are reported as a repair entry.
 - Import accepts `nbformat_minor` below 4; export is 4.4.
 - Real Pyodide/matplotlib and real sql.js remain outside the matrix (labeled doubles).
 - P4-A AUD-P4A-03 failed-run count semantics remain documented for P4-E.

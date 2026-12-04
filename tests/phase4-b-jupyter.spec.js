@@ -319,6 +319,23 @@ for (const origin of ORIGINS) {
       expect(await h.cellLanguage(page, 0)).toBe('markdown');
       expect(await h.getCellContent(page, 0)).toBe('raw text');
       expect(await h.errorCount(page)).toBe(errRaw + 1);
+
+      // Atomic rejection: nbformat 3 and a missing nbformat must not mutate
+      // the workspace or import a partial notebook.
+      const tabsBeforeBad = await h.tabCount(page);
+      await importDocument(page, 'nb3.ipynb', JSON.stringify({
+        cells: [], metadata: {}, nbformat: 3, nbformat_minor: 0,
+      }));
+      await expect.poll(() => h.readToast(page), { timeout: 15000 })
+        .toContain('Unsupported Jupyter nbformat: 3');
+      expect(await h.tabCount(page)).toBe(tabsBeforeBad);
+
+      await importDocument(page, 'nbmissing.ipynb', JSON.stringify({
+        cells: [], metadata: {},
+      }));
+      await expect.poll(() => h.readToast(page), { timeout: 15000 })
+        .toContain('Unsupported Jupyter nbformat');
+      expect(await h.tabCount(page)).toBe(tabsBeforeBad);
       mon.expectNone();
     });
 
