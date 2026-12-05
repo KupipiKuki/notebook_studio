@@ -52,10 +52,11 @@ const INVENTORY = [
   '.quick-add-btn', '#pkgInstallInput', '#btnInstallPkg',
   '.cell-run-btn', '.cell-lang-select', '.cell-action-btn',
   '#exportDropdown [role="menuitem"]',
+  '#exportHtml', '#exportIpynb', '#exportJson', '#exportMarkdown',
   '#varInspectorDrawer', '#btnRefreshVars', '#btnCloseVarInspector',
   '#errorLogDrawer', '#btnClearErrorLog', '#btnCloseErrorLog',
   '[data-error-action]',
-  '#saveStatusItem', '#statusErrorIndicator', '#statusPythonRuntime',
+  '#saveStatusItem', '#statusErrorIndicator', '#statusErrorText', '#statusPythonRuntime',
   '#pyodideBanner', '#toastMessage',
   '#commandPaletteModal', '.cmd-palette', '#cmdPaletteLabel', '#cmdPaletteInput', '#cmdPaletteList',
 ];
@@ -181,6 +182,8 @@ for (const origin of ORIGINS) {
 
       // Tabs: role=tab names, roving tabindex, real named close buttons.
       await expect(page.locator('#tabsList')).toHaveAttribute('role', 'tablist');
+      // AUD-P5D-03: the documented tablist name is asserted, not just its role.
+      await expect(page.locator('#tabsList')).toHaveAttribute('aria-label', 'Notebooks');
       const tabs = await page.$$eval('#tabsList .tab-item', (els) => els.map((el) => ({
         role: el.getAttribute('role'),
         name: (el.getAttribute('aria-label') || el.textContent || '').trim(),
@@ -217,11 +220,18 @@ for (const origin of ORIGINS) {
       await expect(page.locator('.cell-run-btn').first()).toBeFocused();
       await page.locator('.cell-lang-select').first().focus();
       await expect(page.locator('.cell-lang-select').first()).toBeFocused();
-      const actionLabels = await page.$$eval('.notebook-cell .cell-action-btn',
-        (els) => els.map((el) => (el.getAttribute('aria-label') || '').trim()));
-      expect(actionLabels.length).toBeGreaterThan(0);
-      for (const label of actionLabels) expect(label.length).toBeGreaterThan(0);
-      expect(new Set(actionLabels).size).toBe(actionLabels.length);
+      const actions = await page.$$eval('.notebook-cell .cell-action-btn',
+        (els) => els.map((el) => ({
+          label: (el.getAttribute('aria-label') || '').trim(),
+          tabIndex: el.tabIndex,
+        })));
+      expect(actions.length).toBeGreaterThan(0);
+      for (const action of actions) {
+        expect(action.label.length).toBeGreaterThan(0);
+        // AUD-P5D-01: dynamically created cell actions are real Tab stops.
+        expect(action.tabIndex).toBeGreaterThanOrEqual(0);
+      }
+      expect(new Set(actions.map((a) => a.label)).size).toBe(actions.length);
 
       // Export menu items exist and are keyboard reachable.
       await page.click('#btnExportMenu');
@@ -230,6 +240,8 @@ for (const origin of ORIGINS) {
       for (let i = 0; i < 4; i++) {
         await expect(items.nth(i)).toHaveAttribute('role', 'menuitem');
         expect((await items.nth(i).textContent()).trim().length).toBeGreaterThan(0);
+        // AUD-P5D-01: dynamic menu items are real Tab stops.
+        expect(await items.nth(i).evaluate((el) => el.tabIndex)).toBeGreaterThanOrEqual(0);
       }
       await expect(items.first()).toBeFocused();
       await page.keyboard.press('Escape');
@@ -245,6 +257,7 @@ for (const origin of ORIGINS) {
         expect(row.name, sel).not.toBe('');
         expect(row.role, sel).not.toBe('');
         expect(row.focusable, sel).toBe(true);
+        expect(row.tabIndex, sel).toBeGreaterThanOrEqual(0);
       }
       await page.click('#btnCloseVarInspector');
 
@@ -260,17 +273,20 @@ for (const origin of ORIGINS) {
         expect(row.name, sel).not.toBe('');
         expect(row.role, sel).not.toBe('');
         expect(row.focusable, sel).toBe(true);
+        expect(row.tabIndex, sel).toBeGreaterThanOrEqual(0);
       }
       const rowButtons = await page.$$eval('#errorLogList [data-error-action]', (els) => els.map((el) => ({
         tag: el.tagName,
         action: el.getAttribute('data-error-action'),
         name: (el.getAttribute('aria-label') || '').trim(),
+        tabIndex: el.tabIndex,
       })));
       expect(rowButtons.length).toBeGreaterThanOrEqual(2);
       for (const btn of rowButtons) {
         expect(btn.tag).toBe('BUTTON');
         expect(['copy', 'dismiss']).toContain(btn.action);
         expect(btn.name.length).toBeGreaterThan(0);
+        expect(btn.tabIndex).toBeGreaterThanOrEqual(0);
       }
       await page.click('#btnCloseErrorLog');
 
@@ -297,9 +313,11 @@ for (const origin of ORIGINS) {
       await page.keyboard.press('Escape');
 
       // Status/live elements and no positive tabindex anywhere.
-      for (const sel of ['#saveStatusItem', '#statusPythonRuntime', '#pyodideBanner', '#toastMessage']) {
+      for (const sel of ['#saveStatusItem', '#statusPythonRuntime', '#pyodideBanner', '#toastMessage', '#statusErrorText']) {
         await expect(page.locator(sel)).toHaveAttribute('role', 'status');
       }
+      // AUD-P5D-03: the live error count is announced from the documented span.
+      await expect(page.locator('#statusErrorText')).toHaveAttribute('aria-live', 'polite');
       const positive = await page.$$eval('[tabindex]', (els) =>
         els.filter((el) => Number(el.getAttribute('tabindex')) > 0).length);
       expect(positive).toBe(0);
@@ -320,16 +338,22 @@ for (const origin of ORIGINS) {
         .filter((m) => m.startsWith('#') && m.indexOf(' ') === -1 && m.indexOf('[') === -1)
         .map((m) => m.slice(1)));
       for (const id of staticIds) expect(documentedIds.has(id), id).toBe(true);
-      // QA-P5D-02 closure: a custom role=button control must also be documented.
-      const roleButtonIds = [];
+      // QA-P5D-02 / AUD-P5D-02: every static interactive-role control with an id
+      // must be documented, not only the four tag types or role=button.
+      const interactiveRoles = new Set([
+        'button', 'menuitem', 'tab', 'option', 'combobox', 'textbox',
+        'checkbox', 'radio', 'switch', 'link',
+      ]);
+      const roleIds = [];
       for (const m of markup.matchAll(/<[a-z][^>]*>/gi)) {
         const tagText = m[0];
-        if (!/role="button"/i.test(tagText)) continue;
+        const roleMatch = /\brole="([a-z]+)"/i.exec(tagText);
+        if (!roleMatch || !interactiveRoles.has(roleMatch[1].toLowerCase())) continue;
         const idMatch = /\bid="([A-Za-z0-9_-]+)"/i.exec(tagText);
-        if (idMatch) roleButtonIds.push(idMatch[1]);
+        if (idMatch) roleIds.push(idMatch[1]);
       }
-      expect(roleButtonIds.length).toBeGreaterThan(0);
-      for (const id of roleButtonIds) expect(documentedIds.has(id), id).toBe(true);
+      expect(roleIds.length).toBeGreaterThan(0);
+      for (const id of roleIds) expect(documentedIds.has(id), id).toBe(true);
 
       // The documented table names every inventoried selector/id.
       const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
@@ -390,6 +414,8 @@ for (const origin of ORIGINS) {
         /getUserMedia/i, /getDisplayMedia/i, /navigator\.share\b/i, /navigator\.storage\.(persist|estimate)/i,
         /navigator\.(usb|serial|bluetooth|hid|wakeLock|credentials)\b/i,
         /navigator\s*\[\s*['"](?:share|permissions|geolocation|mediaDevices|usb|serial|bluetooth|hid|wakeLock|credentials|clipboard|storage)\b/i,
+        // AUD-P5D-04: any bracket navigator access and bracket window.Notification.
+        /navigator\s*\[/i, /window\s*\[\s*['"]Notification['"]/i,
         /showDirectoryPicker/i, /navigator\.clipboard\.read(Text)?\b/i,
       ]) {
         expect(app, String(forbidden)).not.toMatch(forbidden);

@@ -415,11 +415,12 @@ fence still rendering as code and no new console error.
 
 ### 4.3 Behavior notes
 
-- Every visible static control (toolbar, tabs, quick-add, installer, cell actions, export menu,
-  drawers, status, palette) has a non-empty accessible name, a role and a non-negative tab index (a
-  real Tab stop, not merely a successful `focus()`); dynamic controls are checked after the UI
-  creates them (tab close buttons, export menu items, palette options, error-row copy/dismiss); the
-  source's static control ids are a subset of the documented inventory.
+- Every interactive control that participates in the Tab order (toolbar, tabs, quick-add, installer,
+  cell actions, export menu, drawers, status, palette) has a non-empty accessible name, a role and a
+  non-negative tab index (a real Tab stop, not merely a successful `focus()`); roving tab items and
+  listbox options are intentional exceptions. Dynamic controls are checked after the UI creates them
+  (tab close buttons, export menu items, cell actions, palette options, error-row copy/dismiss); every
+  static interactive-role control id is a subset of the documented inventory.
 - No new browser permission is requested. Storage, clipboard, open/save pickers and downloads keep
   their Phase 1/4 denial contracts; the S6-18 static guard rejects permission APIs the app does not
   use (notifications, geolocation, camera/mic, display capture, persistent storage, directory picker,
@@ -432,7 +433,7 @@ fence still rendering as code and no new console error.
 
 | Row | Assertion |
 | --- | --- |
-| S6-17 | On file:// and loopback HTTP in both browsers: every documented static control is present, visible, has a non-empty accessible name, a role and a non-negative tab index (a real Tab stop); run/lang controls, drawer regions, the palette overlay/inner dialog/listbox and the hidden file input have their exact role/label attributes; tabs/close, export menu items, palette combobox/options and error-row copy/dismiss are checked after creation; no positive `tabindex`; the trust-model inventory table contains every selector/id the scan covers, and every static source control id is in that documented set. |
+| S6-17 | On file:// and loopback HTTP in both browsers: every documented static control is present, visible, has a non-empty accessible name, a role and a non-negative tab index (a real Tab stop); run/lang/action controls, drawer regions, the tablist label, the live error-count span, the palette overlay/inner dialog/listbox and the hidden file input have their exact role/label attributes; tabs/close, export menu items, palette combobox/options, cell actions and error-row copy/dismiss are checked after creation, including their tab indexes; no positive `tabindex`; the trust-model inventory table contains every selector/id the scan covers, and every static interactive-role source control id is in that documented set. |
 | S6-18 | A denied `navigator.clipboard.writeText` receives exactly the cell source, reports `Copy failed: …` (or unavailable) without a page error, logs the failure and shows it in the error-log row; the source requests no permission API outside the documented inventory (notifications/geolocation/media/display/share/USB/serial/Bluetooth/HID/wake lock/credentials/persistent storage/directory picker/Permissions API/clipboard read) and the only `navigator.*` surface is `clipboard`; the documented permission/denial inventory is present. |
 | S6-20 | A Markdown cell with a `mermaid` fence renders `<pre><code>graph TD; A-->B</code></pre>`, creates no `.mermaid`/`.katex`/`.mjx-container` DOM, defines no Mermaid/MathJax/Katex global, requests no Mermaid/MathJax/Katex asset, produces no console/page error mentioning them, and the source loads no such asset; the trust model documents “not implemented / separate approval”. |
 
@@ -506,3 +507,23 @@ Evidence after the closure hardening, on the unchanged app blob
 mutants each failed **4/4**; stability **60/60** (46.5 s); full matrix **750/750** at `--workers=2`
 (14.1 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**;
 spec parse and scoped `git diff --check` clean.
+
+### 4.9 P5-D auditor remediation (AUD-P5D-01…04)
+
+Independent auditor decision `docs/audit/Notebook_Studio_Phase5D_Auditor_Decision.md` (commit
+`639cc06`) returned **APPROVE WITH FINDINGS**. The coverage/documentation items were closed:
+
+| Finding | Resolution |
+| --- | --- |
+| AUD-P5D-01 (Low): the Tab-stop proof covered only static controls; a `tabindex="-1"` on a dynamic export/cell/drawer/error control passed. | S6-17 now asserts `tabIndex >= 0` for cell actions, export menu items, drawer buttons and error-row buttons; the trust/record wording scopes the claim to controls in the Tab order and names roving tabs/listbox options as intentional exceptions. |
+| AUD-P5D-02 (Low): the reverse inventory covered only four tags plus double-quoted `role="button"`. | S6-17 now requires every static element with an interactive role (`button`, `menuitem`, `tab`, `option`, `combobox`, `textbox`, `checkbox`, `radio`, `switch`, `link`) and an id to be documented; the four export item ids were added to the inventory. |
+| AUD-P5D-03 (Informational): `#tabsList`’s label and `#statusErrorText` were documented but not asserted/listed. | S6-17 asserts `#tabsList` `aria-label="Notebooks"` and `#statusErrorText` role/`aria-live`; both are in trust model §8.1. |
+| AUD-P5D-04 (Informational): bracket `window['Notification']` / computed `navigator[k]` shapes were not caught. | S6-18 now rejects any bracket `navigator[...]` access and bracket `window['Notification']`. |
+
+Evidence after the auditor remediation, on the unchanged app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-D matrix **12/12**; dynamic-export-tabindex, undocumented-menuitem, tablist-label
+and bracket-window-reference mutants each failed **4/4**; stability **60/60** (43.1 s); full matrix
+**750/750** at `--workers=2` (14.8 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline
+syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.

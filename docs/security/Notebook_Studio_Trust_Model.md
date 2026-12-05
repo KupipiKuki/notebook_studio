@@ -374,10 +374,12 @@ control. Any SRI/CSP adoption is separate, separately tested work, not a blanket
 ### 8.1 Control inventory (S6-17)
 
 The S6-17 scan is DOM-based and runs on Chromium + Firefox on `file://` and loopback HTTP. Every
-interactive control below has a non-empty accessible name, a role and a non-negative tab index (a real
-Tab stop); container, label and live rows are asserted for their role/label semantics. Dynamic groups
-are asserted after the UI creates them. Status/live elements are listed for completeness even though
-they are not focus targets.
+interactive control that participates in the Tab order below has a non-empty accessible name, a role
+and a non-negative tab index (a real Tab stop); roving tab items (only the active tab is `0`) and
+listbox options (selected through `aria-activedescendant`) are intentional exceptions. Container,
+label and live rows are asserted for their role/label semantics. Dynamic groups are asserted after
+the UI creates them. Status/live elements are listed for completeness even though they are not focus
+targets.
 
 | Group | Selector / id | Accessible name source | Role | Keyboard path |
 | --- | --- | --- | --- | --- |
@@ -404,6 +406,7 @@ they are not focus targets.
 | Cell | `.cell-lang-select` | `aria-label` (cell number) | combobox | Tab / Arrow / type |
 | Cell | `.cell-action-btn` | `aria-label` (action + cell number) | button | Tab / Enter |
 | Export menu | `#exportDropdown [role="menuitem"]` | visible text | menuitem | Arrow / Home / End / Enter / Space / Esc |
+| Export menu | `#exportHtml` / `#exportIpynb` / `#exportJson` / `#exportMarkdown` | visible text | menuitem (`tabindex=0`) | Arrow / Enter / Space / Esc |
 | Inspector | `#varInspectorDrawer` | `aria-label` region | region | toggle from toolbar |
 | Inspector | `#btnRefreshVars` | visible text | button | Tab / Enter |
 | Inspector | `#btnCloseVarInspector` | `aria-label` | button | Tab / Enter / Esc |
@@ -413,6 +416,7 @@ they are not focus targets.
 | Error rows | `[data-error-action]` (copy/dismiss) | `aria-label` | button | Tab / Enter |
 | Status | `#saveStatusItem` | visible text + live | status | announcement only |
 | Status | `#statusErrorIndicator` | `aria-label` | button | Tab / Enter |
+| Status | `#statusErrorText` | visible text + live | status | announcement only |
 | Status | `#statusPythonRuntime` | visible text + live | status | announcement only |
 | Status | `#pyodideBanner` | visible text + live | status | announcement only |
 | Status | `#toastMessage` | visible text + live | status | announcement only |
