@@ -566,11 +566,12 @@ the shipped app is unchanged.
 
 ### 5.3 Static guards and spec hygiene (S6-21, S6-23)
 
-- S6-21 freezes the Phase 5 markers (tablist/tab roving model, palette focus trap/restore, drawer
-  semantics, live regions, inert panel, media queries, CodeMirror boot guard, workflow syntax+full
-  suite) plus the unchanged storage keys/`SCHEMA_VERSION = 1` and the selected Phase 1–4 invariants
-  (document/Jupyter formats, Studio Bus v2 limits, run commit gate, disposal, Pyodide queue, SQL cap,
-  JS/Pyodide timeouts, no output persistence, no test hooks, no Mermaid/MathJax).
+- S6-21 freezes representative source markers for the Phase 5 contract (tablist/tab roving model,
+  palette focus trap/restore, drawer semantics, live regions, inert panel, media queries, CodeMirror
+  boot guard, workflow syntax+full suite); the runtime behavior itself is covered by S6-02/S6-03/
+  S6-04. It also pins the unchanged storage keys/`SCHEMA_VERSION = 1` and the selected Phase 1–4
+  invariants (document/Jupyter formats, Studio Bus v2 limits, run commit gate, disposal, Pyodide
+  queue, SQL cap, JS/Pyodide timeouts, no output persistence, no test hooks, no Mermaid/MathJax).
 - S6-23 requires every `tests/phase5-*.spec.js` to be free of `.skip`/`.only`/`test.fixme`/
   `waitForTimeout(` and requires all rows S6-01…S6-24 to be exercised by at least one Phase 5 spec.
 
@@ -582,7 +583,7 @@ the shipped app is unchanged.
 
 ### 5.5 Final package evidence
 
-- Full matrix: **758/758 passed** at `--workers=2` (14.2 min), including rollback **2/2**.
+- Full matrix: **758/758 passed** at `--workers=2` (12.7 min), including rollback **2/2**.
 - Stability (`--repeat-each=5`, P5-E spec): **40/40 passed**.
 - Rollback: **2/2 passed**; `--list`: **758 tests in 23 files**.
 - Inline syntax: **OK (208,160 chars)**; spec parse and scoped `git diff --check`: clean.
@@ -623,3 +624,24 @@ Only the independent P5-E auditor may declare Gate G5; the coder and QA do not. 
 | S6-22 | The `### 5.4` table pins the live identity; the record names all five batches and every S6 row; the G5 status matches the presence/absence of an affirmative independent decision; the plan blob/SHA are unchanged; trust §7/§8 markers and dependency pins are present. |
 | S6-23 | Every `tests/phase5-*.spec.js` is free of `.skip`/`.only`/`test.fixme`/`waitForTimeout(`; all S6-01…S6-24 appear across the Phase 5 specs. |
 | S6-24 | `### 5.5` records full matrix/stability/rollback/`--list`/inline/diff, the live identity and the byte-exact G4/P5-A/P5-C controls; no `PENDING` remains. |
+
+### 5.9 P5-E QA remediation (QA-P5E-01…06)
+
+Independent QA report `docs/audit/Notebook_Studio_Phase5E_QAQC.md` (commit `1e0228d`) returned
+**PASS WITH FINDINGS**. The optional hardening was applied:
+
+| Finding | Resolution |
+| --- | --- |
+| QA-P5E-01 (Low): the G5 flip trusted a file-existence/marker check and missed the “Gate G5 is DECLARED” phrasing. | S6-22 accepts both `Gate G5: DECLARED` and `Gate G5 is DECLARED`, requires auditor/decision provenance markers in the decision document, and still requires `NOT DECLARED` absent an affirmative decision. The auditor remains the only authority; this is an audit-process control, not authentication. |
+| QA-P5E-02 (Informational): identity was live-vs-record only. | `EXPECTED_APP` now freezes the final blob/SHA-256/bytes/CRLF/lines in the spec, and the live identity must equal it as well as the record §5.4 row. |
+| QA-P5E-03 (Informational): “freezes” overstated the marker scope. | Record §5.3 now says representative source markers; runtime behavior is covered by S6-02/S6-03/S6-04. |
+| QA-P5E-04 (Informational): values were not pinned. | S6-24 requires `758/758`, `40/40`, `2/2` and `208,160` in `### 5.5`, and its `PENDING` scan is case-insensitive. |
+| QA-P5E-05/06 (Informational): row coverage is substring presence and docs mutants need repo writes. | Accepted and recorded as limitations; all 24 rows have real test titles, the skip/sleep scan is literal, and the app-identity half is exercised by the G4 control. |
+
+Evidence after the QA remediation, on the unchanged app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-E matrix **8/8**; G4 negative control **4 failed / 4 passed** (S6-21 2/2, S6-22
+2/2; S6-23/24 green); stability **40/40** (5.2 s); full matrix **758/758** at `--workers=2`
+(12.7 min); rollback **2/2**; `--list` **758 tests in 23 files**; inline syntax **OK (208,160 chars)**;
+spec parse and scoped `git diff --check` clean.

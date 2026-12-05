@@ -21,6 +21,15 @@ const docsDir = path.resolve(repo, 'docs');
 const PLAN_BLOB = '9941b6ba12fc6423a3ec81a530c97ac72ac964fc';
 const PLAN_SHA256 = '0ADF89542ACF3B9CDE0EEBD7C94542668CFA3CE1C8CD748B4F84DEF442A17B74';
 
+// Frozen final app identity (P5-E package).
+const EXPECTED_APP = {
+  blob: '84342be6cd84f3ad312ac747aeb2d1c70e76a33c',
+  sha: '7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C',
+  bytes: '256,613',
+  crlf: '6,373',
+  lines: '6,374',
+};
+
 // Byte-exact control identities recorded in the Phase 5 record.
 const CONTROLS = {
   g4: {
@@ -160,6 +169,9 @@ test.describe('phase5-e-static-guards', () => {
 
   test('S6-22: docs, live identity, plan and the G5 map are consistent', () => {
     const live = appIdentity();
+    // QA-P5E-02: the final shipped identity is frozen in code, not only in the
+    // record, so a coordinated app+record edit cannot silently pass.
+    expect(live).toEqual(EXPECTED_APP);
     const record = read('docs/remediation/Notebook_Studio_Phase5_Implementation_Record.md');
     const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
 
@@ -189,8 +201,12 @@ test.describe('phase5-e-static-guards', () => {
     let declared = false;
     if (existsSync(decisionPath)) {
       const decisionText = readFileSync(decisionPath, 'utf8');
-      const affirmative = /\bGate\s+G5\s*:\s*DECLARED\b/i.test(decisionText);
-      const negative = /\bGate\s+G5\s*:\s*NOT\s+DECLARED\b/i.test(decisionText);
+      // QA-P5E-01: provenance marker (an auditor decision document) and both
+      // accepted declaration phrasings ("Gate G5: DECLARED" / "Gate G5 is DECLARED").
+      expect(decisionText).toMatch(/auditor/i);
+      expect(decisionText).toMatch(/decision/i);
+      const affirmative = /\bGate\s+G5\s*(?::|\bis)\s*DECLARED\b/i.test(decisionText);
+      const negative = /\bGate\s+G5\s*(?::|\bis)\s*NOT\s+DECLARED\b/i.test(decisionText);
       declared = affirmative && !negative;
     }
     if (declared) {
@@ -267,7 +283,11 @@ test.describe('phase5-e-static-guards', () => {
     ]) {
       expect(lower, marker).toContain(marker);
     }
-    expect(evidence).not.toMatch(/PENDING/);
+    expect(evidence).not.toMatch(/pending/i);
+    // QA-P5E-04: the recorded final values are pinned, not only the labels.
+    for (const value of ['758/758', '40/40', '2/2', '208,160']) {
+      expect(evidence, value).toContain(value);
+    }
     // Byte-exact control identities are recorded.
     for (const value of [
       CONTROLS.g4.blob, CONTROLS.g4.sha, CONTROLS.g4.bytes,
