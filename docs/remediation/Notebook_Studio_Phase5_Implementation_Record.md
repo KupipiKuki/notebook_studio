@@ -546,3 +546,78 @@ Evidence after the QA closure, on the unchanged app blob
 mutants each failed **4/4**; stability **60/60** (41.2 s); full matrix **750/750** at `--workers=2`
 (13.6 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**;
 spec parse and scoped `git diff --check` clean.
+
+## 5. Batch P5-E — static guards, docs and final package (S6-21…S6-24)
+
+### 5.1 Scope
+
+Handoff §9: source guards for the Phase 5 accessibility/dependency/CI invariants and the unchanged
+Phase 1–4 boundaries; a docs/identity/Gate-G5 map; spec hygiene over every `tests/phase5-*.spec.js`;
+and the final package evidence with byte-exact controls. This batch adds tests and documentation only;
+the shipped app is unchanged.
+
+### 5.2 Change register
+
+| Area | Change |
+| --- | --- |
+| Shipped app | **Unchanged** from the P5-D final build: blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes / 6,373 CRLF / 6,374 lines. |
+| Tests | Added `tests/phase5-e-static-guards.spec.js` (S6-21 source guards, S6-22 docs/identity/G5 map, S6-23 spec hygiene, S6-24 final-package evidence). |
+| Docs | This section; the trust model Phase 5 sections already record the accessibility subset, dependency/decision inventory and non-claims. |
+
+### 5.3 Static guards and spec hygiene (S6-21, S6-23)
+
+- S6-21 freezes the Phase 5 markers (tablist/tab roving model, palette focus trap/restore, drawer
+  semantics, live regions, inert panel, media queries, CodeMirror boot guard, workflow syntax+full
+  suite) plus the unchanged storage keys/`SCHEMA_VERSION = 1` and the selected Phase 1–4 invariants
+  (document/Jupyter formats, Studio Bus v2 limits, run commit gate, disposal, Pyodide queue, SQL cap,
+  JS/Pyodide timeouts, no output persistence, no test hooks, no Mermaid/MathJax).
+- S6-23 requires every `tests/phase5-*.spec.js` to be free of `.skip`/`.only`/`test.fixme`/
+  `waitForTimeout(` and requires all rows S6-01…S6-24 to be exercised by at least one Phase 5 spec.
+
+### 5.4 Final package identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Live P5-E final | `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` | `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C` | 256,613 | 6,373 | 6,374 |
+
+### 5.5 Final package evidence
+
+- Full matrix: **758/758 passed** at `--workers=2` (14.2 min), including rollback **2/2**.
+- Stability (`--repeat-each=5`, P5-E spec): **40/40 passed**.
+- Rollback: **2/2 passed**; `--list`: **758 tests in 23 files**.
+- Inline syntax: **OK (208,160 chars)**; spec parse and scoped `git diff --check`: clean.
+- Identity: the live app is byte-identical to the P5-D final build (row above).
+- Byte-exact controls: G4 `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` / `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` / 241,891 bytes;
+  P5-A final `5ad13720832330c68b487f99c0192e77b4364bdf` / `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` / 254,087 bytes;
+  P5-C final `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` / `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C` / 256,613 bytes.
+
+### 5.6 Gate G5 map (auditor only)
+
+Gate G5 status: NOT DECLARED
+
+Only the independent P5-E auditor may declare Gate G5; the coder and QA do not. The map:
+
+| Row | Guard / evidence |
+| --- | --- |
+| S6-21 | `tests/phase5-e-static-guards.spec.js` source invariants |
+| S6-22 | live identity, record/trust markers, unchanged plan, G5 status |
+| S6-23 | Phase 5 spec hygiene and all-row coverage |
+| S6-24 | final package evidence and byte-exact controls |
+
+### 5.7 Limitations and non-claims
+
+- The guards are static/source and documentation assertions; runtime behavior remains covered by the
+  P5-A…P5-D specs on Chromium + Firefox (`file://` + loopback HTTP).
+- Scope remains the committed browser/origin matrix; WebKit, real OS pickers, real
+  Pyodide/matplotlib/sql.js and true CDN-denied operation stay outside it.
+- No accessibility-conformance claim, no offline claim, no SRI/CSP adoption and no Mermaid/MathJax
+  feature is added by this batch.
+
+### 5.8 Tests added (`tests/phase5-e-static-guards.spec.js`)
+
+| Row | Assertion |
+| --- | --- |
+| S6-21 | Phase 5 accessibility/dependency/CI markers and the selected Phase 1–4 invariants are present; no test hooks/skips/Mermaid assets. |
+| S6-22 | The `### 5.4` table pins the live identity; the record names all five batches and every S6 row; the G5 status matches the presence/absence of an affirmative independent decision; the plan blob/SHA are unchanged; trust §7/§8 markers and dependency pins are present. |
+| S6-23 | Every `tests/phase5-*.spec.js` is free of `.skip`/`.only`/`test.fixme`/`waitForTimeout(`; all S6-01…S6-24 appear across the Phase 5 specs. |
+| S6-24 | `### 5.5` records full matrix/stability/rollback/`--list`/inline/diff, the live identity and the byte-exact G4/P5-A/P5-C controls; no `PENDING` remains. |
