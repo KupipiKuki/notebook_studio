@@ -862,8 +862,9 @@ FINDINGS**; no app defect was found.
 
 - **QA-P4F-01 (Low, G4 guard) — CLOSED:** the record-wide phrase check let a partial §6.8
   “Gate G4: DECLARED” survive behind §6.1's “not declared” sentence. The guard now reads one explicit
-  `Gate G4 status:` marker and rejects any `Gate G4: DECLARED` prose until the auditor decision
-  document declares it.
+  `Gate G4 status:` marker and rejects a line-start coder-side `Gate G4: DECLARED` status claim until
+  the auditor decision document declares it. QA-P4F-06 also fixed the decision read so
+  `Gate G4: NOT DECLARED` is never treated as affirmative.
 - **QA-P4F-02 (Low, identity/plan pinning) — CLOSED:** the app identity is now asserted inside the
   §6.4 table (not record-wide), and the plan is pinned by its line-ending-independent git blob
   `9941b6ba…` and LF SHA-256 `0ADF8954…`, so both CRLF and LF checkouts pass.

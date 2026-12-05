@@ -213,7 +213,12 @@ test.describe('phase4-f-static-guards', () => {
     const decisionPath = path.resolve(docs, 'audit', 'Notebook_Studio_Phase4F_Auditor_Decision.md');
     let declared = false;
     if (existsSync(decisionPath)) {
-      declared = /Gate\s+G4[^\n]{0,20}DECLARED/i.test(readFileSync(decisionPath, 'utf8'));
+      const decisionText = readFileSync(decisionPath, 'utf8');
+      // Require an explicit affirmative decision and never read "NOT DECLARED"
+      // as affirmative (QA-P4F-06).
+      const affirmative = /\bGate\s+G4\s*:\s*DECLARED\b/i.test(decisionText);
+      const negative = /\bGate\s+G4\s*:\s*NOT\s+DECLARED\b/i.test(decisionText);
+      declared = affirmative && !negative;
     }
     if (declared) {
       expect(status[1]).toBe('DECLARED');
