@@ -100,6 +100,12 @@ const CLIPBOARD_SPY = `
     const fake = mode === 'missing' ? undefined : {
       writeText: function(text) {
         window.__copied = text;
+        if (mode === 'deferred') {
+          return new Promise(function(resolve, reject) {
+            window.__clipboardResolve = resolve;
+            window.__clipboardReject = reject;
+          });
+        }
         return mode === 'denied'
           ? Promise.reject(new Error('denied'))
           : Promise.resolve();
@@ -302,16 +308,22 @@ for (const origin of ORIGINS) {
       mon.expectNone();
     });
 
-    test('S5-24c N17: clipboard success passes exact text (cell and error log)', async ({ page }) => {
+    test('S5-24c N17: clipboard success passes exact text only after resolve', async ({ page }) => {
       const mon = h.trackErrors(page, origin);
-      await installClipboard(page, 'success');
+      await installClipboard(page, 'deferred');
       await openWorkspace(page, appUrl, workspace([cell('c', 'javascript', 'copy-me')]));
+      const toastBefore = await h.readToast(page);
+
       await clickCellAction(page, 0, 'copy');
+      await expect.poll(async () => page.evaluate(() => window.__copied), { timeout: 15000 })
+        .toBe('copy-me');
+      // QA-P4E-01: success must not be claimed before the write resolves.
+      expect(await h.readToast(page)).toBe(toastBefore);
+      await page.evaluate(() => window.__clipboardResolve());
       await expect.poll(() => h.readToast(page), { timeout: 15000 })
         .toBe('Cell code copied to clipboard');
-      expect(await page.evaluate(() => window.__copied)).toBe('copy-me');
 
-      // Error-log copy: one import failure creates one row.
+      // Error-log copy: one import failure creates one row; same deferred rule.
       await page.setInputFiles('#fileInput', {
         name: 'bad.json',
         mimeType: 'application/json',
@@ -321,10 +333,12 @@ for (const origin of ORIGINS) {
         .toContain('Error opening file');
       await page.click('#statusErrorIndicator');
       await page.locator('#errorLogList button[data-error-action="copy"]').first().click();
+      await expect.poll(async () => page.evaluate(() => window.__copied), { timeout: 15000 })
+        .toContain('Failed to open "bad.json"');
+      expect(await h.readToast(page)).not.toBe('Error copied to clipboard');
+      await page.evaluate(() => window.__clipboardResolve());
       await expect.poll(() => h.readToast(page), { timeout: 15000 })
         .toBe('Error copied to clipboard');
-      const copied = await page.evaluate(() => window.__copied);
-      expect(copied).toContain('Failed to open "bad.json"');
       mon.expectNone();
     });
 
@@ -422,6 +436,20 @@ for (const origin of ORIGINS) {
           [cell('c', 'javascript', 'keep me')], 'nbS', 'solo.nb',
           { unsavedNotebookIds: ['nbS'] }));
         await runPaletteCommand(page2, 'Save Notebook As');
+        await expect.poll(() => h.readToast(page2), { timeout: 15000 })
+          .toBe('Save failed: forced-object-url');
+        await expect.poll(async () => {
+          const raw = await h.readStorage(page2, 'np_notebook_state');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed.unsavedNotebookIds) &&
+            parsed.unsavedNotebookIds.indexOf('nbS') !== -1;
+        }, { timeout: 15000 }).toBe(true);
+
+        // QA-P4E-02: the in-memory flag must still be set too. A subsequent
+        // save attempt persists whatever the app currently believes; a mutant
+        // that clears only the in-memory set loses the flag here.
+        await page2.click('#btnSaveNotebook');
         await expect.poll(() => h.readToast(page2), { timeout: 15000 })
           .toBe('Save failed: forced-object-url');
         await expect.poll(async () => {

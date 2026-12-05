@@ -4479,7 +4479,7 @@
 
     nb.cells.forEach(function(cell, idx) {
       bodyHtml += '<div style="margin:20px 0; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">' +
-        '<div style="background:#f1f5f9; padding:6px 12px; font-size:12px; font-weight:600;">[' + (idx+1) + '] ' + cell.language.toUpperCase() + '</div>' +
+        '<div style="background:#f1f5f9; padding:6px 12px; font-size:12px; font-weight:600;">[' + (idx+1) + '] ' + escapeHtml(cell.language.toUpperCase()) + '</div>' +
         '<pre style="background:#fff; margin:0; padding:12px; overflow-x:auto;"><code>' + escapeHtml(cell.content) + '</code></pre>' +
         exportOutputHtml(cell) +
       '</div>';

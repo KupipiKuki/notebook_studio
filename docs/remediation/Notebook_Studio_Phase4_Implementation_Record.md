@@ -687,6 +687,7 @@ renderer change. No output is persisted.
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P4-E (P4-D final) | `69a5cfc4e5e90b14a899f91672e008809096cb66` | `C34CC2F85683D577AE3C91BB7BA6E8E0C51B70BA5B4B4B9875375E8619565F31` | 238,857 | 5,958 | 5,959 |
 | P4-E candidate | `d08abd8aae0f8e5b6bfd589a96584fd4a47ef753` | `54619A66684AFF59994EA5EB31FF30D0B302B4CBE51FB4234DA11E71BF508426` | 241,879 | 6,047 | 6,048 |
+| P4-E final (QA remediation) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
 
 Negative-control app: the byte-exact P4-D file extracted from blob `69a5cfc4…` to
 `%TEMP%\opencode\notebook-studio-pre-p4e.html` (`git hash-object --no-filters` verified).
@@ -704,10 +705,10 @@ boundaries. Ten tests map to the five rows (plus sub-cases and the reopen eviden
 | S5-23c | The exported HTML reopens from a temp `file://` path: title correct, zero scripts/iframes, `window.__pwned` unset, hostile `</pre><script>` and `onerror` text visible as text, and the HTML-preview note present. |
 | S5-24a | A denied clipboard write reports `Copy failed: denied`, records the text, and leaves no unhandled rejection (no page error). |
 | S5-24b | An absent clipboard API reports `Clipboard is unavailable in this browser` and logs once. |
-| S5-24c | A resolving clipboard gets the exact cell text and the error-log message; success toasts only on resolve. |
+| S5-24c | A deferred clipboard gets the exact cell text and the error-log message; success is never shown before the write resolves (QA-P4E-01), and then toasts on resolve. |
 | S5-25 | Open and Save-As cancel are silent: no chooser fallback, no download, no toast change, no log entry, no state change. |
 | S5-25b | A non-cancel open error logs and falls back to the hidden input; a non-cancel save error falls back to a download; a parse error is explicit with one log entry and no mutation. |
-| S5-26 | A native write failure falls back to a downloaded snapshot; a write failure plus a download failure shows `Save failed: forced-object-url` and keeps the unsaved flag in storage. |
+| S5-26 | A native write failure falls back to a downloaded snapshot; a write failure plus a download failure shows `Save failed: forced-object-url` and keeps the unsaved flag in storage **and in memory** (a later save attempt still persists it; QA-P4E-02). |
 | S5-27 | nbformat 3, `formatVersion: 2`, wrong format, NUL/binary, >5 MB and a source-less cell each give one explicit error, one log entry, and no tab/cell change. |
 
 ### 5.6 Evidence (P4-E)
@@ -733,3 +734,25 @@ boundaries. Ten tests map to the five rows (plus sub-cases and the reopen eviden
   document.
 - The P4-D control's five passing rows are locks, not weakened assertions; the five failing rows are
   the non-vacuous discriminators.
+
+### 5.8 QA remediation (QA-P4E-01..03)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase4E_QAQC.md`, `9dfd0fe`) returned **PASS WITH
+FINDINGS**.
+
+- **QA-P4E-01 (Low, test depth) — CLOSED:** a clipboard mutant that shows success before the write
+  resolves survived because S5-24c used an already-resolved promise. The test now installs a
+  **deferred** write, asserts the toast is unchanged before resolution, then resolves and asserts the
+  exact text plus the success toast, for both the per-cell and error-log copy. The early-success
+  mutant now fails S5-24c 4/4.
+- **QA-P4E-02 (Low, in-memory flag) — CLOSED:** S5-26 checked only persisted storage, so a mutant that
+  cleared only the in-memory set survived. The test now performs a second save attempt after the
+  double failure; the flag must still be persisted, which only holds if the in-memory set was not
+  cleared. The in-memory-clear mutant now fails 4/4.
+- **QA-P4E-03 (Informational, label escaping) — CLOSED:** the HTML export now escapes the language
+  label (`escapeHtml(cell.language.toUpperCase())`); the P4-F guard asserts the escape. No reachable
+  language was unsafe before, so this is defense in depth.
+
+Post-remediation evidence (final identity above, `f14f598a…`): P4-E matrix **40/40**; control
+**20 failed / 20 passed** (unchanged classification); stability **200/200**; spec parse and
+`git diff --check` clean. The full 670-test package is re-run in §6.
