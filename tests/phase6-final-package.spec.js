@@ -43,6 +43,10 @@ const FINAL = {
   crlf: 6373,
   lines: 6374,
 };
+// Canonical (LF) content hash of the final blob. The audited Windows checkout is pinned to
+// CRLF by .gitattributes; comparing the canonical blob/LF hash keeps the reconstruction proof
+// valid on any line-ending checkout.
+const FINAL_LF_SHA = '85DB8DF95468AA246934C894A25E2E8907B7A2CD7B22DBF79D8DB276730E1440';
 const BASE = {
   blob: 'd0dddc013c760e3047907d3c7948cede9be85a5a',
   sha: '259C0A7ED880E90C34E2409696494A83CFD59326E33CEA4CC1914AF9770AD944',
@@ -184,11 +188,14 @@ test.describe('phase6-final-package', () => {
         cwd: tmp,
         stdio: 'pipe',
       });
-      const rebuilt = fs.readFileSync(path.join(tmp, 'scripts', 'notebook-studio.html'));
-      expect(rebuilt.length).toBe(FINAL.size);
-      expect(crypto.createHash('sha256').update(rebuilt).digest('hex').toUpperCase()).toBe(
-        FINAL.sha
+      const rebuilt = fs.readFileSync(
+        path.join(tmp, 'scripts', 'notebook-studio.html'),
+        'utf8'
       );
+      const canonical = rebuilt.replace(/\r\n/g, '\n');
+      expect(
+        crypto.createHash('sha256').update(canonical, 'utf8').digest('hex').toUpperCase()
+      ).toBe(FINAL_LF_SHA);
       const rebuiltBlob = execFileSync('git', ['hash-object', 'scripts/notebook-studio.html'], {
         cwd: tmp,
         encoding: 'utf8',

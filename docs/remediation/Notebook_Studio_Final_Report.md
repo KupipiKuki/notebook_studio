@@ -160,8 +160,10 @@ counted as a pass.
   `index d0dddc0..84342be 100644`.
 - Reconstruction in a clean temporary directory: copy the baseline bytes to
   `scripts/notebook-studio.html`, run `git apply --whitespace=nowarn Notebook_Studio_Final.patch`;
-  the result is SHA-256 `7220600B…`, blob `84342be6…`, 256,613 bytes — byte-for-byte identical to
-  the frozen final. The guard `tests/phase6-final-package.spec.js` re-runs this proof.
+  the result has Git blob `84342be6…` and canonical LF SHA-256 `85DB8DF9…` (250,240 bytes). On the
+  audited Windows checkout `.gitattributes` pins the shipped CRLF file at SHA-256 `7220600B…` /
+  256,613 bytes. The guard `tests/phase6-final-package.spec.js` re-runs this proof using the
+  canonical blob/LF hash, so it holds on any line-ending checkout.
 - `.gitattributes` pins the audited line endings and treats the raw patch as binary
   (`-text -whitespace`), so the patch's faithful source whitespace is not a diff-hygiene error and
   the app/docs/specs check out with the same bytes on other platforms.

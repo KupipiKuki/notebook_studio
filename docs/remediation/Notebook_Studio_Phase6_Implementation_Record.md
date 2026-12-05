@@ -89,8 +89,9 @@ CDN/environment-noise failure is counted as a pass.
 - `docs/remediation/Notebook_Studio_Final.patch` — 234,675 bytes, SHA-256
   `89E9983BC52B8E9EB2C9AE2D2C16255D146B0FCB4C0C61434E582580D55D5BDF`.
 - Copy baseline bytes to `<temp>/scripts/notebook-studio.html`, run
-  `git apply --whitespace=nowarn Notebook_Studio_Final.patch` → SHA-256 `7220600B…`, blob
-  `84342be6…`, 256,613 bytes. Byte-exact. Guard S7-06 re-runs this.
+  `git apply --whitespace=nowarn Notebook_Studio_Final.patch` → Git blob `84342be6…`, canonical LF
+  SHA-256 `85DB8DF9…` (250,240 bytes). The audited Windows checkout is pinned to CRLF by
+  `.gitattributes` (SHA-256 `7220600B…`, 256,613 bytes). Guard S7-06 re-runs the canonical proof.
 
 ## 4. Deliverables
 
