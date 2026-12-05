@@ -346,6 +346,31 @@ dependency was changed. The panel is static markup plus the existing inline scri
   by earlier phases.
 - CI was not executed on GitHub in this environment; only the committed workflow and the equivalent
   local commands are verified.
+- **Partial core-only CDN failure:** if only `codemirror.min.js` is missing while modes/addons still
+  load, the panel shows, the background is inert and storage is untouched, but those third-party mode
+  scripts throw `CodeMirror is not defined` page errors before the inline guard can run. The app still
+  fails closed; S6-15 intentionally aborts the whole `codemirror/**` set, so this partial-failure noise
+  is a documented limitation rather than an app error.
+
+### 3.8 P5-C auditor remediation (AUD-P5C-01…06)
+
+Independent auditor decision `docs/audit/Notebook_Studio_Phase5C_Auditor_Decision.md` (commit `55a7d55`)
+returned **APPROVE WITH FINDINGS**. The actionable depth items were closed; AUD-P5C-01 is documented.
+
+| Finding | Resolution |
+| --- | --- |
+| AUD-P5C-01 (Low): core-only failure still throws mode-script page errors. | Documented in §3.6 and trust model §7.4 as a partial third-party failure: the panel/storage/inert contract still holds, but mode-script errors cannot be suppressed from the inline app. S6-15 keeps the whole-set abort. |
+| AUD-P5C-02 (Low): no-write proof wrapped only `setItem`. | S6-15 now records `setItem`, `removeItem` and `clear`, and asserts zero recorded operations. The static guard proof now requires only comments/whitespace between `'use strict';` and the guard and puts the guard before any `localStorage` access. |
+| AUD-P5C-03 (Low): inert check accepted one sibling. | S6-15 now requires every non-panel, non-script body child to be `inert` and `aria-hidden="true"`. |
+| AUD-P5C-04 (Low): the panel's no-offline claim was not negative-pinned. | S6-15 asserts the panel text does not contain `offline`. |
+| AUD-P5C-05 (Informational): tag arrays were sorted; SRI regex was narrow. | S6-16 now asserts the exact tag order (core before modes/addons) and uses a quote/space-tolerant SRI regex; the prefix allowlist is retained and documented. |
+| AUD-P5C-06 (Informational): textual console correlation. | S6-15 now requires each console error's location URL to be a CodeMirror URL, or (when no URL is reported) the exact pinned CodeMirror tag URL in the text. |
+
+Evidence on the unchanged app blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-C matrix **8/8**; prior-batch control **6 failed / 2 passed**; stability **40/40**;
+full matrix **738/738** at `--workers=2` (13.5 min) including rollback **2/2**; `--list` **738 tests
+in 21 files**; inline syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.
 
 ### 3.7 P5-C QA remediation (QA-P5C-01…07)
 

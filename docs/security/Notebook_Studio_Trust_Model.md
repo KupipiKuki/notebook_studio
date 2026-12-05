@@ -344,6 +344,10 @@ initializes no editors or notebook UI, and leaves `localStorage` untouched. A re
 dependency restored boots normally. This is **not** an offline-execution feature and the app makes
 **no offline-execution claim**: optional dependencies keep their fail-closed/lazy errors. True
 CDN-denied operation is outside the verified matrix; S6-15 uses a labeled route-abort boot fixture.
+A partial failure where only the core CodeMirror file is missing while modes/addons still load also
+shows the panel, inerts the background and leaves storage untouched; the mode scripts themselves throw
+`CodeMirror is not defined` before the inline guard runs, which is third-party script noise, not an
+app error.
 
 ### 7.5 SRI and CSP decision (this phase)
 

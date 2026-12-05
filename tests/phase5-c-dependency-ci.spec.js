@@ -49,29 +49,55 @@ for (const origin of ORIGINS) {
       });
       page.on('requestfailed', (r) => failedRequests.push(r.url()));
 
-      // QA-P5C-01: prove the guard is source-ordered before loadState().
+      // QA-P5C-01 / AUD-P5C-02: prove the guard is the first executable
+      // statement after 'use strict' (comments/whitespace only before it) and
+      // precedes both loadState() and any localStorage access.
       const appSource = fs.readFileSync(appPath, 'utf8');
-      const guardIndex = appSource.indexOf("typeof window.CodeMirror === 'undefined'");
+      const guardIndex = appSource.indexOf("if (typeof window.CodeMirror === 'undefined')");
       const loadStateIndex = appSource.indexOf('loadState();');
+      const storageIndex = appSource.indexOf('localStorage');
+      const iifeStart = appSource.indexOf('(function() {');
+      const strictIndex = appSource.indexOf("'use strict';", iifeStart);
       expect(guardIndex).toBeGreaterThan(-1);
       expect(loadStateIndex).toBeGreaterThan(-1);
+      expect(storageIndex).toBeGreaterThan(-1);
+      expect(iifeStart).toBeGreaterThan(-1);
+      expect(strictIndex).toBeGreaterThan(iifeStart);
+      expect(guardIndex).toBeLessThan(storageIndex);
       expect(guardIndex).toBeLessThan(loadStateIndex);
+      const betweenStrictAndGuard = appSource
+        .slice(strictIndex + "'use strict';".length, guardIndex)
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\n]*/g, '')
+        .trim();
+      expect(betweenStrictAndGuard).toBe('');
 
       let blockCdn = true;
       await page.route('**/codemirror/**', (route) => (
         blockCdn ? route.abort() : route.continue()
       ));
 
-      // QA-P5C-01: seed and instrument in one init script. Any write the app
-      // performs after boot is recorded; the seed write itself is not counted.
+      // QA-P5C-01 / AUD-P5C-02: seed and instrument in one init script. Any
+      // write/remove/clear the app performs after boot is recorded; the seed
+      // itself bypasses the wrapper.
       const seeded = JSON.stringify(h.soloWorkspace());
       await page.addInitScript((state) => {
         if (window.parent !== window) return;
         window.__storageWrites = [];
         const realSetItem = Storage.prototype.setItem;
+        const realRemoveItem = Storage.prototype.removeItem;
+        const realClear = Storage.prototype.clear;
         Storage.prototype.setItem = function(key, value) {
-          window.__storageWrites.push(String(key));
+          window.__storageWrites.push('set:' + String(key));
           return realSetItem.call(this, key, value);
+        };
+        Storage.prototype.removeItem = function(key) {
+          window.__storageWrites.push('remove:' + String(key));
+          return realRemoveItem.call(this, key);
+        };
+        Storage.prototype.clear = function() {
+          window.__storageWrites.push('clear');
+          return realClear.call(this);
         };
         if (localStorage.getItem('np_notebook_state') === null) {
           realSetItem.call(localStorage, 'np_notebook_state', state);
@@ -86,25 +112,32 @@ for (const origin of ORIGINS) {
       await expect(panel).toContainText('network access on first load');
       await expect(panel).toContainText('No notebook was opened');
       await expect(panel).toContainText('browser storage was not modified');
+      // AUD-P5C-04: the panel must not claim offline operation.
+      expect(await panel.textContent()).not.toMatch(/\boffline\b/i);
 
-      // QA-P5C-06: the panel owns focus and the rest of the document is inert.
+      // QA-P5C-06 / AUD-P5C-03: the panel owns focus and EVERY other body
+      // child (not scripts) is inert and aria-hidden.
       await expect(panel).toBeFocused();
       const focusState = await page.evaluate(() => {
         const p = document.getElementById('dependencyFailure');
-        let inertSiblings = 0;
-        for (const el of document.body.children) {
-          if (el !== p && el.tagName !== 'SCRIPT' && el.hasAttribute('inert')) inertSiblings++;
-        }
+        const others = Array.prototype.filter.call(
+          document.body.children,
+          (el) => el !== p && el.tagName !== 'SCRIPT'
+        );
+        const inertSiblings = others.filter((el) =>
+          el.hasAttribute('inert') && el.getAttribute('aria-hidden') === 'true').length;
         const btn = document.getElementById('btnNewNotebook');
         if (btn) btn.focus();
         return {
           active: document.activeElement === p,
+          totalSiblings: others.length,
           inertSiblings: inertSiblings,
           backgroundFocusable: document.activeElement === btn,
         };
       });
       expect(focusState.active).toBe(true);
-      expect(focusState.inertSiblings).toBeGreaterThan(0);
+      expect(focusState.totalSiblings).toBeGreaterThan(0);
+      expect(focusState.inertSiblings).toBe(focusState.totalSiblings);
       expect(focusState.backgroundFocusable).toBe(false);
       await page.keyboard.press('Tab');
       await expect(panel).toBeFocused();
@@ -123,12 +156,17 @@ for (const origin of ORIGINS) {
       expect(storage.keys).toEqual(['np_notebook_state']);
       expect(storage.state).toBe(seeded);
 
-      // QA-P5C-02: the only console noise is the blocked CodeMirror resource.
-      // Correlate by message location (or text) rather than a loose substring.
+      // QA-P5C-02 / AUD-P5C-06: the only console noise is the blocked CodeMirror
+      // resource. Require the console location URL to be a CodeMirror URL, or
+      // (when the browser reports no URL) the exact pinned CodeMirror tag URL in
+      // the message text. An injected generic app error fails.
       expect(pageErrors).toEqual([]);
       expect(failedRequests.some((url) => /codemirror/i.test(url))).toBe(true);
+      const pinnedCodeMirrorTag = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/';
       for (const entry of consoleErrors) {
-        expect(entry.text + ' ' + entry.url, JSON.stringify(entry)).toMatch(/codemirror/i);
+        const urlOk = /codemirror/i.test(entry.url);
+        const textOk = entry.text.indexOf(pinnedCodeMirrorTag) !== -1;
+        expect(urlOk || textOk, JSON.stringify(entry)).toBe(true);
       }
 
       // Restoring the dependency and reloading boots the seeded notebook.
@@ -157,8 +195,9 @@ test.describe('phase5c-static-guards', () => {
     expect(app).toContain('Editor dependency unavailable');
     expect(app).toContain('No notebook was opened and browser storage was not modified');
 
-    // QA-P5C-03: the exact external tag set is pinned (not a subset). Any new,
-    // removed, re-pinned or reordered dependency fails this equality.
+    // QA-P5C-03 / AUD-P5C-05: the exact external tag set AND its load order are
+    // pinned (CodeMirror core before modes/addons). Any new, removed, re-pinned
+    // or reordered dependency fails this equality.
     const expectedTagUrls = [
       'https://fonts.googleapis.com',
       'https://fonts.gstatic.com',
@@ -184,7 +223,7 @@ test.describe('phase5c-static-guards', () => {
     const tagRe = /(?:src|href)="(https:\/\/[^"]+)"/g;
     let tagMatch;
     while ((tagMatch = tagRe.exec(app)) !== null) tagUrls.push(tagMatch[1]);
-    expect(tagUrls.slice().sort()).toEqual(expectedTagUrls.slice().sort());
+    expect(tagUrls).toEqual(expectedTagUrls);
 
     // Every HTTPS reference in the whole file (tags, lazy loaders and loader
     // prefixes) must stay inside the pinned allowlist. This catches a URL added
@@ -216,7 +255,7 @@ test.describe('phase5c-static-guards', () => {
     // preview iframe, whose meta is literal source, and the sandboxed
     // JavaScript runner, whose meta is escaped inside a JS string). Neither is
     // a document-level CSP for the app itself.
-    expect(app).not.toMatch(/\sintegrity="sha(256|384|512)-/);
+    expect(app).not.toMatch(/\sintegrity\s*=\s*['"]sha(256|384|512)-/i);
     const beforeFirstScript = app.slice(0, app.indexOf('<script'));
     expect(beforeFirstScript).not.toContain('Content-Security-Policy');
     expect((app.match(/Content-Security-Policy/g) || []).length).toBe(2);
