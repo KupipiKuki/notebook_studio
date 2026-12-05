@@ -511,7 +511,7 @@ exports, import, renderers, storage keys other than the one documented addition,
   best-effort single-winner protocol over localStorage (no CAS) and is guaranteed only within one
   origin/browser profile; this is documented, not implied.
 - **Truthful status**: a queue write or broadcast is never "Delivered". A v1 peer that never acks is a
-  valid receiver and the sender stays `Queued…`.
+  valid receiver (it consumes the shared queue entry) and the sender stays `Queued…`.
 - **Legacy acceptance**: a message with no `schemaVersion` is normalized and deduped like a v2 one; a
   v2 message is accepted by a v1 receiver because the six legacy fields remain and unknown fields are
   ignored (pinned peer excerpts in the protocol document).
@@ -808,7 +808,7 @@ schema, renderer, export content or bus behavior changed in P4-F.
 | | Blob (git) | SHA-256 | Bytes | CRLF pairs | Lines |
 | --- | --- | --- | ---: | ---: | ---: |
 | Shipped app (P4-E final, unchanged in P4-F) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
-| Plan (frozen) | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` | `8A2B466EA9A6815511F3C72E391741650D66F9E28BB004AFD46B4E50351DB822` | 36,116 | — | — |
+| Plan (frozen; git blob + LF form) | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` | `0ADF89542ACF3B9CDE0EEBD7C94542668CFA3CE1C8CD748B4F84DEF442A17B74` (LF) | 35,867 (LF) | — | — |
 
 Pinned peers: Markdown Studio `92b635c2aa6499687e573b5f67ba7809d3d10007` (blob
 `567402aac4d087dd1695309fd2a561c8d033de9d`), Notepad Studio
@@ -849,5 +849,33 @@ with SHA-256 values in the protocol document.
 
 ### 6.8 Gate G4 status
 
-**Not declared by the coder.** The independent auditor decides P4-F and Gate G4 on independently
-reproduced evidence; only that decision may declare G4.
+Gate G4 status: NOT DECLARED (coder; the independent auditor decides).
+
+The independent auditor decides P4-F and Gate G4 on independently reproduced evidence; only that
+decision may declare G4. After the decision, this line becomes `Gate G4 status: DECLARED` and S5-29
+accepts it only when the auditor decision document also declares it.
+
+### 6.9 QA remediation (QA-P4F-01..05)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase4F_QAQC.md`, `ef2457d`) returned **PASS WITH
+FINDINGS**; no app defect was found.
+
+- **QA-P4F-01 (Low, G4 guard) — CLOSED:** the record-wide phrase check let a partial §6.8
+  “Gate G4: DECLARED” survive behind §6.1's “not declared” sentence. The guard now reads one explicit
+  `Gate G4 status:` marker and rejects any `Gate G4: DECLARED` prose until the auditor decision
+  document declares it.
+- **QA-P4F-02 (Low, identity/plan pinning) — CLOSED:** the app identity is now asserted inside the
+  §6.4 table (not record-wide), and the plan is pinned by its line-ending-independent git blob
+  `9941b6ba…` and LF SHA-256 `0ADF8954…`, so both CRLF and LF checkouts pass.
+- **QA-P4F-03 (Informational, plot cap wording) — CLOSED:** the trust model now says the decoded
+  2 MiB PNG cap is enforced on import; export validates the data-URL shape.
+- **QA-P4F-04 (Informational, v1 peer wording) — CLOSED:** the trust model and record state that a
+  non-acking v1 peer consumes the shared queue entry while the sender still reports `Queued…`.
+- **QA-P4F-05 (Informational, row-summary precision) — CLOSED/NOTED:** S5-28 now asserts the exact
+  `gemini_studio_*` key set and the picker markers; S5-29 pins both peer SHA-256 values. Row coverage
+  in S5-30 remains a textual presence check by design (the runtime rows carry behavior).
+
+Post-remediation evidence (app unchanged, blob `f14f598a…`): static guards **6/6**; the three QA
+survivors (corrupt only the §6.4 identity, add a line-start coder-side `Gate G4: DECLARED`, corrupt a
+peer SHA-256) each fail S5-29; full matrix **670/670** at `--workers=4`; stability **30/30**; rollback
+**2/2**; `--list` **670 in 18 files**; inline **198,697**; `git diff --check` clean.

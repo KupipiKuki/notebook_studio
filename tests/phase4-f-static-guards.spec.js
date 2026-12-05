@@ -13,10 +13,20 @@ const repo = path.resolve(here, '..');
 const appPath = path.resolve(repo, 'scripts', 'notebook-studio.html');
 const testsDir = path.resolve(repo, 'tests');
 const docs = path.resolve(repo, 'docs');
-const PLAN_SHA256 = '8A2B466EA9A6815511F3C72E391741650D66F9E28BB004AFD46B4E50351DB822';
+const PLAN_SHA256 = '0ADF89542ACF3B9CDE0EEBD7C94542668CFA3CE1C8CD748B4F84DEF442A17B74';
+const PLAN_BLOB = '9941b6ba12fc6423a3ec81a530c97ac72ac964fc';
+const PEER_MD_SHA = '759C2A95F27D576BD2D0979A8AA05AE471FB21BCC57113E0D70F529261C13139';
+const PEER_NP_SHA = 'CD5B49DF8957C7FBFFBC0E05BEBF65BFEEF7E62846C56D9AE738FBD7688AA156';
 
 function read(rel) {
   return readFileSync(path.resolve(repo, rel), 'utf8');
+}
+
+function section(text, start, end) {
+  const i = text.indexOf(start);
+  if (i < 0) return '';
+  const j = text.indexOf(end, i + start.length);
+  return text.slice(i, j < 0 ? undefined : j);
 }
 
 function appIdentity() {
@@ -108,6 +118,16 @@ test.describe('phase4-f-static-guards', () => {
     expect(app).toContain('function copyTextToClipboard(text, successMessage)');
     // QA-P4E-03: the HTML export language label is escaped too.
     expect(app).toContain('escapeHtml(cell.language.toUpperCase())');
+    expect(app).toContain('showOpenFilePicker');
+    expect(app).toContain('showSaveFilePicker');
+    expect(app).toContain('AbortError');
+    // Exactly the documented bus/queue state keys exist (no extra v2 key).
+    const busKeys = Array.from(new Set(app.match(/gemini_studio_[a-z0-9_]+/g) || [])).sort();
+    expect(busKeys).toEqual([
+      'gemini_studio_bus',
+      'gemini_studio_bus_state_v2',
+      'gemini_studio_transfer_queue_v1',
+    ]);
     expect(app).toContain("'Export failed: ' + result.error");
     expect(app).toContain("'Save failed: ' + outcome.error");
     expect(app).toContain("'Clipboard is unavailable in this browser'");
@@ -135,13 +155,16 @@ test.describe('phase4-f-static-guards', () => {
   test('S5-29 N05..N17: docs, protocol pins, record identity and G4 status are consistent', () => {
     const id = appIdentity();
     const record = read('docs/remediation/Notebook_Studio_Phase4_Implementation_Record.md');
-    expect(record).toContain(id.sha);
-    expect(record).toContain(id.blob);
-    expect(record).toContain(id.bytes);
-    expect(record).toContain(id.crlf);
-    expect(record).toContain(id.lines);
+    // QA-P4F-02: the final identity must be pinned in the §6.4 table itself,
+    // not merely somewhere in the record.
+    const finalTable = section(record, '### 6.4 Final package identity', '### 6.5');
+    expect(finalTable.length).toBeGreaterThan(0);
+    expect(finalTable).toContain(id.sha);
+    expect(finalTable).toContain(id.blob);
+    expect(finalTable).toContain(id.bytes);
+    expect(finalTable).toContain(id.crlf);
+    expect(finalTable).toContain(id.lines);
     expect(record).toContain('## 6. Batch P4-F');
-    expect(record).toContain('Gate G4');
     for (let i = 1; i <= 30; i++) {
       expect(record, 'S5-' + i).toContain('S5-' + String(i).padStart(2, '0'));
     }
@@ -151,6 +174,8 @@ test.describe('phase4-f-static-guards', () => {
     expect(protocol).toContain('690cfc8e8e032fe78044da5fcdbe961baffde3c4');
     expect(protocol).toContain('567402aac4d087dd1695309fd2a561c8d033de9d');
     expect(protocol).toContain('5c30b6328d46e3fad07f3e67b6a10c8c61c29d66');
+    expect(protocol).toContain(PEER_MD_SHA);
+    expect(protocol).toContain(PEER_NP_SHA);
     expect(protocol).toContain('gemini_studio_transfer_queue_v1');
     expect(protocol).toContain('v2 is additive');
     expect(protocol).toContain('Addendum A');
@@ -169,21 +194,34 @@ test.describe('phase4-f-static-guards', () => {
       expect(trust, marker).toContain(marker);
     }
 
-    const plan = read('notebook_studio_remediation_plan.md');
-    expect(createHash('sha256').update(plan).digest('hex').toUpperCase()).toBe(PLAN_SHA256);
+    // QA-P4F-02: pin the plan by its line-ending-independent git blob and LF
+    // SHA-256 so both a CRLF checkout and an LF checkout pass.
+    const planText = read('notebook_studio_remediation_plan.md');
+    const planLf = Buffer.from(planText.replace(/\r\n/g, '\n'), 'utf8');
+    expect(createHash('sha1')
+      .update('blob ' + planLf.length + '\0')
+      .update(planLf)
+      .digest('hex')).toBe(PLAN_BLOB);
+    expect(createHash('sha256').update(planLf).digest('hex').toUpperCase())
+      .toBe(PLAN_SHA256);
 
-    // G4 is only declared by the independent auditor: before the decision the
-    // record must not claim it; once the decision document exists and declares
-    // it, the record must agree. This stays valid across the declaration step.
+    // QA-P4F-01: check the single explicit status marker, not a record-wide
+    // phrase. A coder-side "DECLARED" is rejected until the auditor decision
+    // document exists and declares it.
+    const status = /Gate G4 status:\s*(NOT DECLARED|DECLARED)/.exec(record);
+    expect(status).toBeTruthy();
     const decisionPath = path.resolve(docs, 'audit', 'Notebook_Studio_Phase4F_Auditor_Decision.md');
     let declared = false;
     if (existsSync(decisionPath)) {
-      declared = /Gate G4:\s*DECLARED/.test(readFileSync(decisionPath, 'utf8'));
+      declared = /Gate\s+G4[^\n]{0,20}DECLARED/i.test(readFileSync(decisionPath, 'utf8'));
     }
     if (declared) {
-      expect(record).toMatch(/Gate G4[^\n]*DECLARED/);
+      expect(status[1]).toBe('DECLARED');
     } else {
-      expect(record).toMatch(/Gate G4[^\n]*(not declared|NOT DECLARED|pending)/i);
+      expect(status[1]).toBe('NOT DECLARED');
+      // Only a line-start status claim counts; prose that discusses the phrase
+      // (for example this remediation note) is not a declaration.
+      expect(record).not.toMatch(/^\s*Gate G4:\s*DECLARED\s*$/mi);
     }
   });
 

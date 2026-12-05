@@ -222,8 +222,8 @@ This section records the Phase 4 boundaries and limits; §1–§5 remain the ear
   draft-04 subset validator (no runtime dependency). Markdown cells have no `outputs` or
   `execution_count`; code cells always carry an outputs array.
 - Only committed `outputModel` blocks are exported: stdout/stderr streams, `text/plain`, tables as
-  TSV text, HTML/CSS previews as an explicit note, and plots as a strictly validated PNG (≤ 2 MiB
-  decoded). No raw preview HTML/CSS is emitted.
+  TSV text, HTML/CSS previews as an explicit note, and plots as a strictly validated PNG data URL
+  (the decoded 2 MiB cap is enforced on import, not on export). No raw preview HTML/CSS is emitted.
 - A polyglot notebook omits `language_info`/`kernelspec` and declares its languages explicitly; a
   single Python/JavaScript notebook gets matching metadata. Language and cell identity ride in cell
   metadata (nbformat 4.4 has no cell id).
@@ -256,7 +256,8 @@ This section records the Phase 4 boundaries and limits; §1–§5 remain the ear
   (no insert, ack or processed record) so a later retry delivers it.
 - Status is acknowledgement-gated: `Sending …` only until an ack, `Delivered to <TARGET>` only after a
   live or durable ack, otherwise `Queued for <TARGET> (not yet acknowledged)`. A queue write or
-  broadcast is never a delivery claim. A v1 peer that never acks stays queued.
+  broadcast is never a delivery claim. A v1 peer never acks: it consumes the shared queue entry,
+  while the sender still truthfully reports `Queued… (not yet acknowledged)`.
 - Scope is one origin/browser profile: cross-app delivery requires a shared origin (loopback HTTP);
   `file://` documents are opaque origins in the tested Chromium, so cross-file delivery is not
   guaranteed. The claim is a best-effort single-winner protocol over localStorage (no CAS), not a
