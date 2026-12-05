@@ -23,14 +23,14 @@ the tested text set; 360 and 768 narrow layouts. No P5-B…P5-E behavior is clai
 | --- | --- |
 | CSS utilities and focus | Added `.sr-only`; global `:focus-visible` outline (3px accent, 2px offset) with explicit rules for tabs, cell actions, dropdown items, palette options and install buttons; `.tab-close` is now a button reset with a visible focus outline. |
 | Responsive CSS | Added `@media (max-width: 900px)` and `(max-width: 600px)`: header/actions/toolbar/status wrap, tab bar keeps its own horizontal scroll, container padding shrinks, cell header and package input wrap, `statusbar-right` is hidden at 600px. No page-level horizontal scrolling is introduced. |
-| Toolbar/markup names | Export trigger exposes `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`; export items are `role="menuitem" tabindex="0"`. Width toggle exposes `aria-pressed`; inspector toggle exposes `aria-controls`/`aria-expanded`; palette trigger exposes `aria-haspopup="dialog"`/`aria-expanded`; theme toggle label changes with the current theme (`Switch to light theme` / `Switch to dark theme`) instead of `aria-pressed`; file and package inputs are labelled; decorative SVGs are `aria-hidden`. |
+| Toolbar/markup names | Export trigger exposes `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`; export items are `role="menuitem" tabindex="0"`. Width toggle exposes `aria-pressed`; inspector toggle exposes `aria-controls`/`aria-expanded`; palette trigger exposes `aria-haspopup="dialog"`/`aria-expanded`; theme toggle label changes with the current theme (`Switch to light theme` / `Switch to dark theme`) instead of `aria-pressed`; file and package inputs are labelled; icon-only controls are explicitly labelled and the SVG glyph inside a labelled control is `aria-hidden` where it is purely decorative (some toolbar inline icons are not individually marked, but no control lacks a name). |
 | Tabs | `#tabsList` is `role="tablist"`; each tab is `role="tab"` with an explicit name, `aria-selected`, a stable id and roving `tabindex`; ArrowLeft/ArrowRight/Home/End move focus; Enter/Space activates; the close control is a real `<button class="tab-close">` with a per-notebook name; focus returns to the active tab after keyboard activation. Existing `.tab-item`/`.tab-close` click selectors are unchanged. |
 | Command palette | Overlay is presentation; the panel is `role="dialog" aria-modal="true"` labelled by a visually hidden title; the input is a labelled `combobox` with `aria-controls`, `aria-expanded` and `aria-activedescendant`; options carry ids, `role="option"` and `aria-selected`; Tab/Shift+Tab stay in the dialog; Esc and overlay click close; the opener is captured and focus is restored. Opening/focusing uses `requestAnimationFrame` instead of a fixed sleep. |
 | Drawers | Variable inspector and error log are labelled `region`s with `aria-hidden` and `inert` while closed. Their toggles expose `aria-expanded`; close controls are real named buttons; Esc and close hide the drawer and restore focus to the toggle. Error rows continue to use data-only delegated handlers. |
 | Live regions | Toast (`role=status`, `aria-live=polite`, `aria-atomic`), save status, error count text, Python runtime status and the Python loading banner are live regions. Error-count changes still update the same visible text. |
-| Export menu keyboard | Arrow/Home/End navigation, Enter/Space activation, Esc/Tab close with focus return to the trigger; `aria-expanded` stays in sync with the menu state. |
+| Export menu keyboard | Arrow/Home/End navigation and Enter/Space activation; Esc closes and returns focus to the trigger; Tab closes and lets focus continue to the next control (native menu order). `aria-expanded` stays in sync with the menu state. |
 | Theme/width state | Theme switching updates the toggle's accessible label; width switching keeps `aria-pressed` in sync with the current mode. |
-| Contrast tokens | Light theme: `--danger` `#b91c1c`, `--success` `#047857`, `--warning` `#b45309`, `--text-muted` `#5a6a7d`, tag colours `#1d4ed8`/`#92400e`/`#0369a1`/`#b91c1c`, `--danger-on` white. Dark theme: `--accent` `#6264ef` (white text remains ≥4.5:1), `--accent-ink` `#a5b4fc` for accent-coloured text, `--danger-on` dark. Both gradients end at `#0e7490` so white text on the gradient endpoints is ≥4.5:1. No layout redesign. |
+| Contrast tokens | Light theme: `--danger` `#b91c1c`, `--success` `#047857`, `--warning` `#b45309`, `--text-muted` `#5a6a7d`, tag colours `#1d4ed8`/`#92400e`/`#0369a1`/`#b91c1c`, `--danger-on` white. Dark theme: `--accent`/gradient start `#5f62ec` (white text 4.73:1), `--accent-ink` `#a5b4fc` for accent-coloured text, `--danger` `#fca5a5` with `--danger-on` dark, token colours as in §1.8. Both gradients end at `#0e7490` so white text on the gradient endpoints is ≥4.5:1. No layout redesign. |
 
 No change to storage keys, `SCHEMA_VERSION`/`schemaVersion`, output persistence, the Studio Bus
 contract, the run generation guard, the Pyodide queue, run-all, teardown, SQL scope, or the Phase 4
@@ -59,6 +59,7 @@ document/export formats.
 | Pre-P5-A (Phase 4 final, Gate G4) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
 | P5-A candidate | `01fc7ae477dfa5fc2736f198515f94693ac6791f` | `F26B38AF53AC238A45EC71F78D7A7B095645A9923DD88F200EC41F1A9B68AFDE` | 253,701 | 6,296 | 6,297 |
 | P5-A QA-remediation candidate | `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` | `DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46` | 253,837 | 6,298 | 6,299 |
+| P5-A auditor-remediation candidate | `5ad13720832330c68b487f99c0192e77b4364bdf` | `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` | 254,087 | 6,304 | 6,305 |
 
 Negative-control app: the byte-exact G4 file extracted from git blob `f14f598a…` to
 `%TEMP%\opencode\notebook-studio-g4.html` (SHA-256 and 241,891 bytes verified above;
@@ -85,6 +86,9 @@ Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage, `tr
 | S6-05 | Toast, save status, Python banner and runtime status are `role=status`/`aria-live=polite`; error text is live; a programmatic toast does not move focus; a real JavaScript error updates the visible error count. |
 | S6-06 | Computed contrast ≥4.5:1 in dark and light for body, save status, a normal and primary button, cell prompt, run button, CodeMirror text, output error, error-log message/time/tag/badge; white text on both gradient endpoints also ≥4.5:1. |
 | S6-07 | At 360×640 and 768×1024: no horizontal page overflow, header wraps, tab bar scrolls, run/copy actions stay focusable and inside the viewport. |
+
+S6-01b (split from S6-01) pins the export-menu keyboard contract (arrows/Home/End, Esc restore,
+Tab continuation). S6-03 also covers a repeated open while the palette is already visible.
 
 ### 1.6 Evidence
 
@@ -144,3 +148,28 @@ failed**; stability `--repeat-each=5` **140/140** at `--workers=4`; full matrix 
 Firefox `fonts.gstatic.com` CORS console noise and/or 60 s CodeMirror boot timeouts (no assertion
 executed); they were not counted as passes. Rollback **2/2**; `--list` **698 tests in 19 files**;
 inline syntax **OK (206,769 chars)**; spec parse and scoped `git diff --check` clean.
+
+### 1.9 P5-A auditor remediation (AUD-P5A-01…03)
+
+Independent auditor decision `docs/audit/Notebook_Studio_Phase5A_Auditor_Decision.md` (commit
+`bed48e1`) returned **APPROVE WITH FINDINGS** (Gate G5 still not declared). The two low findings were
+fixed in this batch rather than deferred.
+
+| Finding | Resolution |
+| --- | --- |
+| AUD-P5A-01 (Low): a repeated palette open (F1 while the palette is visible) rebound `paletteOpener` to the input, so Esc left focus on `BODY`. | `openCommandPalette()` now returns early when the dialog is already shown (refocusing the input) and never rebinds the opener. S6-03 now opens with F1, presses F1 again, then Esc and asserts focus returns to the real opener. |
+| AUD-P5A-02 (Low): the record claimed export-menu Tab close returns focus to the trigger, while the shipped native behavior moves to the next control; no test pinned it. | The record wording is corrected (Esc restores the trigger; Tab closes and continues to the next control). New S6-01b pins arrows/Home/End, Esc restore to the trigger and Tab continuation to Run All. |
+| AUD-P5A-03 (Informational): stale/overstated record wording (dark accent and decorative-SVG claim). | §1.2 now states the shipped `#5f62ec` accent and describes icon labelling accurately. |
+
+Informational residuals AUD-P5A-04…07 are recorded: the live-identity guard remains a P5-E
+obligation (S6-21/S6-22), S6-06's token loop has no expected-class pin, S6-07 infers tab scrolling
+from `overflow-x`, accessibility-tree exposure for nested roles is not verified by DOM tests, and
+duplicate-name uniqueness is fixture-based. None is a P5-A blocking failure.
+
+Auditor-remediation evidence on app blob `5ad13720832330c68b487f99c0192e77b4364bdf` (SHA-256
+`AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246`; 254,087 bytes / 6,304
+CRLF / 6,305 lines): P5-A matrix **32/32** (including S6-01b and the repeated-open check); negative
+control on the byte-exact G4 app **32/32 failed**; full matrix **702/702** at `--workers=3`; stability
+`--repeat-each=5` **160/160** at `--workers=4`; rollback **2/2**; `--list` **702 tests in 19 files**;
+inline syntax **OK (207,019 chars)**; spec parse (`node --check`) and scoped `git diff --check`
+clean.

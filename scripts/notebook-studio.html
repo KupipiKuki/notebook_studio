@@ -6142,6 +6142,12 @@
   function openCommandPalette() {
     const modal = document.getElementById('commandPaletteModal');
     const input = document.getElementById('cmdPaletteInput');
+    // AUD-P5A-01: a repeated open (F1 while already open) must not rebind the
+    // opener to the palette input; keep the original opener for focus restore.
+    if (modal.classList.contains('show')) {
+      input.focus();
+      return;
+    }
     paletteOpener = (document.activeElement && document.activeElement !== document.body)
       ? document.activeElement
       : document.getElementById('btnCommandPalette');

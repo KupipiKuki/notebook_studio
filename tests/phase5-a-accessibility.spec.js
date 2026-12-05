@@ -261,6 +261,48 @@ for (const origin of ORIGINS) {
     });
 
     // ---------------------------------------------------------------
+    // S6-01b (split from S6-01): export-menu keyboard contract.
+    // ---------------------------------------------------------------
+    test('S6-01b: export menu arrows, Esc restore and Tab continuation', async ({ page }) => {
+      const mon = h.trackErrors(page, origin);
+      await openWorkspace(page, appUrl, h.fixtureWorkspace());
+
+      const trigger = page.locator('#btnExportMenu');
+      const menu = page.locator('#exportDropdown');
+      const items = page.locator('#exportDropdown [role="menuitem"]');
+      await expect(items).toHaveCount(4);
+
+      await trigger.click();
+      await expect(menu).toHaveClass(/show/);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(items.nth(0)).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(items.nth(1)).toBeFocused();
+      await page.keyboard.press('ArrowUp');
+      await expect(items.nth(0)).toBeFocused();
+      await page.keyboard.press('End');
+      await expect(items.nth(3)).toBeFocused();
+      await page.keyboard.press('Home');
+      await expect(items.nth(0)).toBeFocused();
+
+      // Esc closes and returns focus to the trigger.
+      await page.keyboard.press('Escape');
+      await expect(menu).not.toHaveClass(/show/);
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(trigger).toBeFocused();
+
+      // Tab closes and lets focus continue to the next control (the trigger is
+      // before the menu in DOM order, so the next control is Run All).
+      await trigger.click();
+      await expect(items.nth(0)).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(menu).not.toHaveClass(/show/);
+      await expect(page.locator('#btnRunAll')).toBeFocused();
+
+      mon.expectNone();
+    });
+
+    // ---------------------------------------------------------------
     // S6-02: tablist keyboard model and content preservation.
     // ---------------------------------------------------------------
     test('S6-02: tabs are role=tab with roving tabindex, arrows, Enter and Space', async ({ page }) => {
@@ -368,6 +410,18 @@ for (const origin of ORIGINS) {
 
       // Ctrl+K is the third documented opener; Escape restores focus again.
       await page.keyboard.press('Control+k');
+      await expect(dialog).toBeVisible();
+      await expect(input).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#commandPaletteModal')).not.toHaveClass(/show/);
+      await expect(page.locator('#btnCommandPalette')).toBeFocused();
+
+      // AUD-P5A-01: a repeated open while the palette is visible must not
+      // rebind the opener to the input; Esc still returns to the true opener.
+      await page.keyboard.press('F1');
+      await expect(dialog).toBeVisible();
+      await expect(input).toBeFocused();
+      await page.keyboard.press('F1');
       await expect(dialog).toBeVisible();
       await expect(input).toBeFocused();
       await page.keyboard.press('Escape');
