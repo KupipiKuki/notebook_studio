@@ -1,7 +1,8 @@
 # Notebook Studio — Phase 6 implementation record (frozen candidate, audit and handoff)
 
-Status: **Phase 6 candidate complete; Gate G6 NOT DECLARED.** Only the independent auditor may
-declare Gate G6. This record is append-only per batch. Binding specification:
+Status: **Phase 6 complete; the independent auditor has declared Gate G6** for the tested scope
+(`docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md`, commit `a08b38a`). This record is
+append-only per batch. Binding specification:
 `docs/remediation/Notebook_Studio_Phase6_Handoff.md`. Final report:
 `docs/remediation/Notebook_Studio_Final_Report.md`.
 
@@ -122,12 +123,29 @@ QA/audit reports.
 
 ## 7. Gate G6 status
 
-Gate G6 status: NOT DECLARED
+Gate G6 status: DECLARED
 
-Only the independent auditor may declare Gate G6. This record and the final report are coder/QA
-evidence; the decision, if any, lives in `docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md`.
-The Gate G6 map is in report §10; a blocked check (live GitHub Actions) is carried explicitly and is
-not counted as a pass.
+Only the independent auditor may declare Gate G6. The independent auditor declared it
+(`docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md`, commit `a08b38a`) for the tested scope:
+the shipped app (blob `84342be6…`, SHA-256 `7220600B…`, 256,613 bytes / 6,373 CRLF / 6,374 lines),
+Chromium + Firefox on `file://` + loopback HTTP, all rows S7-01…S7-08, the 776-test matrix, the patch
+reconstruction, checksums and rollback. The coder and QA did not declare it. This record and the final
+report are coder/QA evidence; the decision lives in the audit file. The Gate G6 map is in report §10;
+a blocked check (live GitHub Actions) is carried explicitly and is not counted as a pass.
+
+## 10. Gate G6 declaration
+
+The independent auditor declared **Gate G6: DECLARED** in
+`docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md` (commit `a08b38a`) after independently
+reproducing the identity, patch reconstruction (including `core.autocrlf=false`), checksums,
+dispositions, diff review, rollback, G4 control and the 776-test matrix. Findings AUD-P6-01…04 are
+informational: pre-existing whitespace outside Phase 6 (`AUD-P6-01`), nested N13/N15 deferrals and
+the N16 blocked sub-check (`AUD-P6-02`), and the process-control nature of S7-08 (`AUD-P6-03`); the
+post-decision record alignment is `AUD-P6-04`.
+
+The record status and §7 were updated to `DECLARED` after the decision; the S7-08/S7-05 rerun and the
+full-matrix rerun are the required handoff, not new evidence. The auditor, not the coder or QA,
+declared the gate.
 
 ## 8. Limitations
 

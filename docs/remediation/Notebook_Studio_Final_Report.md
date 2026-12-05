@@ -1,9 +1,10 @@
 # Notebook Studio — final remediation report (Phase 6)
 
-Status: **Phase 6 complete as a candidate; Gate G6 NOT DECLARED.** Only an independent auditor may
-declare Gate G6. This report is the issue-by-issue audit, behavioral diff, rollback and handoff
-record required by `notebook_studio_remediation_plan.md` §9 and §11. It does not modify the plan, the
-rollback fixture, prior-phase records or prior QA/audit reports.
+Status: **Phase 6 complete; Gate G6 DECLARED** by the independent auditor for the tested scope
+(`docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md`, commit `a08b38a`). This report is the
+issue-by-issue audit, behavioral diff, rollback and handoff record required by
+`notebook_studio_remediation_plan.md` §9 and §11. It does not modify the plan, the rollback fixture,
+prior-phase records or prior QA/audit reports.
 
 Date: December 5, 2026. Branch: `wp/phase1`. Binding specification:
 `docs/remediation/Notebook_Studio_Phase6_Handoff.md`. Disposition evidence is in
@@ -221,8 +222,13 @@ unqualified completion claim.
 | All deliverables resolve to evidence | §9 table, checksums, evidence index | pass |
 | No blocked check claimed as passed | N16 live Actions `blocked` with detail; WebKit/real services out of matrix | qualified |
 
-**Gate G6 status: NOT DECLARED.** The independent auditor decides. This report and the
-implementation record are coder/QA evidence only.
+**Gate G6 status: DECLARED.** The independent auditor declared it in
+`docs/audit/Notebook_Studio_Phase6_Auditor_Decision.md` (commit `a08b38a`) for the tested scope:
+the shipped app, Chromium + Firefox on `file://` + loopback HTTP, all S7 rows, the 776-test matrix,
+patch reconstruction, checksums and rollback. This report and the implementation record are coder/QA
+evidence; the auditor, not the coder or QA, declared the gate. Findings AUD-P6-01…04 are informational
+(pre-existing whitespace outside Phase 6; nested N13/N15 deferrals and the N16 blocked sub-check; the
+process-control nature of S7-08; and the post-decision alignment).
 
 ## 11. Carried limitations and non-claims
 
