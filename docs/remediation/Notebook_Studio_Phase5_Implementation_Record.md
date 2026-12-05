@@ -58,6 +58,7 @@ document/export formats.
 | --- | --- | --- | ---: | ---: | ---: |
 | Pre-P5-A (Phase 4 final, Gate G4) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
 | P5-A candidate | `01fc7ae477dfa5fc2736f198515f94693ac6791f` | `F26B38AF53AC238A45EC71F78D7A7B095645A9923DD88F200EC41F1A9B68AFDE` | 253,701 | 6,296 | 6,297 |
+| P5-A QA-remediation candidate | `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` | `DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46` | 253,837 | 6,298 | 6,299 |
 
 Negative-control app: the byte-exact G4 file extracted from git blob `f14f598a…` to
 `%TEMP%\opencode\notebook-studio-g4.html` (SHA-256 and 241,891 bytes verified above;
@@ -101,17 +102,45 @@ Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage, `tr
   timeouts with no assertion executed. Timeouts were not counted as passes.
 - Rollback: **2/2 passed**; `--list`: **698 tests in 19 files**; inline syntax: **OK (206,633
   chars)**.
-- Spec parse and scoped `git diff --check`: [DIFF CHECK PENDING].
+- Spec parse (`node --check` on the spec) and scoped `git diff --check`: **clean** (exit 0).
 
 ### 1.7 Limitations and non-claims
 
 - This is the tested accessibility subset from the handoff, not a full WCAG 2.2 conformance claim.
   Screen-reader announcement quality was not tested with a real assistive technology; DOM semantics,
   names, focus behavior and measured contrast are what is verified.
-- Contrast is measured for the fixed selector set and theme tokens; gradients are checked at their
-  endpoint colours, not at every interpolated pixel. Control text inside sandboxed user previews is
-  out of scope (opaque origin, user content).
+- Contrast is measured for the fixed selector set, every syntax-token class rendered in the test code
+  cell, and the gradient endpoint colours; gradients are not sampled at every interpolated pixel.
+  Control text inside sandboxed user previews is out of scope (opaque origin, user content).
 - The verification matrix remains Chromium + Firefox on `file://` and loopback HTTP. WebKit is not
   part of the matrix. Native OS pickers, real Pyodide/matplotlib/sql.js and true CDN-denied operation
   remain outside this batch's evidence.
 - Transition-freezing for measurement is test-only and does not change the shipped app.
+
+### 1.8 P5-A QA remediation (QA-P5A-01…04)
+
+Independent QA report `docs/audit/Notebook_Studio_Phase5A_QAQC.md` (commit `0ad7d39`) returned
+**PASS WITH FINDINGS**. The coder remediated all four actionable findings; no assertion was weakened,
+skipped or deleted.
+
+| Finding | Resolution |
+| --- | --- |
+| QA-P5A-01 (Medium): S6-06 measured the CodeMirror container, not syntax-token text; comments and several light-mode tokens failed AA. | Token colours corrected (dark comment `#94a3b8`, dark operator `#fb7185`; light comment `#5a6a7d`, number `#b45309`, def/attribute `#0369a1`, property `#0e7490`, string `#047857`). S6-06 now enumerates every `cm-*` class rendered in the test code cell and requires ≥4.5:1 for each in both themes; the fixture includes a comment, keyword, def, variable, operator, string and number. |
+| QA-P5A-02 (Low): S6-07 omitted the required tab-close action. | S6-07 now asserts toolbar wrapping, focuses and bounds-checks the real `.tab-close` at both widths, and activates it at 768 to prove the tab count decreases. The 1040 px overflow probe remains covered by the page-overflow assertion. |
+| QA-P5A-03 (Low): duplicate-name checks were partial; error-row buttons lacked names. | S6-01 now asserts unique tab names, unique tab-close names, unique export-menu names and unique drawer-close names. Error-row copy/dismiss buttons received `aria-label`s; their dynamic inventory is explicitly deferred to S6-17 (P5-D), consistent with the S6-01 enumerated control set. |
+| QA-P5A-04 (Low): record left `[DIFF CHECK PENDING]`. | Replaced with the verified `node --check`/`git diff --check` clean result. |
+
+Informational findings: Ctrl+K is now exercised in S6-03 (the app already registered F1,
+Ctrl+Shift+P and Ctrl+K); S6-05's live-region attributes remain as specified (announcement quality is
+the documented non-claim); the S5-29 relocation was independently judged legitimate; thin contrast
+margins were widened by the token changes.
+
+Remediation evidence on app blob `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` (SHA-256
+`DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46`; 253,837 bytes / 6,298
+CRLF / 6,299 lines): P5-A matrix **28/28** (expanded token-class contrast, tab-close activation,
+unique tab/menu/drawer-close names and Ctrl+K); negative control on the byte-exact G4 app **28/28
+failed**; stability `--repeat-each=5` **140/140** at `--workers=4`; full matrix **698/698** at
+`--workers=3` on the clean rerun. Two intermediate `--workers=4` attempts were 690/698 with only
+Firefox `fonts.gstatic.com` CORS console noise and/or 60 s CodeMirror boot timeouts (no assertion
+executed); they were not counted as passes. Rollback **2/2**; `--list` **698 tests in 19 files**;
+inline syntax **OK (206,769 chars)**; spec parse and scoped `git diff --check` clean.

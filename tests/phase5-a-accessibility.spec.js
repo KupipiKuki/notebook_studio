@@ -38,7 +38,13 @@ function throwingWorkspace() {
       id: 'cThrow',
       type: 'code',
       language: 'javascript',
-      content: "throw new Error('p5a-contrast');",
+      content: [
+        '// p5a-contrast comment',
+        'function alpha(value) {',
+        '  return "text" + 42;',
+        '}',
+        "throw new Error('p5a-contrast');",
+      ].join('\n'),
       executionCount: null,
     },
     {
@@ -197,9 +203,12 @@ for (const origin of ORIGINS) {
       const tabs = page.locator('#tabsList .tab-item');
       const tabCount = await tabs.count();
       expect(tabCount).toBeGreaterThan(1);
+      const tabNames = await accessibleNames(page, '#tabsList .tab-item');
+      expect(tabNames.length).toBe(tabCount);
+      for (const name of tabNames) expect(name.length).toBeGreaterThan(0);
+      expect(new Set(tabNames).size).toBe(tabNames.length);
       for (let i = 0; i < tabCount; i++) {
         await expect(tabs.nth(i)).toHaveAttribute('role', 'tab');
-        expect((await accessibleNames(page, '#tabsList .tab-item'))[i].length).toBeGreaterThan(0);
       }
       const closeTags = await page.$$eval('#tabsList .tab-close', (els) => els.map((el) => ({
         tag: el.tagName,
@@ -210,6 +219,7 @@ for (const origin of ORIGINS) {
         expect(close.tag).toBe('BUTTON');
         expect(close.label.length).toBeGreaterThan(0);
       }
+      expect(new Set(closeTags.map((c) => c.label)).size).toBe(closeTags.length);
 
       // Cell actions: labelled and unique across the visible cells.
       const actionLabels = await page.$$eval('.notebook-cell .cell-action-btn', (els) =>
@@ -225,12 +235,20 @@ for (const origin of ORIGINS) {
       const menuNames = await accessibleNames(page, '#exportDropdown [role="menuitem"]');
       expect(menuNames.length).toBe(4);
       for (const name of menuNames) expect(name.length).toBeGreaterThan(0);
+      expect(new Set(menuNames).size).toBe(menuNames.length);
       await expect(page.locator('#statusErrorIndicator')).toHaveAttribute('role', 'button');
       expect((await accessibleNames(page, '#statusErrorIndicator'))[0].length).toBeGreaterThan(0);
+      const drawerCloseNames = [];
       for (const sel of ['#btnCloseVarInspector', '#btnCloseErrorLog']) {
         await expect(page.locator(sel)).toHaveJSProperty('tagName', 'BUTTON');
-        expect((await accessibleNames(page, sel))[0].length).toBeGreaterThan(0);
+        const name = (await accessibleNames(page, sel))[0];
+        expect(name.length).toBeGreaterThan(0);
+        drawerCloseNames.push(name);
       }
+      expect(new Set(drawerCloseNames).size).toBe(drawerCloseNames.length);
+      // Dynamic error-log row copy/dismiss buttons are inventoried with the
+      // runtime controls in S6-17 (P5-D); the drawer-level controls above are
+      // the static S6-01 set.
       await expect(page.locator('#cmdPaletteInput')).toHaveAttribute('role', 'combobox');
       expect((await accessibleNames(page, '#cmdPaletteInput'))[0].length).toBeGreaterThan(0);
 
@@ -345,6 +363,14 @@ for (const origin of ORIGINS) {
       await expect(dialog).toBeVisible();
       await expect(input).toBeFocused();
       await page.locator('#commandPaletteModal').click({ position: { x: 4, y: 4 } });
+      await expect(page.locator('#commandPaletteModal')).not.toHaveClass(/show/);
+      await expect(page.locator('#btnCommandPalette')).toBeFocused();
+
+      // Ctrl+K is the third documented opener; Escape restores focus again.
+      await page.keyboard.press('Control+k');
+      await expect(dialog).toBeVisible();
+      await expect(input).toBeFocused();
+      await page.keyboard.press('Escape');
       await expect(page.locator('#commandPaletteModal')).not.toHaveClass(/show/);
       await expect(page.locator('#btnCommandPalette')).toBeFocused();
 
@@ -495,6 +521,29 @@ for (const origin of ORIGINS) {
         });
         expect(gradientMin, `${theme} gradient endpoints`).not.toBeNull();
         expect(gradientMin, `${theme} white on gradient endpoints`).toBeGreaterThanOrEqual(4.5);
+
+        // QA-P5A-01: measure every syntax-token class actually rendered in the
+        // code cell, not just the CodeMirror container text. Scoped to the cell
+        // so markdown-mode tokens cannot mask the code claim.
+        const tokenSelectors = await page.$$eval(
+          '.notebook-cell[data-cell-id="cThrow"] .CodeMirror span[class*="cm-"]',
+          (els) => {
+            const classes = new Set();
+            for (const el of els) {
+              for (const cls of el.classList) {
+                if (cls.indexOf('cm-') === 0) classes.add(cls);
+              }
+            }
+            return Array.from(classes).sort()
+              .map((cls) => '[data-cell-id="cThrow"] .' + cls);
+          });
+        expect(tokenSelectors.length, `${theme} syntax-token selectors`).toBeGreaterThan(0);
+        const tokenResults = await measureContrast(page, tokenSelectors);
+        for (const row of tokenResults) {
+          expect(row.ratio, `${theme} token ${row.selector} (${row.reason || 'measured'})`)
+            .not.toBeNull();
+          expect(row.ratio, `${theme} token ${row.selector}`).toBeGreaterThanOrEqual(4.5);
+        }
       }
 
       mon.expectNone();
@@ -519,9 +568,29 @@ for (const origin of ORIGINS) {
         const headerWrap = await page.$eval('.app-header',
           (el) => getComputedStyle(el).flexWrap);
         expect(headerWrap, `header wraps at ${width}px`).toBe('wrap');
+        const toolbarWrap = await page.$eval('.notebook-toolbar',
+          (el) => getComputedStyle(el).flexWrap);
+        expect(toolbarWrap, `toolbar wraps at ${width}px`).toBe('wrap');
         const tabOverflow = await page.$eval('.tabbar-container',
           (el) => getComputedStyle(el).overflowX);
         expect(['auto', 'scroll'], `tab bar scrolls at ${width}px`).toContain(tabOverflow);
+
+        // The tab close control is focusable and inside the viewport; the 768
+        // pass also activates it to prove the required close action works.
+        const closeBtn = page.locator('#tabsList .tab-close').first();
+        await closeBtn.focus();
+        await expect(closeBtn).toBeFocused();
+        const closeBox = await closeBtn.boundingBox();
+        expect(closeBox, `tab close box at ${width}px`).not.toBeNull();
+        expect(closeBox.x, `tab close left at ${width}px`).toBeGreaterThanOrEqual(-1);
+        expect(closeBox.x + closeBox.width, `tab close right at ${width}px`)
+          .toBeLessThanOrEqual(width + 1);
+        if (width === 768) {
+          const before = await page.locator('.tab-item').count();
+          expect(before).toBeGreaterThan(1);
+          await closeBtn.click();
+          await expect(page.locator('.tab-item')).toHaveCount(before - 1);
+        }
 
         // Run and close/copy actions remain focusable and inside the viewport.
         for (const sel of ['.cell-run-btn', '.cell-action-btn[data-action="copy"]']) {

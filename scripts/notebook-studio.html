@@ -84,15 +84,15 @@
     --text-primary: #f8fafc;
     --text-secondary: #cbd5e1;
     --text-muted: #94a3b8;
-    --accent: #6264ef;
+    --accent: #5f62ec;
     --accent-hover: #4f46e5;
     --accent-light: #1e1b4b;
     --accent-text: #ffffff;
     --accent-ink: #a5b4fc;
-    --accent-gradient: linear-gradient(135deg, #6264ef, #0e7490);
+    --accent-gradient: linear-gradient(135deg, #5f62ec, #0e7490);
     --success: #10b981;
     --warning: #f59e0b;
-    --danger: #f87171;
+    --danger: #fca5a5;
     --danger-on: #111827;
     --tag-python: #60a5fa;
     --tag-javascript: #fbbf24;
@@ -644,8 +644,8 @@
   [data-theme="dark"] .cm-variable { color: #f8fafc; }
   [data-theme="dark"] .cm-variable-2 { color: #cbd5e1; }
   [data-theme="dark"] .cm-property { color: #67e8f9; }
-  [data-theme="dark"] .cm-operator { color: #f43f5e; }
-  [data-theme="dark"] .cm-comment { color: #64748b; font-style: italic; }
+  [data-theme="dark"] .cm-operator { color: #fb7185; }
+  [data-theme="dark"] .cm-comment { color: #94a3b8; font-style: italic; }
   [data-theme="dark"] .cm-string { color: #34d399; }
   [data-theme="dark"] .cm-string-2 { color: #10b981; }
   [data-theme="dark"] .cm-meta { color: #fbbf24; }
@@ -654,18 +654,18 @@
 
   [data-theme="light"] .cm-keyword { color: #9333ea; font-weight: 600; }
   [data-theme="light"] .cm-atom { color: #7c3aed; }
-  [data-theme="light"] .cm-number { color: #d97706; }
-  [data-theme="light"] .cm-def { color: #0284c7; font-weight: 600; }
+  [data-theme="light"] .cm-number { color: #b45309; }
+  [data-theme="light"] .cm-def { color: #0369a1; font-weight: 600; }
   [data-theme="light"] .cm-variable { color: #0f172a; }
   [data-theme="light"] .cm-variable-2 { color: #334155; }
-  [data-theme="light"] .cm-property { color: #0891b2; }
+  [data-theme="light"] .cm-property { color: #0e7490; }
   [data-theme="light"] .cm-operator { color: #e11d48; }
-  [data-theme="light"] .cm-comment { color: #94a3b8; font-style: italic; }
-  [data-theme="light"] .cm-string { color: #059669; }
+  [data-theme="light"] .cm-comment { color: #5a6a7d; font-style: italic; }
+  [data-theme="light"] .cm-string { color: #047857; }
   [data-theme="light"] .cm-string-2 { color: #047857; }
   [data-theme="light"] .cm-meta { color: #b45309; }
   [data-theme="light"] .cm-tag { color: #dc2626; }
-  [data-theme="light"] .cm-attribute { color: #0284c7; }
+  [data-theme="light"] .cm-attribute { color: #0369a1; }
 
   /* Cell Output Box */
   .cell-output {
@@ -1735,6 +1735,7 @@
           copyBtn.setAttribute('data-error-action', 'copy');
           copyBtn.setAttribute('data-error-id', item.id);
           copyBtn.title = 'Copy Error Message';
+          copyBtn.setAttribute('aria-label', 'Copy error message');
           copyBtn.textContent = '\ud83d\udccb';
           row.appendChild(copyBtn);
 
@@ -1743,6 +1744,7 @@
           dismissBtn.setAttribute('data-error-action', 'dismiss');
           dismissBtn.setAttribute('data-error-id', item.id);
           dismissBtn.title = 'Dismiss';
+          dismissBtn.setAttribute('aria-label', 'Dismiss error');
           dismissBtn.textContent = '\u2715';
           row.appendChild(dismissBtn);
 
