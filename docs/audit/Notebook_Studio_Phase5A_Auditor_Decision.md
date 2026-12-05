@@ -353,3 +353,129 @@ the final G5 package. AUD-P5A-03…07 are informational.
   switched.
 
 **P5-A: APPROVE WITH FINDINGS. Gate G5: NOT DECLARED.**
+
+---
+
+## Amendment A (2026-12-05) — AUD-P5A-01…03 closure on `4b75eb6`
+
+**Status: P5-A APPROVE / PASS (amended). AUD-P5A-01 and AUD-P5A-02 are CLOSED; AUD-P5A-03 is
+CLOSED. AUD-P5A-04…07 remain informational. Gate G5 is still NOT DECLARED.** The original decision,
+scope, findings and limitations remain in force except as amended here. Only the final P5-E audit may
+declare Gate G5.
+
+Reviewed commits: `4b75eb6be6e69da7aeb95f6b9df872e99e29f9fb` (“P5-A auditor remediation: palette
+repeat-open, export-menu contract, record alignment”), parent `bed48e1` (the original decision), and
+`6ec1fe0a32e3167bf1f07f22238182cdcf6a38fd` (QA closure addendum; QA-authored only). Repository
+`C:\Git\notebook_studio`, branch `wp/phase1`, working tree clean at the start and end. The only
+repository change made by this amendment review is this decision document.
+
+### A1. Identity and change confinement
+
+| Item | Independently verified value |
+| --- | --- |
+| Reviewed HEAD | `6ec1fe0a32e3167bf1f07f22238182cdcf6a38fd` |
+| App git blob (`git hash-object` and `HEAD:scripts/notebook-studio.html`) | `5ad13720832330c68b487f99c0192e77b4364bdf` |
+| App SHA-256 (CRLF working tree) | `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` |
+| Bytes / CRLF / lines | **254,087 / 6,304 / 6,305** |
+| Record §1.4 / §1.9 agreement | Yes — blob, SHA-256, bytes, CRLF and lines all match |
+| Prior app (decision basis) | `d64e97f0…` / `DB5F8C66…` / 253,837 / 6,298 / 6,299 |
+| App diff `bed48e1..4b75eb6` | **+6 lines**, only the repeated-open early return in `openCommandPalette()`; no storage key, `SCHEMA_VERSION`/`schemaVersion`, Studio Bus, export-persistence, dependency or single-file change |
+| Test diff | +54 lines (S6-01b and the repeated-open S6-03 steps); no assertion removed or relaxed |
+| Other files | record §1.2/§1.4/§1.6/§1.9 and cycle log updated; QA report changed only by the QA’s own `6ec1fe0` addendum; plan, Phase 4 record/protocol, handoff, fixtures and prior audits untouched |
+
+The plan remains blob `9941b6ba…`. `git diff --check` is clean. The Phase 4 static guards (S5-28/29/30)
+pass on the new app, including the unchanged frozen G4 identity and the plan pin.
+
+### A2. Independent command evidence
+
+| Check | Command | Independently observed result |
+| --- | --- | --- |
+| Inline syntax | `node tests/check-inline-syntax.mjs` | **OK — 207,019 chars** |
+| P5-A matrix | `npx playwright test tests/phase5-a-accessibility.spec.js --reporter=list` | **32/32 passed** (18.1 s) — 8 tests × 2 origins × 2 browsers, including S6-01b and the repeated-open S6-03 path |
+| Phase 4 guards | `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (839 ms) |
+| G4 control | `$env:NB_APP_PATH='<g4>'; npx playwright test tests/phase5-a-accessibility.spec.js --reporter=line` | **32/32 failed** (hash-verified G4 file, 241,891 bytes); all assertion failures, no timeout counted as a pass. S6-01b fails at 0 menuitems; the rest on the missing ARIA/focus/contrast/narrow behavior. |
+| Stability | `npx playwright test tests/phase5-a-accessibility.spec.js --repeat-each=5 --workers=4 --reporter=line` | **160/160 passed** (1.4 min) |
+| Rollback | `npx playwright test tests/phase1-rollback.spec.js --reporter=line` | **2/2 passed** (7.4 s) |
+| Test list | `npx playwright test --list` | **702 tests in 19 files** |
+| Spec parse / hygiene | `node --check` + scan | **OK**; no `.skip(`, `.only(`, `test.fixme`, `waitForTimeout(`; only `test.setTimeout(120000)` |
+| Whitespace | `git diff --check` | **clean (exit 0)** |
+| Full matrix, attempt 1 | `npx playwright test --workers=3 --reporter=line` | **690/702 passed, 12 failed** — all Firefox `fonts.gstatic.com` CORS console errors caught by `expectNone()` in unrelated Phase 3/4 rows (S4-27/28/29, S5-02/03a/03b/04/04c/05). No assertion failures; **all 32 P5-A tests passed**. Not counted as a pass. |
+| Full matrix, attempt 2 | same command | **699/702 passed, 3 failed** — Firefox 60 s CodeMirror boot timeouts in `phase4-b-jupyter` S5-08 (`@http`) and S5-10 (`@file` and `@http`), no assertion executed; **all 32 P5-A tests passed**. Not counted as a pass. |
+| Mutant (AUD-P5A-01) | temp app copy with the new early-return block removed; `-g S6-03 --project=chromium` | **2/2 failed** at `#btnCommandPalette` focus (`inactive`), reproducing the old `BODY`-focus edge |
+
+**Evidence-honesty note.** The coder/QA reports claim a clean **702/702** full matrix at
+`--workers=3`. I attempted it twice and did **not** reproduce a clean run: the first attempt lost 12
+Firefox tests to Google-Fonts CORS noise and the second lost 3 Firefox tests to 60 s CodeMirror boot
+timeouts. All failures are the documented environment flake class; none is an assertion failure, and
+none occurred in the P5-A spec, which passed 32/32 inside both matrix runs. Timeouts/CORS failures are
+not counted as passes. The P5-A scope is independently green; the clean full-matrix claim itself was
+not independently reproduced on this host.
+
+### A3. Finding closure
+
+**AUD-P5A-01 (Low) — CLOSED.** `openCommandPalette()` now early-returns when
+`#commandPaletteModal` already has `show`, refocuses the input and never rebinds `paletteOpener`
+(app lines 6145-6150). S6-03 now opens with F1, presses F1 again while visible, then Esc and asserts
+focus returns to `#btnCommandPalette`. The 32/32 matrix passes; removing only the new early return in a
+temporary copy makes S6-03 fail 2/2 (Chromium, file + HTTP) at the trigger-focus assertion. The fix and
+the regression assertion are both non-vacuous. Normal button/F1/Ctrl+K/Esc/overlay paths still pass.
+
+**AUD-P5A-02 (Low) — CLOSED.** Record §1.2 now states: “Esc closes and returns focus to the trigger;
+Tab closes and lets focus continue to the next control (native menu order).” New S6-01b passes on all
+four legs and pins: 4 menuitems; first-item focus on open; ArrowDown/ArrowUp; Home/End; Esc closes,
+clears `aria-expanded` and restores `#btnExportMenu`; Tab closes and continues focus to `#btnRunAll`.
+The G4 control fails S6-01b at 0 menuitems, so the row is coupled to the new markup/behavior. The
+earlier claim/test gap is closed.
+
+**AUD-P5A-03 (Informational) — CLOSED.** Record §1.2 now names the shipped dark
+`--accent`/gradient start `#5f62ec` (no stale `#6264ef` remains) and describes icon labelling
+accurately (some toolbar inline glyphs are not individually `aria-hidden`, but every control has a
+name). The stated “4.73:1” is the 3-decimal rounding of the true **4.7245:1** (4.72 at two decimals);
+this 0.005-level difference is immaterial, still passes AA, and does not reopen the finding.
+
+### A4. Remaining informational residuals (unchanged)
+
+- **AUD-P5A-04:** live-app identity is still not pinned by a committed static guard until P5-E
+  S6-21/S6-22; the Phase 4 guard still carries an unused `appIdentity()` helper. Record §1.9 records
+  the P5-E obligation. Critical path for G5.
+- **AUD-P5A-05:** S6-06 still enumerates only rendered token classes (no expected-class pin); S6-07
+  still infers tab scrolling from computed `overflow-x` and activates close only at 768 px.
+- **AUD-P5A-06:** accessibility-tree exposure of `role=status` inside `role=button` and the close
+  button inside `role=tab` remains unverified by DOM tests; real-AT announcements are a documented
+  non-claim.
+- **AUD-P5A-07:** duplicate-name uniqueness remains fixture-based (the app allows duplicate notebook
+  names), and the visible focus-indicator CSS is not pinned by a row. Record §1.9 records the
+  duplicate-name residual; the focus-outline and close-at-768 details remain carried by this
+  decision’s original §8/§9.
+
+None of these is a P5-A blocking failure. The record now explicitly records the main residuals rather
+than leaving them unstated.
+
+### A5. Amended decision
+
+**P5-A: APPROVE / PASS (amended).** AUD-P5A-01, AUD-P5A-02 and AUD-P5A-03 are closed on `4b75eb6`;
+AUD-P5A-04…07 remain informational residuals. The amended scope is the app blob
+`5ad13720832330c68b487f99c0192e77b4364bdf` / SHA-256
+`AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` (254,087 bytes / 6,304 CRLF /
+6,305 lines), the P5-A spec (32 tests, including S6-01b and the repeated-open case), the 32/32-failing
+G4 control, the 160/160 stability run, the 6/6 static guards, rollback, list, inline, parse and diff
+checks, and the documentation review above. The clean 702/702 full-matrix run is not independently
+reproduced (see A2); the environment-only failures are not counted as passes and do not implicate the
+P5-A rows. Restrictions and non-claims in the original §9 continue to apply.
+
+**Gate G5: NOT DECLARED.** P5-B…P5-E, the P5-E live-identity guard, dependency/CI evidence and the
+final frozen-candidate package remain outstanding; only the final P5-E independent audit may declare
+G5.
+
+### A6. Repository state and deliverable
+
+- Reviewed HEAD `6ec1fe0…`; app blob `5ad1372…`; SHA-256 `AE964E5C…`; 254,087 bytes / 6,304 CRLF /
+  6,305 lines, matching record §1.4/§1.9. Working tree clean before this amendment.
+- Temporary mutant created only under `%TEMP%\opencode` and removed. No app, test, plan, record,
+  handoff, QA report, protocol, cycle-log or fixture was modified by this review.
+- This amendment is committed alone with the message
+  `Audit (independent, amendment): Phase 5A findings closed`. Nothing was pushed, merged, reset,
+  cleaned, stashed or switched.
+
+**P5-A: APPROVE / PASS (amended; AUD-P5A-01…03 CLOSED; AUD-P5A-04…07 informational). Gate G5: NOT
+DECLARED.**
