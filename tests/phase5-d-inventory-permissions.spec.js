@@ -198,11 +198,13 @@ for (const origin of ORIGINS) {
       const closes = await page.$$eval('#tabsList .tab-close', (els) => els.map((el) => ({
         tag: el.tagName,
         name: (el.getAttribute('aria-label') || '').trim(),
+        tabIndex: el.tabIndex,
       })));
       expect(closes.length).toBe(tabs.length);
       for (const close of closes) {
         expect(close.tag).toBe('BUTTON');
         expect(close.name.length).toBeGreaterThan(0);
+        expect(close.tabIndex).toBeGreaterThanOrEqual(0);
       }
       await page.locator('#tabsList .tab-close').first().focus();
       await expect(page.locator('#tabsList .tab-close').first()).toBeFocused();
@@ -344,11 +346,30 @@ for (const origin of ORIGINS) {
         'button', 'menuitem', 'tab', 'option', 'combobox', 'textbox',
         'checkbox', 'radio', 'switch', 'link',
       ]);
+      // Explicit roles plus the implicit roles of standard interactive tags
+      // (QA AUD-P5D-02 closure: an <a href> or <summary> id must not escape).
+      const roleOf = (tagText) => {
+        const explicit = /\brole="([a-z]+)"/i.exec(tagText);
+        if (explicit) return explicit[1].toLowerCase();
+        const tag = /^<([a-z]+)/i.exec(tagText);
+        if (!tag) return '';
+        const name = tag[1].toLowerCase();
+        if (name === 'button' || name === 'summary') return 'button';
+        if (name === 'select') return 'combobox';
+        if (name === 'textarea') return 'textbox';
+        if (name === 'a') return /\bhref\s*=/i.test(tagText) ? 'link' : '';
+        if (name === 'input') {
+          const type = (/\btype="([a-z]+)"/i.exec(tagText) || [null, 'text'])[1].toLowerCase();
+          if (type === 'checkbox' || type === 'radio') return type;
+          if (type === 'button' || type === 'submit' || type === 'reset') return 'button';
+          return 'textbox';
+        }
+        return '';
+      };
       const roleIds = [];
       for (const m of markup.matchAll(/<[a-z][^>]*>/gi)) {
         const tagText = m[0];
-        const roleMatch = /\brole="([a-z]+)"/i.exec(tagText);
-        if (!roleMatch || !interactiveRoles.has(roleMatch[1].toLowerCase())) continue;
+        if (!interactiveRoles.has(roleOf(tagText))) continue;
         const idMatch = /\bid="([A-Za-z0-9_-]+)"/i.exec(tagText);
         if (idMatch) roleIds.push(idMatch[1]);
       }
@@ -414,8 +435,10 @@ for (const origin of ORIGINS) {
         /getUserMedia/i, /getDisplayMedia/i, /navigator\.share\b/i, /navigator\.storage\.(persist|estimate)/i,
         /navigator\.(usb|serial|bluetooth|hid|wakeLock|credentials)\b/i,
         /navigator\s*\[\s*['"](?:share|permissions|geolocation|mediaDevices|usb|serial|bluetooth|hid|wakeLock|credentials|clipboard|storage)\b/i,
-        // AUD-P5D-04: any bracket navigator access and bracket window.Notification.
-        /navigator\s*\[/i, /window\s*\[\s*['"]Notification['"]/i,
+        // AUD-P5D-04: any bracket/optional-chaining global access (computed
+        // keys included) is outside the documented permission surfaces.
+        /navigator\s*\[/i, /window\s*\[/i, /globalThis\s*\[/i,
+        /navigator\s*\?\./i, /window\s*\?\./i, /globalThis\s*\?\./i,
         /showDirectoryPicker/i, /navigator\.clipboard\.read(Text)?\b/i,
       ]) {
         expect(app, String(forbidden)).not.toMatch(forbidden);

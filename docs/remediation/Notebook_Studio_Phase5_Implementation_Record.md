@@ -515,15 +515,34 @@ Independent auditor decision `docs/audit/Notebook_Studio_Phase5D_Auditor_Decisio
 
 | Finding | Resolution |
 | --- | --- |
-| AUD-P5D-01 (Low): the Tab-stop proof covered only static controls; a `tabindex="-1"` on a dynamic export/cell/drawer/error control passed. | S6-17 now asserts `tabIndex >= 0` for cell actions, export menu items, drawer buttons and error-row buttons; the trust/record wording scopes the claim to controls in the Tab order and names roving tabs/listbox options as intentional exceptions. |
-| AUD-P5D-02 (Low): the reverse inventory covered only four tags plus double-quoted `role="button"`. | S6-17 now requires every static element with an interactive role (`button`, `menuitem`, `tab`, `option`, `combobox`, `textbox`, `checkbox`, `radio`, `switch`, `link`) and an id to be documented; the four export item ids were added to the inventory. |
+| AUD-P5D-01 (Low): the Tab-stop proof covered only static controls; a `tabindex="-1"` on a dynamic export/cell/drawer/error control passed. | S6-17 now asserts `tabIndex >= 0` for tab-close buttons, cell actions, export menu items, drawer buttons and error-row buttons; the trust/record wording scopes the claim to controls in the Tab order and names roving tabs/listbox options as intentional exceptions. |
+| AUD-P5D-02 (Low): the reverse inventory covered only four tags plus double-quoted `role="button"`. | S6-17 now requires every static element with an explicit interactive role or an implicit interactive-tag role (`a[href]`, `summary`, form controls) and an id to be documented; the four export item ids were added to the inventory. |
 | AUD-P5D-03 (Informational): `#tabsList`’s label and `#statusErrorText` were documented but not asserted/listed. | S6-17 asserts `#tabsList` `aria-label="Notebooks"` and `#statusErrorText` role/`aria-live`; both are in trust model §8.1. |
-| AUD-P5D-04 (Informational): bracket `window['Notification']` / computed `navigator[k]` shapes were not caught. | S6-18 now rejects any bracket `navigator[...]` access and bracket `window['Notification']`. |
+| AUD-P5D-04 (Informational): bracket `window['Notification']` / computed `navigator[k]` shapes were not caught. | S6-18 now rejects any computed/optional-chaining `window`/`navigator`/`globalThis` access, including bracket `window['Notification']`. |
 
 Evidence after the auditor remediation, on the unchanged app blob
 `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
 6,374 lines): P5-D matrix **12/12**; dynamic-export-tabindex, undocumented-menuitem, tablist-label
-and bracket-window-reference mutants each failed **4/4**; stability **60/60** (43.1 s); full matrix
-**750/750** at `--workers=2` (14.8 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline
+and bracket-window-reference mutants each failed **4/4**; stability **60/60** (41.2 s); full matrix
+**750/750** at `--workers=2` (13.6 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline
 syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.
+
+### 4.10 P5-D QA closure residuals (implicit roles, tab-close, computed permissions)
+
+The QA auditor-remediation closure addendum (`docs/audit/Notebook_Studio_Phase5D_QAQC.md`, commit
+`4fc37fb`) returned **PASS WITH FINDINGS** with one open sub-item and two residuals; all were closed:
+
+- S6-17 now derives implicit interactive roles (`a[href]` → link, `summary` → button, form controls)
+  as well as explicit roles, so an added `<a id="linkUndocumented" href="#">` fails 4/4.
+- `#tabsList .tab-close` buttons now require `tabIndex >= 0`; a tab-close `tabindex="-1"` fails 4/4.
+- S6-18 rejects any computed/optional-chaining `window`/`navigator`/`globalThis` access; computed
+  `window[k]` and optional `navigator?.share` mutants each fail 4/4.
+
+Evidence after the QA closure, on the unchanged app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-D matrix **12/12**; tab-close, implicit-link, computed-window and optional-navigator
+mutants each failed **4/4**; stability **60/60** (41.2 s); full matrix **750/750** at `--workers=2`
+(13.6 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**;
+spec parse and scoped `git diff --check` clean.
