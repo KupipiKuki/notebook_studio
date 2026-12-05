@@ -198,7 +198,7 @@ plot behavior. This batch adds tests and a test-only image fixture; it changes n
 
 ### 2.3 Behavior notes
 
-- Theme switching updates `data-theme`, `np_theme`, editor/status/output colours, preserves editor
+- Theme switching updates `data-theme`, `np_theme`, body/editor/status colours, preserves editor
   content, tab focus and workspace scroll, and survives reload.
 - Markdown rendering hides the editor only after a successful sanitized render; double-click restores
   the editor; rerunning collapses it again. Mermaid-looking fences remain ordinary code; DOMPurify
@@ -208,10 +208,10 @@ plot behavior. This batch adds tests and a test-only image fixture; it changes n
   rows remain readable in both themes.
 - The installer distinguishes empty input, pending (disabled/Installing), success (toast only after
   the install resolves), failure (explicit failure toast plus one logged error) and Enter submission.
-- HTML preview height grows with content, stays within the 20,000 px cap, and ignores messages from a
-  wrong source or with non-finite/invalid shapes. Preview content remains sandboxed without
-  `allow-same-origin`; theme/width changes cannot reach host controls, and static export remains
-  script-free.
+- HTML preview height grows with content, accepts heights up to 20,000 px, and ignores (leaves the
+  height unchanged for) larger, wrong-source or malformed messages. Preview content remains sandboxed
+  without `allow-same-origin`; theme/width changes cannot reach host controls, and static export
+  remains script-free.
 - Long stdout scrolls inside `.cell-output` (`max-height: 480px`), and a 1600×900 plot is constrained
   to the output width; neither creates page-level horizontal overflow.
 
@@ -221,11 +221,11 @@ plot behavior. This batch adds tests and a test-only image fixture; it changes n
 | --- | --- |
 | S6-08 | Theme toggles both ways; `data-theme`/`np_theme`, body/editor colours change; editor content, tab focus and workspace scroll survive; reload keeps the choice and edit. |
 | S6-09 | Markdown heading/task text/code fence/mermaid fence/image render; scripts and event handlers are absent; editor collapses after render and returns on double-click; rerun updates output; theme change keeps it sanitized. |
-| S6-10 | Inspector empty state, then populated `alpha`/`beta` rows with type/preview after refresh; readable in dark and light. |
-| S6-11 | Installer empty request, pending disabled state, success only after resolve, explicit failure with logged error/no false success, and Enter submission; input stays focusable. |
-| S6-12 | HTML preview grows with 900 px content; a 25,000 px message from the real frame is ignored; wrong-source and malformed messages do not resize; host controls remain visible. |
-| S6-13 | Hostile CSS/HTML cannot change host background, hide/insert host controls, or gain same-origin; theme and 360 px width changes keep the host usable; export has no live script or marker. |
-| S6-14 | 300-line stdout scrolls inside the output region; a 1600×900 plot is constrained to the output width; no page overflow; export carries the validated plot image and no script. |
+| S6-10 | Inspector empty state, then populated `alpha`/`beta` rows with type/preview after refresh; overlapping refreshes are newest-wins; close restores focus; readable in dark and light. |
+| S6-11 | Installer empty request, pending disabled state with no success before resolve, success only after resolve, explicit failure with exactly one logged error/no false success, and Enter submission; input stays focusable. |
+| S6-12 | HTML preview grows with 900 px content; a 25,000 px message from the real frame is ignored; 20,000 px is accepted and 20,001 px is ignored; wrong-source and malformed messages do not resize; the CSS preview is fixed-height/scriptless; host scroll metrics stay usable. |
+| S6-13 | Hostile CSS/HTML cannot change host background, hide/insert host controls, or gain same-origin; the CSS iframe applies the hostile style only inside and is scriptless; theme and 360/768 px width changes keep the host usable; export has no live script or marker. |
+| S6-14 | 300-line stdout scrolls inside the output region; a 1600×900 plot is constrained to the output width; no page overflow at default or 360 px; export carries the fixture's validated base64 image and no script. |
 
 ### 2.5 Evidence
 
@@ -248,3 +248,24 @@ plot behavior. This batch adds tests and a test-only image fixture; it changes n
   Mermaid/MathJax rendering is not implemented or claimed.
 - Theme persistence is scoped to `np_theme`; workspace scroll is asserted for the `.workspace`
   container, not every nested output region.
+
+### 2.7 P5-B QA remediation (QA-P5B-01…06)
+
+Independent QA report `docs/audit/Notebook_Studio_Phase5B_QAQC.md` (commit `3d90ed2`) returned
+**PASS WITH FINDINGS**. The coder strengthened the rows; the shipped app remains byte-identical.
+
+| Finding | Resolution |
+| --- | --- |
+| QA-P5B-01: S6-10 omitted close/focus-restore and newest-wins. | S6-10 now issues overlapping refreshes (slow then fast snapshot), asserts only the newest rows remain, closes the drawer and asserts focus returns to the toggle. |
+| QA-P5B-02 (Medium): S6-11 did not assert no success before the install resolves. | S6-11 asserts the toast never says “Package installed” while held, and the failure path asserts exactly one new logged error. |
+| QA-P5B-03: S6-13 lacked 768 px and the CSS path was vacuous. | S6-13 resolves the real CSS iframe, asserts its document has the hostile background and zero scripts, and repeats containment at 768×1024. |
+| QA-P5B-04: S6-12 lacked CSS/plot sizing and the exact clamp boundary; wording was inaccurate. | S6-12 now runs a CSS cell (fixed 180 px scriptless preview), checks the 20,000 px accept / 20,001 px reject boundary, and asserts host scroll metrics. The record says “ignored, height unchanged”, not “clamped”. |
+| QA-P5B-05: S6-08 colour claim exceeded the assertions. | S6-08 now measures the status text colour as well; the record states body/editor/status colour. |
+| QA-P5B-06 (Informational): S6-14 export check was shape-level. | S6-14 asserts the fixture's base64 prefix in the export and repeats long-output/plot containment at 360 px. |
+
+No test was weakened, skipped or relaxed; no fixed sleeps. Evidence after the changes:
+P5-B matrix **28/28**; prior-batch control **28/28**; stability **140/140**; full matrix **730/730**
+at `--workers=2` on the clean rerun (two `--workers=3` attempts were 727/730 with three Firefox 60 s
+CodeMirror boot timeouts and no assertion executed; they were not counted as passes); rollback
+**2/2**; `--list` **730 tests in 20 files**; inline syntax **OK (207,019 chars)**; spec parse and
+scoped `git diff --check` clean.

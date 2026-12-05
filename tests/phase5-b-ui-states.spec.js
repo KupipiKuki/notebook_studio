@@ -138,6 +138,7 @@ for (const origin of ORIGINS) {
         theme: document.documentElement.getAttribute('data-theme'),
         bodyBg: getComputedStyle(document.body).backgroundColor,
         editorColor: getComputedStyle(document.querySelector('.CodeMirror')).color,
+        statusColor: getComputedStyle(document.querySelector('#saveStatusText')).color,
         stored: localStorage.getItem('np_theme'),
       }));
       expect(before.theme).toBe('dark');
@@ -155,12 +156,14 @@ for (const origin of ORIGINS) {
       const after = await page.evaluate(() => ({
         bodyBg: getComputedStyle(document.body).backgroundColor,
         editorColor: getComputedStyle(document.querySelector('.CodeMirror')).color,
+        statusColor: getComputedStyle(document.querySelector('#saveStatusText')).color,
         stored: localStorage.getItem('np_theme'),
         scroll: document.querySelector('.workspace').scrollTop,
         focusedTab: document.activeElement.classList.contains('tab-item'),
       }));
       expect(after.bodyBg).not.toBe(before.bodyBg);
       expect(after.editorColor).not.toBe(before.editorColor);
+      expect(after.statusColor).not.toBe(before.statusColor);
       expect(after.stored).toBe('light');
       expect(after.scroll).toBe(scrollBefore);
       expect(after.focusedTab).toBe(true);
@@ -248,10 +251,14 @@ for (const origin of ORIGINS) {
       const mon = h.trackErrors(page, origin);
       const alpha = { name: 'alpha', lang: 'python', type: 'int', preview: '1' };
       const beta = { name: 'beta', lang: 'python', type: 'str', preview: "'two'" };
+      const slow = { name: 'slow', lang: 'python', type: 'int', preview: '99' };
+      const fast = { name: 'fast', lang: 'python', type: 'int', preview: '7' };
       await h.installPyodideQueueDouble(page, {
         snapshots: [
           { name: 'empty', delay: 0, vars: [] },
           { name: 'filled', delay: 0, vars: [alpha, beta] },
+          { name: 'slow', delay: 300, vars: [slow] },
+          { name: 'fast', delay: 0, vars: [fast] },
         ],
       });
       await openWorkspace(page, appUrl, workspace([cell('py', 'python', 'return 1')]));
@@ -279,6 +286,18 @@ for (const origin of ORIGINS) {
         await expect(page.locator('#varInspectorBody .var-item-name')).toHaveText(['alpha', 'beta']);
       }
 
+      // QA-P5B-01: overlapping refreshes are newest-wins. The slow snapshot is
+      // discarded; only the later fast snapshot may render.
+      await page.click('#btnRefreshVars');
+      await page.click('#btnRefreshVars');
+      await expect(page.locator('#varInspectorBody .var-item-name')).toHaveText(['fast'], { timeout: 30000 });
+      await expect(page.locator('#varInspectorBody .var-item-preview')).toHaveText(['7']);
+
+      // Close restores focus to the toggle.
+      await page.click('#btnCloseVarInspector');
+      await expect(page.locator('#varInspectorDrawer')).not.toHaveClass(/open/);
+      await expect(page.locator('#btnToggleVarInspector')).toBeFocused();
+
       mon.expectNone();
     });
 
@@ -304,19 +323,21 @@ for (const origin of ORIGINS) {
       await expect(button).toBeDisabled();
       await expect(button).toHaveText(/Installing/);
       expect((await page.evaluate(() => window.__install.calls))[0]).toBe('goodpkg');
+      // No success may be shown before the install promise resolves.
+      await expect(page.locator('#toastMessage')).not.toContainText('Package installed');
       await page.evaluate(() => window.__install.finish());
       await expect(page.locator('#toastMessage')).toHaveText('Package installed: goodpkg', { timeout: 30000 });
       await expect(button).toBeEnabled();
       await expect(button).toHaveText(/Install/);
 
-      // Failure: explicit failure toast, one logged error, no success toast.
+      // Failure: explicit failure toast, exactly one new logged error, no success.
       const errorsBefore = await h.errorCount(page);
       await page.evaluate(() => { window.__install.mode = 'reject'; });
       await input.fill('badpkg');
       await button.click();
       await expect(page.locator('#toastMessage')).toHaveText('Package install failed: badpkg', { timeout: 30000 });
       await expect(button).toBeEnabled();
-      expect(await h.errorCount(page)).toBeGreaterThan(errorsBefore);
+      expect(await h.errorCount(page)).toBe(errorsBefore + 1);
       expect(await page.locator('#toastMessage').textContent()).not.toContain('installed');
 
       // The input stays keyboard reachable and Enter uses the same path.
@@ -340,7 +361,11 @@ for (const origin of ORIGINS) {
       const html = [
         '<div id="tall" style="height:900px;background:linear-gradient(#fff,#cde);">tall</div>',
       ].join('');
-      await openWorkspace(page, appUrl, workspace([cell('html', 'html', html)]));
+      const css = '#tall-css { height: 640px; background: rgb(1, 2, 3); }';
+      await openWorkspace(page, appUrl, workspace([
+        cell('html', 'html', html),
+        cell('css', 'css', css),
+      ]));
 
       await h.runCell(page, 0);
       const frame = page.locator('iframe.html-preview-frame');
@@ -382,6 +407,45 @@ for (const origin of ORIGINS) {
       const finalHeight = await frame.evaluate((el) => parseFloat(el.style.height) || el.offsetHeight);
       expect(finalHeight).toBe(grownHeight);
       expect(finalHeight).toBeLessThanOrEqual(20000);
+
+      // Boundary: 20,000 px content is accepted; 20,001 px is rejected (the
+      // displayed height is left unchanged). Drive the real ResizeObserver
+      // inside the child document.
+      const frameHandle = await frame.elementHandle();
+      const child = await frameHandle.contentFrame();
+      await child.evaluate(() => {
+        document.getElementById('__nb_content__').style.height = '20000px';
+      });
+      await expect.poll(async () => frame.evaluate((el) => parseFloat(el.style.height) || el.offsetHeight),
+        { timeout: 5000 }).toBeGreaterThan(19000);
+      await child.evaluate(() => {
+        document.getElementById('__nb_content__').style.height = '20001px';
+      });
+      await page.evaluate(() => new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }));
+      const afterBoundary = await frame.evaluate((el) => parseFloat(el.style.height) || el.offsetHeight);
+      expect(afterBoundary).toBeGreaterThan(19000);
+      expect(afterBoundary).toBeLessThanOrEqual(20000);
+
+      // The companion CSS preview is fixed-height, scriptless and host-safe.
+      await h.runCell(page, 1);
+      const cssFrame = page.locator('iframe.css-preview-frame');
+      await expect(cssFrame).toBeVisible({ timeout: 30000 });
+      const cssHeight = await cssFrame.evaluate((el) => parseFloat(el.style.height) || el.offsetHeight);
+      expect(cssHeight).toBe(180);
+      expect(await cssFrame.getAttribute('srcdoc')).not.toContain('<script');
+
+      // Host scroll metrics remain usable with the tall embedded content.
+      const host = await page.evaluate(() => {
+        const ws = document.querySelector('.workspace');
+        return {
+          pageOverflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
+          workspaceScrollable: ws.scrollHeight >= ws.clientHeight,
+        };
+      });
+      expect(host.pageOverflow).toBeLessThanOrEqual(1);
+      expect(host.workspaceScrollable).toBe(true);
       await expect(page.locator('#btnSaveNotebook')).toBeVisible();
       await expect(page.locator('#btnRunAll')).toBeVisible();
 
@@ -418,6 +482,17 @@ for (const origin of ORIGINS) {
       const sandbox = await page.locator('iframe.html-preview-frame').getAttribute('sandbox');
       expect(sandbox).not.toContain('allow-same-origin');
 
+      // The CSS preview is a real sandboxed iframe; the hostile style applies
+      // only inside it and its document is scriptless.
+      const cssFrameEl = page.locator('iframe.css-preview-frame');
+      await expect(cssFrameEl).toBeVisible();
+      expect(await cssFrameEl.getAttribute('srcdoc')).not.toContain('<script');
+      const cssHandle = await cssFrameEl.elementHandle();
+      const cssDoc = await cssHandle.contentFrame();
+      expect(await cssDoc.evaluate(() => getComputedStyle(document.body).backgroundColor))
+        .toBe('rgb(255, 0, 0)');
+      expect(await cssDoc.evaluate(() => document.querySelectorAll('script').length)).toBe(0);
+
       // Theme and width changes leave the host usable and the frame sandboxed.
       for (const theme of ['light', 'dark']) {
         await ensureTheme(page, theme);
@@ -430,6 +505,11 @@ for (const origin of ORIGINS) {
       const overflow = await page.evaluate(() =>
         Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(1);
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const overflow768 = await page.evaluate(() =>
+        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
+      expect(overflow768).toBeLessThanOrEqual(1);
+      await expect(page.locator('#btnSaveNotebook')).toBeVisible();
 
       // The static HTML export stays script-free; the HTML cell is escaped as
       // source and the rendered preview is omitted, so no live marker exists.
@@ -493,10 +573,27 @@ for (const origin of ORIGINS) {
         Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(1);
 
+      // Narrow width keeps the long output scrollable and the plot bounded.
+      await page.setViewportSize({ width: 360, height: 640 });
+      const narrow = await page.evaluate(() => {
+        const out = document.querySelectorAll('.cell-output')[0];
+        const plot = document.querySelector('.output-plot img');
+        return {
+          pageOverflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth,
+          longScroll: out.scrollHeight > out.clientHeight,
+          plotWidth: plot.getBoundingClientRect().width,
+          plotHost: plot.closest('.cell-output').clientWidth,
+        };
+      });
+      expect(narrow.pageOverflow).toBeLessThanOrEqual(1);
+      expect(narrow.longScroll).toBe(true);
+      expect(narrow.plotWidth).toBeLessThanOrEqual(narrow.plotHost + 1);
+
       // The export carries the validated plot image and no active content.
       await page.click('#btnExportMenu');
       const download = await h.captureDownload(page, () => page.click('#exportHtml'));
       expect(download.bytes).toContain('data:image/png;base64,');
+      expect(download.bytes).toContain(LARGE_PLOT_B64.slice(0, 64));
       expect(download.bytes).not.toContain('<script');
 
       mon.expectNone();
