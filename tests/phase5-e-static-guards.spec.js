@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
-const appPath = path.resolve(repo, 'scripts', 'notebook-studio.html');
+const appPath = process.env.NB_APP_PATH
+  ? path.resolve(process.env.NB_APP_PATH)
+  : path.resolve(repo, 'scripts', 'notebook-studio.html');
 const testsDir = path.resolve(repo, 'tests');
 const docsDir = path.resolve(repo, 'docs');
 
@@ -70,7 +72,7 @@ function appIdentity() {
 
 test.describe('phase5-e-static-guards', () => {
   test('S6-21: Phase 5 source invariants are present', () => {
-    const app = read('scripts/notebook-studio.html');
+    const app = readFileSync(appPath, 'utf8');
 
     // Accessibility/focus contract: ARIA roles, names, live regions, inert.
     for (const marker of [

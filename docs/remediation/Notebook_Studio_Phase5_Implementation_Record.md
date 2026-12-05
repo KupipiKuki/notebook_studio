@@ -586,6 +586,8 @@ the shipped app is unchanged.
 - Stability (`--repeat-each=5`, P5-E spec): **40/40 passed**.
 - Rollback: **2/2 passed**; `--list`: **758 tests in 23 files**.
 - Inline syntax: **OK (208,160 chars)**; spec parse and scoped `git diff --check`: clean.
+- G4 negative control (byte-exact G4 app via `NB_APP_PATH`): **S6-21 2/2 and S6-22 2/2 failed**
+  (4 failed / 4 passed; S6-23/24 remain green), confirming the guards are non-vacuous.
 - Identity: the live app is byte-identical to the P5-D final build (row above).
 - Byte-exact controls: G4 `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` / `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` / 241,891 bytes;
   P5-A final `5ad13720832330c68b487f99c0192e77b4364bdf` / `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` / 254,087 bytes;
