@@ -365,3 +365,108 @@ live CI or the full Gate G5 package.
   mutants and logs were removed.
 
 **P5-D: APPROVE WITH FINDINGS. Gate G5: NOT DECLARED.**
+
+---
+
+## Amendment A (2026-12-05) — AUD-P5D-01…04 closure on `46a8310`
+
+**Reviewed remediation:** HEAD `8a474f091a438a3f7d13c77fbf898fc20c388372` ("QA: Phase 5D final
+residuals closed"), parent `46a8310` (P5-D QA closure), with `4fc37fb` (QA auditor-remediation
+addendum) and `c1c276e` (P5-D auditor remediation) after this decision `639cc06`; the earlier
+`51990eb`/`05a78a0` chain was already reviewed in the original decision on `f233590`. The
+post-decision coder commits change only the P5-D spec, implementation-record §4.3/§4.4/§4.9/§4.10,
+the trust model §8.1 and the cycle log; the QA commits add only their addenda. The app is unchanged: blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes / 6,373 CRLF /
+6,374 lines. `git diff 847d743..HEAD -- scripts/notebook-studio.html` is empty (exit 0).
+
+**Amended decision: APPROVE / PASS (amended; AUD-P5D-01…04 CLOSED; documented residuals carried).**
+Gate G5 remains **NOT DECLARED**; only the final Phase 5 / P5-E independent audit may declare it.
+
+### A1. Independently reproduced evidence
+
+| Check | Independently observed result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: inline script 208,160 chars** |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (13.3 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (832 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.7 s) |
+| Stability `--repeat-each=5 --workers=4` | **60/60 passed** (45.9 s) |
+| Full matrix `--workers=2` | **750/750 passed** clean first pass (14.9 min), including rollback 2/2; no timeout or CDN/CORS failure counted |
+| `npx playwright test --list` | **750 tests in 22 files** |
+| `node --check tests/phase5-d-inventory-permissions.spec.js` / `git diff --check` | **OK / clean** (exit 0) |
+| App identity after all runs | **256,613 bytes / `7220600B…` / 6,373 CRLF / 6,374 lines**; blob `84342be…`; working tree clean |
+
+The app is byte-unchanged from the audited P5-D build; only tests and documentation moved. The
+clean full-matrix first pass had no CodeMirror boot timeout and no `fonts.gstatic.com` CORS noise;
+no environment result was counted as a pass.
+
+### A2. Finding closure
+
+| Finding | Status | Independent closure evidence |
+| --- | --- | --- |
+| **AUD-P5D-01** dynamic Tab stops | **CLOSED** | S6-17 now asserts `tabIndex >= 0` on tab-close buttons, cell actions, export menu items, drawer buttons and error-row buttons. An export item `tabindex="-1"` failed **4/4** at line 246; a tab-close `tabindex="-1"` failed **4/4** at line 207; a cell-copy `tabindex="-1"` failed **4/4** at line 234. The trust/record wording scopes the claim to controls in the Tab order and names roving tabs/listbox options as exceptions. |
+| **AUD-P5D-02** reverse inventory scope | **CLOSED** | S6-17 derives explicit roles plus implicit interactive-tag roles (`a[href]` → link, `summary` → button, form controls) and checks every static interactive-role id against the documented set. An added `<a id="linkUndocumented" href="#">` failed **4/4** at line 377; an added `<div role="menuitem" id="menuUndocumented">` failed **4/4** at the same check. |
+| **AUD-P5D-03** unasserted inventory items | **CLOSED** | S6-17 asserts `#tabsList` `aria-label="Notebooks"` and `#statusErrorText` `role=status`/`aria-live="polite"`; both are in trust §8.1 and the inventory. Removing the tablist label failed **4/4** at line 186; removing the live-region attributes also failed **4/4**. |
+| **AUD-P5D-04** window/bracket/optional access | **CLOSED** | S6-18 rejects any bracket `window[...]`/`navigator[...]`/`globalThis[...]` and optional-chaining `window?.`/`navigator?.`/`globalThis?.`. Harmless `void window['Notification']; void navigator['share'];` failed **4/4**; harmless `void navigator?.share;` failed **4/4** at line 444; computed `var k='Notification'; void window[k];` failed **4/4** at the same check. No mutant called the API or produced a boot crash/timeout; the failures were static assertions after page load. |
+
+The four requested closures are non-vacuous and the app is unchanged. No open auditor finding
+remains; the residuals in A4 are documented limitations, not current P5-D defects.
+
+### A3. Independent mutants and probes
+
+All mutants were applied to copies under `%TEMP%\opencode\`; no tracked file was edited. App mutants
+used `NB_APP_PATH`. Every run used the current P5-D spec on both browsers and both origins.
+
+| # | Temporary mutation | Target | Observed |
+| --- | --- | --- | --- |
+| a | `#exportHtml` `tabindex="0"` → `"-1"` | S6-17 / AUD-P5D-01 | **4 failed / 8 passed** at `tabIndex >= 0` (line 246) |
+| b | Generated `.tab-close` `tabindex="-1"` | S6-17 / AUD-P5D-01 | **4 failed / 8 passed** at `tabIndex >= 0` (line 207) |
+| c | Cell copy action `tabindex="-1"` | S6-17 / AUD-P5D-01 | **4 failed / 8 passed** at `tabIndex >= 0` (line 234) |
+| d | Added static `<a id="linkUndocumented" href="#">` | S6-17 / AUD-P5D-02 | **4 failed / 8 passed** at the documented-id check (line 377) |
+| e | Added static `<div role="menuitem" id="menuUndocumented">` | S6-17 / AUD-P5D-02 | **4 failed / 8 passed** at the documented-id check (line 377) |
+| f | Removed `#tabsList` `aria-label="Notebooks"` | S6-17 / AUD-P5D-03 | **4 failed / 8 passed** at line 186 |
+| g | Removed `#statusErrorText` `role`/`aria-live` | S6-17 / AUD-P5D-03 | **4 failed / 8 passed** at the live-region assertion |
+| h | Harmless `void window['Notification']; void navigator['share'];` | S6-18 / AUD-P5D-04 | **4 failed / 8 passed** at the bracket guard; no call, no boot crash/timeout |
+| i | Harmless `void navigator?.share;` | S6-18 / AUD-P5D-04 | **4 failed / 8 passed** at line 444; no call, no boot crash/timeout |
+| j | Computed `var k='Notification'; void window[k];` | S6-18 / AUD-P5D-04 | **4 failed / 8 passed** at line 444; no call, no boot crash/timeout |
+
+All requested closure mutants fail 4/4 at the intended assertion. The failures are assertion
+failures, not page errors or timeouts.
+
+### A4. Remaining non-blocking residuals
+
+- **Role extraction is exact-attribute.** The implicit-role derivation covers the current static
+  tags (`a[href]`, `summary`, form controls); the explicit-role regex matches a double-quoted,
+  single-word `role="..."`. A single-quoted or multi-token role attribute is outside the extractor
+  (documented in the QA A.4). The current app uses double-quoted single-word roles.
+- **Permission guard is global-shape-specific.** It rejects bracket/optional access on
+  `window`/`navigator`/`globalThis`, but a dotted `globalThis.Notification`, `self[...]`, or a
+  string-computed property not routed through those globals is not matched (QA A.4). The current
+  source uses only `navigator.clipboard`.
+- **Record §4.4 wording.** The row still says “every documented static control is present, visible”
+  while the documented `#fileInput` is intentionally hidden; the trust §8.1 scopes the claim to
+  controls in the Tab order. This is editorial, not a behavior or test error.
+- **DOM/Playwright subset, not an AT/accessibility-tree audit; the clipboard denial is a labeled
+  double; real OS permission prompts, real picker/network denial, WebKit and live GitHub Actions
+  remain outside the matrix. Mermaid/MathJax remain “not implemented / separate approval”.**
+
+### A5. Amended decision, Gate G5 and repository state
+
+**P5-D: APPROVE / PASS (amended; AUD-P5D-01…04 CLOSED; documented residuals carried).** The four
+auditor findings and the QA-P5D-01…07 closure are verified for the specified scope, the app is
+byte-identical to the audited build, and the strengthened tests catch the requested mutants. The
+residuals in A4 are documented limitations, not open P5-D findings.
+
+**Gate G5: NOT DECLARED.** This amendment covers only P5-D. P5-E remains; only the final Phase 5 /
+P5-E independent audit on a frozen candidate may declare G5.
+
+- Reviewed HEAD `8a474f0`; app blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`; SHA-256
+  `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+  6,374 lines. `git diff 847d743..HEAD -- scripts/notebook-studio.html` is empty. Working tree clean
+  before and after this review.
+- The only repository change from this amendment is this `Amendment A` section, committed with the
+  message `Audit (independent, amendment): Phase 5D findings closed`.
+- No app, test, workflow, plan, handoff, record, trust-model, cycle-log, fixture or prior QA/audit
+  file was modified; nothing was pushed, merged, reset, cleaned, stashed or switched. All temporary
+  mutants and logs were removed.
