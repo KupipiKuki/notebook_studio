@@ -220,3 +220,92 @@ Attestation:
 - No application, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant was removed; the working tree is clean.
 - I did not weaken, skip, delete or relax any test. No test was added or changed by this review; the only repository change is this report.
 - Gate G5 is not declared by this report.
+
+---
+
+## Addendum (2026-12-05): QA-P5C-01..07 closure on `8190d19`
+
+**Remediation reviewed:** HEAD **`8190d1932f115b743c0b75b1382e4fba123d73dc`** ("P5-C QA remediation: guard-order/no-write proofs, exact inventory and inert failure panel"), parent `a213b6a` (this report), base `b817a54`. Branch `wp/phase1`; the working tree was clean before and after every run. The remediation commit touches only `scripts/notebook-studio.html`, `tests/phase5-c-dependency-ci.spec.js`, the implementation record (§3, including §3.7) and the cycle log. The workflow is unchanged from `b817a54`; the plan, trust model, rollback fixture and prior audit reports were not modified.
+
+**Final verdict: PASS.** All QA-P5C-01..07 are **CLOSED** on `8190d19`; no open finding remains. The historical PASS WITH FINDINGS verdict above is superseded by this addendum. **Gate G5 remains NOT DECLARED.**
+
+### A.1 Identity and diff confinement
+
+| Item | Value |
+| --- | --- |
+| Remediation HEAD | `8190d1932f115b743c0b75b1382e4fba123d73dc` |
+| Parent / base | `a213b6a` / `b817a54` |
+| Branch | `wp/phase1` |
+| App git blob (`HEAD:scripts/notebook-studio.html`) | `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` |
+| App SHA-256 (CRLF working tree) | `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C` |
+| App bytes (CRLF working tree) | **256,613** |
+| CRLF pairs / logical lines | **6,373 / 6,374** |
+| Prior-batch control blob / SHA-256 | `5ad1372...` / `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` |
+| Prior-batch control bytes / CRLF / lines | **254,087 / 6,304 / 6,305** |
+
+The app identity matches record §1.4 and the new §3.7 row exactly. The app diff from the P5-C candidate `d8e470f...` is limited to the failure-panel focus/inert/tabindex/Tab-trap code (20 added / 2 changed lines). No storage key, `SCHEMA_VERSION`/`schemaVersion`, Studio Bus contract, output-persistence rule, export format, workflow command or runtime dependency changed.
+
+### A.2 Finding status
+
+| Finding | Status | Closure evidence |
+| --- | --- | --- |
+| **QA-P5C-01** | **CLOSED** | S6-15 now asserts the guard source index is before `loadState();` (spec lines 52-58) and seeds/instruments `localStorage.setItem` in one init script, asserting zero app writes (lines 65-76, 116-124). Temp app writing then removing `np_theme`: **4/4 failed** at `storage.writes`. Temp app moving the guard after `loadState();`: **4/4 failed** at `guardIndex < loadStateIndex` (254,736 vs 254,412). Shipped app passes 8/8. |
+| **QA-P5C-02** | **CLOSED** | Every console error must now contain `codemirror` in its message text or location URL, and at least one CodeMirror request must have failed (lines 42, 50, 126-131). Injected `console.error('Failed to load resource: injected app error')`: **4/4 failed** with the exact message and app URL reported. |
+| **QA-P5C-03** | **CLOSED** | S6-16 pins the exact 19-URL tag set (lines 160-187), keeps every HTTPS reference in the file inside the pinned allowlist (lines 189-214), and pins the Pyodide/sql.js lazy-loader strings. Temp app changing `mode/xml/xml.min.js` to `5.65.17`: **2/2 failed** at the tag-set equality. |
+| **QA-P5C-04** | **CLOSED** | S6-16 pins the exact "Subresource Integrity and a strict Content-Security-Policy are **evaluated but not adopted**" text and the "separate, separately tested work" text, and rejects an uppercase `ADOPTED` claim near SRI/CSP in the trust model and record (lines 241-257). Temp trust model changing the decision to `**ADOPTED FOR EVERY ASSET**`: **2/2 failed**. |
+| **QA-P5C-05** | **CLOSED** | The app has exactly **2** `Content-Security-Policy` occurrences (the CSS preview's literal srcdoc meta and the JS runner's escaped srcdoc meta), with **no** CSP before the first `<script` and **0** `integrity="sha..."` attributes. S6-16 asserts the count of 2 and still asserts no top-level CSP (lines 219-222). |
+| **QA-P5C-06** | **CLOSED** | The guard now gives the panel `tabindex="-1"`, focuses it, marks every other body child `inert`/`aria-hidden`, and captures Tab to keep focus on the panel. S6-15 asserts the panel is focused, at least one sibling is inert, a background `focus()` call cannot move focus, and Tab leaves focus on the panel (lines 90-113). Temp app with the focus/inert block removed but the panel still visible: **4/4 failed** at `toBeFocused`. |
+| **QA-P5C-07** | **CLOSED** | Record §3.3 now says "no GitHub Actions runner in this environment" instead of "no runner/network"; network availability is no longer misstated. The only remaining "no runner/network" text is the historical QA finding label and the record §3.7 finding row; neither is a current limitation claim. |
+
+No test was weakened, skipped, deleted or relaxed. The spec still has no `.skip`/`.only`/`fixme` and no fixed sleep; its only timeout is the operational `test.setTimeout(120000)`.
+
+### A.3 Independently reproduced evidence
+
+Environment: Windows host, Node `v24.20.0`, Playwright `1.65.1`, Chromium + Firefox. No auditor or other browser suite ran concurrently. No timeout or CDN-noise result was counted as a pass.
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: inline script 208,160 chars** (matches the record) |
+| `npx playwright test tests/phase5-c-dependency-ci.spec.js --reporter=list` | **8/8 passed** (5.4 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (599 ms) |
+| Prior-batch control via `NB_APP_PATH` (hash-verified `AE964E5C...`, 254,087 bytes) | **6 failed / 2 passed** (3.3 s): S6-15 4/4 failed at the source-order guard check, S6-16 2/2 failed, S6-19 2/2 passed; no timeouts |
+| Stability `--repeat-each=5 --workers=4` | **40/40 passed** (21.9 s) |
+| Full `npx playwright test --workers=2` | **738/738 passed** clean first attempt (14.4 min), including rollback 2/2 |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.9 s) |
+| `npx playwright test --list` | **738 tests in 21 files** |
+| `node --check tests/phase5-c-dependency-ci.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | **256,613 bytes / `7220600B...` / 6,373 CRLF / 6,374 lines**, matching record §1.4/§3.7 |
+
+### A.4 Remediation mutant results
+
+All mutants were applied to copies under `%TEMP%\opencode\`; no tracked file was edited. The app mutants used `NB_APP_PATH`; the trust-model mutant used a temporary project containing the current spec, helpers, docs and app. All temp files/directories were removed afterwards.
+
+| # | Temporary mutation | Target row | Observed | Status |
+| --- | --- | --- | --- | --- |
+| a | Write then remove `np_theme` before the guard | S6-15 | **4/4 failed** (`storage.writes` non-empty) | QA-P5C-01 CLOSED |
+| b | Move the guard after `loadState();` | S6-15 | **4/4 failed** (`guardIndex` 254,736 > `loadStateIndex` 254,412) | QA-P5C-01 CLOSED |
+| c | Inject `console.error('Failed to load resource: injected app error')` | S6-15 | **4/4 failed** (no CodeMirror correlation) | QA-P5C-02 CLOSED |
+| d | Change `mode/xml/xml.min.js` to 5.65.17 | S6-16 | **2/2 failed** (tag-set equality) | QA-P5C-03 CLOSED |
+| e | Change trust §7.5 to `**ADOPTED FOR EVERY ASSET**` | S6-16 | **2/2 failed** (exact decision text/regex) | QA-P5C-04 CLOSED |
+| f | Remove the panel focus/inert block but keep the panel visible | S6-15 | **4/4 failed** (`toBeFocused`) | QA-P5C-06 CLOSED |
+
+The shipped added behavior (source-order guard, zero-write storage instrumentation, exact inventory, exact decision text, two srcdoc CSPs, focused/inert panel) passes every row. The required closure mutants are caught.
+
+### A.5 Residual limitations
+
+- **Console correlation is textual.** The specified injected `console.error('Failed to load resource: injected app error')` is caught 4/4, but a temporary app error that itself contains the word `codemirror` (for example `console.error('Failed to load resource: codemirror app error')`) still passes 4/4. The original broad-allowlist blind spot is closed for the required mutant and for any error without a CodeMirror mention; a deliberately self-labelled app error remains a narrow residual, not a reopening of QA-P5C-02.
+- **S6-15 remains a route-abort double**, not a real offline machine. Optional dependencies are still not blocked in S6-15; their fail-closed/lazy errors remain covered by earlier phases.
+- **The focus/inert behavior is verified in Chromium and Firefox**, the committed matrix. Browsers without `inert` support are outside the matrix; the panel is still visible and storage-safe there, but the Tab trap depends on the keydown handler.
+- **S6-16 is a textual source guard.** The exact current URL set, allowlist and decision phrases are pinned; a deliberately contradictory synonym not matching the pinned text or the `ADOPTED` regex is outside the guard's reach.
+- **CI was not executed on GitHub.** The workflow and equivalent local commands are verified; this remains honestly environment-blocked and is not counted as a pass.
+- **No app defect is claimed.** The app behavior is correct in the tested matrix; the residuals are guard-depth/limited-scope observations.
+
+### A.6 Final attestation
+
+- All seven QA-P5C findings are **CLOSED** on `8190d19`; final P5-C verdict is **PASS**.
+- App identity matches record §1.4/§3.7 exactly; the app diff from the P5-C candidate is the failure-panel focus/inert treatment only.
+- P5-C **8/8**, Phase 4 static guards **6/6**, prior-batch control **6 failed / 2 passed**, stability **40/40**, full matrix **738/738** at `--workers=2`, rollback **2/2**, `--list` **738 tests in 21 files**, inline syntax **208,160 chars**, spec parse and `git diff --check` clean.
+- No app, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant was removed; the working tree is clean.
+- I did not weaken, skip, delete or relax any test. The only repository change from this review is this addendum.
+- Gate G5 is **NOT DECLARED** by this report.
