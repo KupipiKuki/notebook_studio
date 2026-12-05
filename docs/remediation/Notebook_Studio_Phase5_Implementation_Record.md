@@ -173,3 +173,78 @@ control on the byte-exact G4 app **32/32 failed**; full matrix **702/702** at `-
 `--repeat-each=5` **160/160** at `--workers=4`; rollback **2/2**; `--list` **702 tests in 19 files**;
 inline syntax **OK (207,019 chars)**; spec parse (`node --check`) and scoped `git diff --check`
 clean.
+
+The independent auditor's two full-matrix attempts on its host were 690/702 and 699/702 with only
+Firefox `fonts.gstatic.com` CORS console noise and/or 60 s CodeMirror boot timeouts (all 32 P5-A rows
+passed; no assertion failures). The clean 702/702 above was independently reproduced by QA; neither
+auditor attempt was counted as a pass, and the limitation is carried in the decision.
+
+
+## 2. Batch P5-B — UI state matrix and containment (S6-08…S6-14)
+
+### 2.1 Scope
+
+Handoff §6 rows S6-08…S6-14: theme switching, Markdown render/edit states, inspector, package
+installer, HTML preview sizing, CSS/HTML containment under theme/width changes, and long output/large
+plot behavior. This batch adds tests and a test-only image fixture; it changes no shipped behavior.
+
+### 2.2 Change register
+
+| Area | Change |
+| --- | --- |
+| Shipped app | **Unchanged** from the P5-A auditor-remediation build: blob `5ad1372…`, SHA-256 `AE964E5C…`, 254,087 bytes / 6,304 CRLF / 6,305 lines. No storage/schema/Bus/export behavior changed. |
+| Tests | Added `tests/phase5-b-ui-states.spec.js` (S6-08…S6-14, both browsers, `file://` + loopback HTTP, fresh contexts, no `.skip`/`.only`, no fixed sleeps). |
+| Test fixture | Added `tests/fixtures/phase5-large-plot.png` (1600×900, 27,411 bytes) as the labeled large-plot data source for the Pyodide double. |
+
+### 2.3 Behavior notes
+
+- Theme switching updates `data-theme`, `np_theme`, editor/status/output colours, preserves editor
+  content, tab focus and workspace scroll, and survives reload.
+- Markdown rendering hides the editor only after a successful sanitized render; double-click restores
+  the editor; rerunning collapses it again. Mermaid-looking fences remain ordinary code; DOMPurify
+  strips scripts, event handlers, and (by policy) `input` elements, so task-list text remains but its
+  checkbox is intentionally inert/absent.
+- The inspector renders the empty state, then populated rows from the labeled Pyodide snapshot double;
+  rows remain readable in both themes.
+- The installer distinguishes empty input, pending (disabled/Installing), success (toast only after
+  the install resolves), failure (explicit failure toast plus one logged error) and Enter submission.
+- HTML preview height grows with content, stays within the 20,000 px cap, and ignores messages from a
+  wrong source or with non-finite/invalid shapes. Preview content remains sandboxed without
+  `allow-same-origin`; theme/width changes cannot reach host controls, and static export remains
+  script-free.
+- Long stdout scrolls inside `.cell-output` (`max-height: 480px`), and a 1600×900 plot is constrained
+  to the output width; neither creates page-level horizontal overflow.
+
+### 2.4 Tests added (`tests/phase5-b-ui-states.spec.js`)
+
+| Row | Assertion |
+| --- | --- |
+| S6-08 | Theme toggles both ways; `data-theme`/`np_theme`, body/editor colours change; editor content, tab focus and workspace scroll survive; reload keeps the choice and edit. |
+| S6-09 | Markdown heading/task text/code fence/mermaid fence/image render; scripts and event handlers are absent; editor collapses after render and returns on double-click; rerun updates output; theme change keeps it sanitized. |
+| S6-10 | Inspector empty state, then populated `alpha`/`beta` rows with type/preview after refresh; readable in dark and light. |
+| S6-11 | Installer empty request, pending disabled state, success only after resolve, explicit failure with logged error/no false success, and Enter submission; input stays focusable. |
+| S6-12 | HTML preview grows with 900 px content; a 25,000 px message from the real frame is ignored; wrong-source and malformed messages do not resize; host controls remain visible. |
+| S6-13 | Hostile CSS/HTML cannot change host background, hide/insert host controls, or gain same-origin; theme and 360 px width changes keep the host usable; export has no live script or marker. |
+| S6-14 | 300-line stdout scrolls inside the output region; a 1600×900 plot is constrained to the output width; no page overflow; export carries the validated plot image and no script. |
+
+### 2.5 Evidence
+
+- P5-B matrix: **28/28 passed** (7 rows × 2 origins × 2 browsers).
+- Prior-batch control (P5-A final, blob `5ad1372…`, hash-verified CRLF copy): **28/28 passed**.
+  This is expected for a test-only batch: P5-B changes no shipped behavior, so the new rows lock the
+  P5-A UI state rather than discriminate an app change.
+- Stability (`--repeat-each=5`): **140/140 passed** at `--workers=4`.
+- Full matrix: **730/730 passed** at `--workers=3`; `--list`: **730 tests in 20 files**; inline
+  syntax: **OK (207,019 chars)**.
+- Spec parse (`node --check`) and scoped `git diff --check`: clean.
+
+### 2.6 Limitations and non-claims
+
+- The large plot is a real 1600×900 PNG supplied through a labeled Pyodide double; no real
+  matplotlib runtime is downloaded. The installer is a labeled micropip/Pyodide double.
+- Preview resize messages are synthesized from the real sandboxed iframe; the true OS/browser
+  rendering of arbitrary user content remains outside the matrix.
+- Task-list checkboxes are intentionally stripped by the fail-closed sanitizer; task text is retained.
+  Mermaid/MathJax rendering is not implemented or claimed.
+- Theme persistence is scoped to `np_theme`; workspace scroll is asserted for the `.workspace`
+  container, not every nested output region.
