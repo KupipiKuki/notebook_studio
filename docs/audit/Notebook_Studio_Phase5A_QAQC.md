@@ -220,3 +220,96 @@ Attestation:
 - No test was weakened, skipped, deleted or relaxed; no fixed sleep was used on the P5-A path; the only `setTimeout` in the spec file is the operational `test.setTimeout(120000)`.
 - No prior QA/audit report, Phase 4 record, plan, rollback fixture or earlier-phase record was modified.
 - The only repository change from this review is `docs/audit/Notebook_Studio_Phase5A_QAQC.md`.
+
+---
+
+## Addendum (2026-12-05): remediation verification on `6c51841`
+
+Reviewed remediation HEAD **`6c5184105419676419e70a76f1c575e411067c1c`** ("P5-A QA remediation: syntax-token contrast, close-action and name coverage"), parent `0ad7d39` (this QA report), base batch `6695ea6`; branch `wp/phase1`, origin `07630d4`; working tree clean at the start and after every run. The commit touches four files: `scripts/notebook-studio.html`, `tests/phase5-a-accessibility.spec.js`, the Phase 5 implementation record and the cycle log. `tests/phase4-f-static-guards.spec.js` is unchanged by the remediation. The only repository change from this re-review is this addendum.
+
+### A.1 Remediation identity
+
+| Item | Value |
+| --- | --- |
+| Remediation HEAD | `6c5184105419676419e70a76f1c575e411067c1c` |
+| App git blob | `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` |
+| App SHA-256 (CRLF working tree) | `DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46` |
+| App bytes / CRLF / lines | **253,837 / 6,298 / 6,299** |
+| Record §1.4 / §1.8 match | Yes - blob, SHA-256, bytes, CRLF and lines match the P5-A QA-remediation row |
+| Plan git blob | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` (unchanged) |
+
+The app diff is limited to the syntax-token colours, the dark `--accent`/`--danger`/gradient start and the two error-row `aria-label`s. No storage key, `SCHEMA_VERSION`/`schemaVersion`, Studio Bus, output-persistence, dependency or single-file invariant changed.
+
+### A.2 Independent command results
+
+| Command | Result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK (206,769 chars)** |
+| `npx playwright test tests/phase5-a-accessibility.spec.js --reporter=list` | **28/28 passed** (15.3 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (650 ms) |
+| G4 control via `NB_APP_PATH` at SHA-256 `7733AD4A...`, 241,891 bytes | **28/28 failed**, every row/browser/origin; no timeout accepted as a pass |
+| `npx playwright test --workers=3 --reporter=line` | **698/698 passed** (9.2 min), clean first pass, no CDN/CORS noise |
+| Stability `--repeat-each=5 --workers=4` | **140/140 passed** (1.2 min) |
+| `tests/phase1-rollback.spec.js` | **2/2 passed** (4.9 s) |
+| `npx playwright test --list` | **698 tests in 19 files** |
+| `node --check tests/phase5-a-accessibility.spec.js` | **OK** |
+| `git diff --check` | **clean** |
+
+The new spec still contains no `.skip(`, `.only(`, `test.fixme`, `waitForTimeout(` or fixed sleep; the only timeout is the operational `test.setTimeout(120000)`. The remediation diff adds assertions and does not remove or relax any prior assertion.
+
+### A.3 Token-fix falsification and measured values
+
+A temporary app copy was made outside the repository by changing only the dark `.cm-comment` token back from `#94a3b8` to `#64748b`; the repository was not modified. Running the new S6-06 through `NB_APP_PATH` produced **4/4 failures**, each at the token selector with:
+
+```text
+Error: dark token [data-cell-id="cThrow"] .cm-comment
+Expected: >= 4.5
+Received:    3.73
+```
+
+The temp copy was removed. This confirms the new token loop is non-vacuous and catches the exact regression the original review identified.
+
+An independent Chromium probe on the candidate rendered the same seven `cm-*` classes in `[data-cell-id="cThrow"]` in both themes. All measured ratios pass:
+
+| Token | Dark | Light |
+| --- | ---: | ---: |
+| `.cm-comment` | 6.92 | 5.54 |
+| `.cm-def` | 8.28 | 5.93 |
+| `.cm-keyword` | 6.70 | 5.38 |
+| `.cm-number` | 8.26 | 5.02 |
+| `.cm-operator` | 6.59 | 4.70 |
+| `.cm-string` | 9.23 | 5.48 |
+| `.cm-variable` | 16.96 | 17.85 |
+
+The lowest rendered value is light `.cm-operator` at **4.70**; the dark minimum is **6.59**. Static token math over all 14 light and 14 dark `cm-*` classes now also shows every class >= 4.5. The dark `--accent` `#5f62ec` gives white text **4.725:1**, the dark gradient start is **4.725:1**, and dark `--danger` `#fca5a5` on the panel is **9.35:1**; the thin-margin finding is therefore addressed.
+
+**Residual (non-blocking):** S6-06 enumerates the classes actually rendered in the fixture. It asserts `tokenSelectors.length > 0`, not the expected class set; a future renderer change that stops emitting a class would shrink the measured set rather than fail it. The fixture currently renders comment, def, keyword, number, operator, string and variable; several changed classes (`cm-property`, `cm-attribute`, `cm-atom`, `cm-variable-2`, `cm-string-2`, `cm-meta`, `cm-tag`) are not rendered and therefore not exercised by the loop, although their static token math passes. Adding an expected-class assertion would make the loop future-proof.
+
+### A.4 S6-07 hidden-close mutant
+
+A temporary app copy with `.tab-close { display: none !important; }` was run against the new S6-07 on Chromium. Both file:// and HTTP tests **failed 2/2** at `await expect(closeBtn).toBeFocused()` (received `inactive`), before the bounds/click assertions. The original S6-07 had passed the same hidden-close mutation in the first review; the new focus/bounds/activation assertions therefore pin the close action. The temp copy was removed.
+
+### A.5 Finding status
+
+| Finding | Status | Verification |
+| --- | --- | --- |
+| QA-P5A-01 (Medium) | **CLOSED** | New S6-06 token loop passes both themes; dark-comment revert fails 4/4 at 3.73; all rendered tokens >= 4.5; all 14 `cm-*` classes pass static token math. Residual expected-class-set observation above. |
+| QA-P5A-02 (Low) | **CLOSED** | S6-07 now asserts `.notebook-toolbar` wrap, focuses/bounds-checks `.tab-close` at 360 and 768, and closes a tab at 768 with count decrease; hidden-close mutant fails 2/2. Residual: actual tab scrolling is still represented by computed `overflow-x`, not a scroll-position probe. |
+| QA-P5A-03 (Low) | **CLOSED** | S6-01 now asserts unique tab, tab-close, export-menu and drawer-close names; error-row copy/dismiss buttons have `aria-label`s, with dynamic inventory explicitly deferred to S6-17. |
+| QA-P5A-04 (Low) | **CLOSED** | Record placeholder replaced with the verified `node --check`/`git diff --check` clean result; independent commands agree. |
+| QA-P5A-05 (Informational) | **CLOSED as scoped** | Ctrl+K is now exercised in S6-03; S6-05 remains intentionally a DOM/attribute check with announcement quality a documented non-claim. |
+| QA-P5A-06 (Informational) | **CLOSED as scoped** | S5-29 relocation unchanged and still legitimate; live-app identity remains a P5-E obligation, not a P5-A defect. |
+| QA-P5A-07 (Informational) | **CLOSED** | Dark accent/gradient start raised to 4.725; dark danger text raised to 9.35; the previous thin margins are widened. |
+
+### A.6 Remediation verdict
+
+**P5-A QA/QC remediation verdict: PASS.** QA-P5A-01..04 are closed on `6c51841`; the remaining observations are non-blocking residuals (expected token-class assertion and actual tab-scroll probing). P5-A 28/28, the G4 control 28/28 failed, the full matrix 698/698, stability 140/140, rollback 2/2, list 698/19, inline 206,769 and the parse/diff checks are independently reproduced.
+
+**Gate G5 is NOT declared by this report.** The independent auditor still decides P5-A and Gate G5; P5-B..P5-E and the P5-E live identity guard remain outstanding.
+
+Attestation:
+
+- App identity as stated in A.1, verified against the record and the working tree.
+- No test was weakened, skipped, deleted or relaxed; the remediation adds assertions and only fixes token colour/name metadata.
+- Temporary mutations were made only in `%TEMP%` copies and removed; the repository app/tests/records/plan were not modified.
+- The only repository change from this re-review is this addendum to the QA report.
