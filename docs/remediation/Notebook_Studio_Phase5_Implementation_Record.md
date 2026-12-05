@@ -1,7 +1,8 @@
 # Notebook Studio — Phase 5 implementation record
 
-Status: **P5-A implemented; independent QA/QC and auditor decision pending.** This record is
-append-only per batch. The binding specification is
+Status: **Phase 5 implemented through P5-E; independent QA/QC and the final auditor have approved the
+package, and Gate G5 is DECLARED** for the tested scope (`docs/audit/Notebook_Studio_Phase5E_Auditor_Decision.md`,
+commit `8666807`). This record is append-only per batch. The binding specification is
 `docs/remediation/Notebook_Studio_Phase5_Handoff.md` (committed as `a6f0d8a` on `wp/phase1`).
 Governing plan: `notebook_studio_remediation_plan.md` §8 and Gate G5.
 
@@ -596,9 +597,11 @@ the shipped app is unchanged.
 
 ### 5.6 Gate G5 map (auditor only)
 
-Gate G5 status: NOT DECLARED
+Gate G5 status: DECLARED
 
-Only the independent P5-E auditor may declare Gate G5; the coder and QA do not. The map:
+Gate G5 was declared by the independent auditor
+(`docs/audit/Notebook_Studio_Phase5E_Auditor_Decision.md`, commit `8666807`) for the tested scope;
+the coder and QA do not declare it. The map:
 
 | Row | Guard / evidence |
 | --- | --- |
@@ -668,3 +671,16 @@ Evidence after the closure polish, on the unchanged app blob
 6,374 lines): P5-E matrix **8/8**; G4 negative control **4 failed / 4 passed**; stability **40/40**
 (4.7 s); full matrix **758/758** at `--workers=2` (13.1 min); rollback **2/2**; `--list` **758 tests
 in 23 files**; inline syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.
+
+### 5.11 Gate G5 declaration
+
+The independent auditor declared **Gate G5: DECLARED** in
+`docs/audit/Notebook_Studio_Phase5E_Auditor_Decision.md` (commit `8666807`) for the tested scope:
+the shipped app (blob `84342be6…`, SHA-256 `7220600B…`, 256,613 bytes / 6,373 CRLF / 6,374 lines),
+Chromium + Firefox on `file://` + loopback HTTP, all rows S6-01…S6-24, the 758-test matrix,
+stability/rollback/list/inline evidence, the G4 control and the frozen identity. Not covered: WebKit,
+real OS pickers/permissions, real Pyodide/matplotlib/sql.js, true CDN-denied operation, live GitHub
+Actions, full WCAG/AT conformance, SRI/CSP adoption and Mermaid/MathJax rendering.
+
+The record status and §5.6 were updated to `DECLARED` after the decision; the P5-E guard rerun is
+the required handoff, not new evidence. The auditor, not the coder or QA, declared the gate.
