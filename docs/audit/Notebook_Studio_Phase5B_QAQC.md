@@ -328,3 +328,91 @@ Attestation:
   was modified. All mutants were temp copies run through `NB_APP_PATH`; the working tree stayed
   clean.
 - Gate G5 is **not** declared by this report.
+
+---
+
+## Addendum (2026-12-05): QA-P5B-01..06 remediation verification on `e66b1b8`
+
+Reviewed remediation HEAD **`e66b1b8b9c06b492293bd31531e7b211d45a52e4`** ("P5-B QA remediation:
+strengthen inspector, installer, preview, containment and output rows"), parent `3d90ed2` (this QA
+report), base batch `4fecf2f`. The commit touches `tests/phase5-b-ui-states.spec.js` (+100/-3 lines),
+the Phase 5 implementation record section 2.7, and the cycle log. The shipped app is **unchanged**:
+`git diff 3d90ed2..e66b1b8 -- scripts/notebook-studio.html` is empty; blob
+`5ad13720832330c68b487f99c0192e77b4364bdf`, SHA-256
+`AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246`, 254,087 bytes / 6,304 CRLF /
+6,305 lines. The working tree was clean before the review; the only repository change from this
+review is this addendum.
+
+### A.1 Independently reproduced commands
+
+| Command | Result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK (207,019 chars)** |
+| `npx playwright test tests/phase5-b-ui-states.spec.js --reporter=list` | **28/28 passed** (17.9 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (1.1 s) |
+| P5-A control via `NB_APP_PATH`, SHA-256 `AE964E5C...` | **28/28 passed** (17.6 s) |
+| `npx playwright test tests/phase5-b-ui-states.spec.js --repeat-each=5 --workers=4 --reporter=list` | **140/140 passed** (1.3 min) |
+| `npx playwright test --workers=2 --reporter=list` | **730/730 passed** (13.2 min), clean isolated rerun |
+| `npx playwright test --list` | **730 tests in 20 files** |
+| `node --check tests/phase5-b-ui-states.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| `git diff 3d90ed2..e66b1b8 -- scripts/notebook-studio.html` | **empty** (exit 0) |
+
+The control hash, app identity and 28/28 control result match the batch report. No timeout or
+CDN/boot-noise result was counted as a pass. One earlier full-matrix attempt was discarded as invalid
+because mutant suites were still running concurrently; the isolated clean rerun was **730/730**
+(13.2 min) with no failures. Rollback was not run as a separate spec in this review; its two tests
+passed inside the full matrix.
+
+### A.2 Falsification of the new assertions
+
+Temp mutants were written under `%TEMP%\opencode\p5b-remediation-mutants\` and run through
+`NB_APP_PATH`; no tracked app/test file was edited. Each targeted row ran on Chromium for `file://`
+and HTTP (2 tests).
+
+| Finding | Temp mutation | Observed | Interpretation |
+| --- | --- | --- | --- |
+| QA-P5B-01 | Remove the inspector close-focus restore | 2 failed | close/focus assertion is genuine |
+| QA-P5B-01 | Remove the inspector `mySeq` stale-snapshot guard | **2 passed** | newest-wins is still not discriminating |
+| QA-P5B-02 | Emit success toast before the awaited install (before `getPyodide`) | **2 passed** | test sees the engine-ready toast, not the premature success |
+| QA-P5B-02 | Emit success toast after `getPyodide`, before install resolves | 2 failed | the point-in-time assertion catches this case |
+| QA-P5B-02 | Log a second distinct error on failure | 2 failed | the exactly-one-error assertion is genuine |
+| QA-P5B-03 | Make `executeCss` emit no output block | 2 failed | CSS-preview path is now genuine |
+| QA-P5B-04 | Remove the 20,000 px upper bound | **2 passed** | 20,001 px is masked by the 3 px resize deadband |
+
+The S6-12 20,001 assertion is satisfied without the cap because the app only applies a resize when
+`Math.abs(currentHeight - targetHeight) > 3`; 20,001 versus a current 20,000 differs by 1, so the
+height stays unchanged even when the cap is removed. The test therefore does not distinguish the
+cap from the deadband. S6-13 proves the CSS preview scriptless through `srcdoc`/zero scripts and
+body isolation; it still does not directly assert the iframe's empty `sandbox` attribute (the base
+sandbox is covered by `phase2-qa-strengthening`).
+
+### A.3 Finding status
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| **QA-P5B-01** | **OPEN (partially closed)** | Close-click and focus restore are fixed and a mutant removing the focus line fails S6-10 2/2. Newest-wins is not verified by this row: removing `if (mySeq !== inspectorSeq) return;` still passes S6-10 2/2, because the test only asserts the final fast rows and never records that the older slow snapshot was discarded. (S4-11 still covers the behaviour elsewhere.) |
+| **QA-P5B-02** | **OPEN (partially closed)** | The new not-success assertion catches a toast emitted after `getPyodide`, but a success toast emitted before the awaited runtime load is overwritten by the app's "Python WebAssembly engine ready!" toast and the test passes 2/2. The test does not observe toast history or hold the runtime load. Exactly one new error is now asserted. |
+| **QA-P5B-03** | **CLOSED** | The real `.css-preview-frame` is resolved; its body background is asserted red only inside the frame; zero scripts are asserted; 768x1024 is added. A CSS no-op mutant now fails S6-13 2/2. |
+| **QA-P5B-04** | **OPEN (partially closed)** | The CSS preview (fixed 180 px, scriptless) and host-scroll checks are present, and the record wording is corrected to ignored/unchanged. The 20,000/20,001 boundary is not discriminating: removing the upper bound still passes S6-12 2/2 because of the 3 px deadband. (S2-09 still covers the range directly.) |
+| **QA-P5B-05** | **CLOSED** | S6-08 now measures `#saveStatusText` colour and asserts it changes; record section 2.3 says body/editor/status colours and no longer claims output colours. Section 2.4's S6-08 row still says body/editor (an understatement, not a false claim). |
+| **QA-P5B-06** | **CLOSED** | S6-14 asserts the fixture base64 prefix in the exported HTML and repeats long-output/plot containment at 360 px; the spec passes both origins and browsers. |
+
+### A.4 Amended verdict and attestation
+
+**P5-B QA/QC verdict after remediation: PASS WITH FINDINGS.** The required P5-B matrix, static
+guards, control, stability, inline syntax, list and diff checks are green, the app is unchanged, and
+QA-P5B-03/05/06 are genuinely closed. QA-P5B-01 (newest-wins), QA-P5B-02 (pre-runtime toast) and
+QA-P5B-04 (20,001 boundary) remain open in part because their new assertions pass on the
+corresponding mutants; these are test-strength residuals, not current app defects. The report does
+not declare Gate G5.
+
+Attestation:
+
+- App identity unchanged: blob `5ad1372...`, SHA-256 `AE964E5C...`, 254,087 bytes / 6,304 CRLF /
+  6,305 lines; `git diff 3d90ed2..e66b1b8 -- scripts/notebook-studio.html` empty.
+- P5-B 28/28; control 28/28; Phase 4 guards 6/6; stability 140/140; inline 207,019 chars; `--list`
+  730 tests in 20 files; spec parse and `git diff --check` clean; full matrix as stated in A.1.
+- No test was weakened, skipped, deleted or relaxed; no fixed sleeps were added. All mutants were
+  temp copies and are removed; the only repository change from this review is this addendum.
+- Gate G5 is **not** declared by this report.
