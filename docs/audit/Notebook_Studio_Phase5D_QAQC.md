@@ -292,3 +292,71 @@ The full-matrix run passed cleanly at `--workers=2`; the coder's earlier 748/750
 ---
 
 *Closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
+
+---
+
+## Addendum (2026-12-05): QA-P5D-02/03/05 residual closure on `3546c4c`
+
+**Remediation reviewed:** HEAD **`3546c4c14119383edef0bd705131bac0c3564da2`** ("P5-D QA closure: installer label, role=button inventory and bracket/window permission guards"), parent **`05a78a0d263053260f1112b76a9ed01eb102fddd`** (this report's first closure addendum), base `51990eb`. Branch `wp/phase1`; the working tree was clean before and after every run. The commit touches three files (`tests/phase5-d-inventory-permissions.spec.js`, implementation record §4.8, cycle log) and **does not change the shipped app**: `git diff 05a78a0..3546c4c -- scripts/notebook-studio.html` is empty; blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes, 6,373 CRLF, 6,374 lines. The plan, trust model, workflow, rollback fixture and prior audit reports are unchanged in this commit.
+
+**Final P5-D verdict after residual closure: PASS.** All QA-P5D-01..07 findings and the three residuals from the previous closure addendum are **CLOSED**, each with a reproducing mutant that fails 4/4. The app is unchanged and all submitted evidence counts are independently reproduced.
+
+**Gate G5 remains NOT DECLARED.**
+
+### A.1 Residual status
+
+| Residual | Status | Evidence |
+| --- | --- | --- |
+| QA-P5D-03 - `#pkgInstallInput` name source | **CLOSED** | S6-17 now asserts the input has a non-empty `aria-label` (the documented source, not just the placeholder fallback). Removing `aria-label` while leaving the placeholder → **4/4 failed** (`toBeGreaterThan(0)` on the attribute). |
+| QA-P5D-02 - custom `role="button"` control | **CLOSED** | The reverse inventory now scans the pre-`<script>` markup for `role="button"` tags with an id and requires each in the documented id set (the existing `#statusErrorIndicator` satisfies it). Adding `<div role="button" tabindex="0" id="btnUndocumented2">` → **4/4 failed** (`documentedIds.has(id)`). |
+| QA-P5D-05 - window/bracket permission access | **CLOSED** | The guard now rejects `new window.Notification`, any `window.Notification`, and bracket `navigator['share'|'permissions'|'geolocation'|'mediaDevices'|'usb'|'serial'|'bluetooth'|'hid'|'wakeLock'|'credentials'|'clipboard'|'storage']` access. The combined `navigator['share']` + `new window.Notification` mutant → **4/4 failed**; the existing `new Notification` and `navigator.share` mutants still fail **4/4**. |
+
+With these closures, the final status of the original findings is: **QA-P5D-01 CLOSED, QA-P5D-02 CLOSED, QA-P5D-03 CLOSED, QA-P5D-04 CLOSED, QA-P5D-05 CLOSED, QA-P5D-06 CLOSED, QA-P5D-07 CLOSED.**
+
+### A.2 Independently reproduced evidence
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: 208,160 chars** |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (13.4 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (824 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.4 s) |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --repeat-each=5 --workers=4` | **60/60 passed** (49.4 s) |
+| `npx playwright test --workers=2` (full matrix) | **750/750 passed** (14.5 min), including rollback 2/2 |
+| `npx playwright test --list` | **750 tests in 22 files** |
+| `node --check tests/phase5-d-inventory-permissions.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | blob `84342be6...` / SHA-256 `7220600B...` / 256,613 bytes / 6,373 CRLF / 6,374 lines (unchanged) |
+| Working tree | clean before this addendum |
+
+The full-matrix run passed cleanly at `--workers=2`; no timeout or `fonts.gstatic.com` CORS noise occurred. The 14.5-minute duration versus the coder's 14.1 minutes is normal variance; the pass count is exact.
+
+### A.3 Residual-closure mutants (temp copies, `NB_APP_PATH`, removed after use)
+
+| Mutation | Row | Observed |
+| --- | --- | --- |
+| `#pkgInstallInput` `aria-label` removed (placeholder remains) | S6-17 | **4/4 failed** (`aria-label` non-empty assertion) |
+| Added `<div role="button" id="btnUndocumented2">` | S6-17 | **4/4 failed** (role=button id must be documented) |
+| `navigator['share']` + `new window.Notification` | S6-18 | **4/4 failed** (forbidden pattern) |
+| `new Notification(...)` (existing required mutant) | S6-18 | **4/4 failed** (forbidden pattern) |
+| `navigator.share(...)` (existing required mutant) | S6-18 | **4/4 failed** (forbidden pattern) |
+
+### A.4 Residual limitations (non-blocking)
+
+- The `role="button"` extraction matches the exact double-quoted attribute in static pre-`<script>` markup; a single-quoted/multi-token role or a role set dynamically in script is outside the static extractor. Dynamic groups (tabs, cell actions, export items, palette options, error rows) are asserted separately at runtime.
+- The bracket-permission regex enumerates the named property keys; a computed/variable key (`navigator[prop]`) or backtick quoting is not matched. The dotted positive allowlist remains `clipboard` only.
+- Chromium + Firefox on `file://` and loopback HTTP; no real OS permission prompts, AT/screen-reader audit, WebKit or true CDN-denied operation. The Mermaid decision remains “not implemented / separate approval.”
+
+### A.5 Final attestation
+
+- App unchanged at blob `84342be6...`, SHA-256 `7220600B...`, 256,613 bytes, 6,373 CRLF, 6,374 lines; no app diff from `05a78a0` or `51990eb`.
+- P5-D **12/12**; Phase 4F **6/6**; rollback **2/2**; stability **60/60**; full matrix **750/750** at `--workers=2` (14.5 min); `--list` **750 tests in 22 files**; inline **208,160 chars**; spec parse and `git diff --check` clean.
+- The three residual mutants and the two existing permission mutants fail 4/4 at the intended assertion; no surviving probe is counted as a pass.
+- All QA-P5D-01..07 findings and the three closure residuals are CLOSED.
+- No application, test, workflow, plan, record, trust model or prior audit file was modified by this review; only this addendum is added to the QA report. The working tree is clean after the temp files are removed.
+- I did not weaken, skip, delete or relax any test.
+- Gate G5 is not declared by this report.
+
+---
+
+*Final closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
