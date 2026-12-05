@@ -14,20 +14,21 @@ Phase 4 auditor). Date: 2026-12-04. Repository `C:\Git\notebook_studio`, branch
 failure UX, download/clipboard/picker truthfulness, HTML reopen (N17, N12)") on
 top of `0bfb367` (P4-D auditor amendment), with `origin/wp/phase1` at
 `b2883f5`. The working tree was clean at the start and end of the review; the
-only repository change made by this review is this report.
+only repository change made by this review is this report. The follow-up
+re-review of remediation HEAD `2b94eea` is in section 12.
 
-**P4-E QA/QC verdict: PASS WITH FINDINGS.**
-All 40 P4-E combinations pass (10 tests x 2 browsers x 2 origins), the
-byte-exact pre-P4-E control fails exactly the five intended rows on all four
-combinations (20 failed / 20 passed), all requested prior suites and the full
-matrix pass, and no exploitable application defect was found in the reviewed
-failure-UX paths. Nine of the ten requested independent mutants are caught. One mutant
-(clipboard success shown before the write resolves) survives, and a targeted
-literal variant of the unsaved-flag mutant also survives: both expose
-test-coverage gaps, not application bugs. A third, informational finding notes
-that the HTML export interpolates the language label unescaped even though the
-handoff says it is escaped; every reachable language value is canonicalized, so
-the exported file remains script-free in practice.
+**P4-E QA/QC verdict (amended 2026-12-04): PASS.**
+This amends the original 2026-12-04 verdict of **PASS WITH FINDINGS** on
+`dce5864` (app `d08abd8a`). The original review passed all 40 P4-E combinations
+and the negative control and caught nine of ten requested mutants, but left
+three findings: mutant (e) (clipboard success shown before the write resolves)
+survived, a literal in-memory unsaved-flag mutant (g2) survived, and the HTML
+export interpolated the language label unescaped. The remediation HEAD
+`2b94eea` (app `f14f598a`) closes all three: the rebuilt survivors now fail
+S5-24c and S5-26 4/4 on every browser/origin combination, the label is escaped,
+the P4-E matrix and negative control remain green, and the hostile export still
+reopens script-free. The historical findings and their original evidence are
+retained in section 8; the closure evidence is in section 12.
 
 **Gate G4 is not declared by this report.** P4-E contributes the failure-UX,
 download/clipboard/picker truthfulness, save-fallback honesty and HTML-reopen
@@ -39,6 +40,8 @@ implemented. Declaration belongs to the independent auditor.
 ## 1. Reviewed submission and scope
 
 - **Commit under review:** `dce5864`; parent `0bfb367` (P4-D final app).
+- **Remediation commit under review (addendum):** `2b94eea`; app
+  `f14f598a...` (section 12).
 - **Commit file set (4 files):**
   - `scripts/notebook-studio.html`
   - `tests/phase4-e-failure-ux.spec.js` (new, 493 lines)
@@ -263,7 +266,9 @@ omission note present; no exporter or reopen page errors. The exported file is
 Each mutant was applied to a copy of the committed app in
 `%TEMP%\opencode\mutant-*.html` and run against the full P4-E spec (40
 combinations); the repository app blob was re-verified afterwards
-(`d08abd8...`, SHA-256 `54619A...`, 241,879 bytes).
+(`d08abd8...`, SHA-256 `54619A...`, 241,879 bytes). These results are
+historical (original review build); the two survivors were rebuilt on the
+remediation app `f14f598a` and both now fail 4/4 (section 12.3).
 
 | # | Mutation | Caught by | Result |
 | --- | --- | --- | --- |
@@ -303,6 +308,10 @@ caught 4/4.
 
 ### QA-P4E-01 - Low - S5-24c does not discriminate "success only on resolve"
 
+**Status (2026-12-04, `2b94eea`): CLOSED.** S5-24c now uses a deferred write and
+asserts the toast is unchanged before resolution; the rebuilt early-success
+mutant fails 4/4. See section 12.
+
 - **Evidence:** mutant (e) (success toast before the write resolves) passes the
   full P4-E matrix 40/40. The timing probe above shows the mutant's false
   success at 0/150 ms while the committed app waits for the write. S5-24a only
@@ -318,6 +327,10 @@ caught 4/4.
 
 ### QA-P4E-02 - Low - S5-26 asserts the persisted flag, not the in-memory flag
 
+**Status (2026-12-04, `2b94eea`): CLOSED.** S5-26 now performs a second save
+attempt and requires the flag to remain persisted; the rebuilt in-memory-clear
+mutant fails 4/4. See section 12.
+
 - **Evidence:** g2 (in-memory `unsavedNotebookIds.delete` on a failed fallback
   download, no `saveState`) passes S5-26 4/4. The persisted-clear variant (g)
   fails S5-26 4/4. The committed code clears only after `outcome.ok`, so this is
@@ -331,6 +344,10 @@ caught 4/4.
   flag. Low risk because the committed path is correct.
 
 ### QA-P4E-03 - Informational - HTML export language label is interpolated unescaped
+
+**Status (2026-12-04, `2b94eea`): CLOSED.** The HTML export now uses
+`escapeHtml(cell.language.toUpperCase())`; the app diff from `d08abd8a` is
+exactly that one line. See section 12.
 
 - **Evidence:** `exportHtml` builds the cell header with
   `... + cell.language.toUpperCase() + ...` (line 4482) without `escapeHtml`,
@@ -349,6 +366,7 @@ caught 4/4.
 
 No finding is a false success, an unhandled rejection, a cleared flag after a
 failed save, or an exploitable raw-HTML/CSS/script export in the committed app.
+All three findings above are now CLOSED on `2b94eea` (section 12).
 
 ---
 
@@ -363,8 +381,10 @@ failed save, or an exploitable raw-HTML/CSS/script export in the committed app.
   are outside the matrix.
 - The HTML reopen uses a local temp file on `file://`; remote hosting serves the
   same static, script-free document.
-- S5-24c timing and S5-26 in-memory flag depth are the QA-P4E-01/02 gaps.
-- The language-label escaping gap is QA-P4E-03.
+- S5-24c timing and S5-26 in-memory flag depth were the QA-P4E-01/02 gaps;
+  both are closed on `2b94eea` (section 12).
+- The language-label escaping gap (QA-P4E-03) is closed on `2b94eea` (section
+  12).
 - The record's earlier first-attempt `656/664` Firefox boot-timeout observation
   did not reproduce here; this review's clean full-matrix run was 664/664 with
   no assertion failures.
@@ -386,16 +406,18 @@ does not exist. Gate declaration belongs to the auditor after P4-F.
 
 ## 11. Verdict and attestation
 
-**P4-E QA/QC verdict: PASS WITH FINDINGS.** The implementation satisfies the
-failure-UX contract and the exported HTML is script-free on reopen; all required
-matrices, controls, regressions and stability runs are green. The findings are
-non-blocking test-depth/documentation gaps (QA-P4E-01/02/03) and should be
-closed or explicitly accepted before G4.
+**P4-E QA/QC verdict (amended 2026-12-04): PASS.** The implementation satisfies
+the failure-UX contract and the exported HTML is script-free on reopen; all
+required matrices, controls, regressions and stability runs are green. The
+original verdict on `dce5864` was PASS WITH FINDINGS; QA-P4E-01, QA-P4E-02 and
+QA-P4E-03 are now closed on `2b94eea` (section 12), so no non-blocking finding
+remains open.
 
 Attestation:
 
-- App blob/SHA-256/byte/CRLF/line identity as stated in section 2, re-verified
-  after the control and mutant runs.
+- App blob/SHA-256/byte/CRLF/line identity as stated in section 2 for
+  `dce5864` and section 12 for `2b94eea`, re-verified after the control and
+  mutant runs.
 - Negative-control temp copy is byte-exact blob `69a5cfc4...`
   (`git hash-object --no-filters`).
 - No storage key/schema/export-content/import/renderer/P3/Studio Bus change; no
@@ -403,3 +425,91 @@ Attestation:
 - No prior QA/audit report was modified (`git diff --stat HEAD -- docs/audit`
   is empty).
 - The only repository change from this review is this report.
+
+---
+
+## 12. Addendum (2026-12-04): QA-P4E-01..03 closure on `2b94eea`
+
+Reviewed remediation HEAD **`2b94eea203501fddc50daf03fd2433c22bcff9ae`**
+("Phase 4 P4-E QA remediation: deferred clipboard, in-memory flag, escaped
+label (QA-P4E-01..03)") on top of this report's commit `9dfd0fe` and the
+reviewed `dce5864`. Branch `wp/phase1`, origin `b2883f5`; working tree clean.
+
+| Item | Value |
+| --- | --- |
+| Remediation app git blob | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` |
+| App SHA-256 (CRLF working tree) | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` |
+| Bytes / CRLF pairs / lines | **241,891 / 6,047 / 6,048** |
+| App diff from `d08abd8a` | exactly one line: `escapeHtml(cell.language.toUpperCase())` in `exportHtml` |
+| Prior reviewed app | `d08abd8a...` (SHA-256 `54619A...`, 241,879 bytes) |
+
+The one-line app diff is confined to the language-label escaping required by
+QA-P4E-03; no storage key/schema/export-content/import/renderer/P3/Studio Bus
+change was introduced. No app test hooks and no `.skip`/`.only` were added. The
+remediation commit's other changes are the two test strengthenings and the
+record/cycle-log documentation; the app blob was re-verified after the mutant
+runs (`f14f598a...`, `7733AD4A...`, 241,891 bytes).
+
+### 12.1 Test changes verified by reading the diff
+
+- **QA-P4E-01:** the clipboard double gains a `deferred` mode whose `writeText`
+  records the text and returns a promise exposing `window.__clipboardResolve`.
+  S5-24c clicks per-cell Copy, polls that the exact text reached `writeText`,
+  asserts the toast is still unchanged **before** resolving, then resolves and
+  asserts the success toast; it repeats the same pre-resolve/post-resolve rule
+  for the error-log Copy.
+- **QA-P4E-02:** after the double save failure, S5-26 clicks `#btnSaveNotebook`
+  (a second, plain save with no bound handle), requires the `Save failed: ...`
+  toast, and then requires `np_notebook_state.unsavedNotebookIds` to still
+  contain `nbS`. The second save makes the app persist its in-memory set, so a
+  mutant that cleared only the in-memory flag loses the check.
+- **QA-P4E-03:** the export header now passes the uppercased language through
+  `escapeHtml`; the P4-F static guard is expected to pin the escaped form.
+
+### 12.2 Closure results
+
+| Check | Result |
+| --- | --- |
+| S5-24c targeted | **4/4 passed** (7.2 s) |
+| S5-26 targeted | **4/4 passed** (5.8 s) |
+| P4-E matrix | **40/40 passed** (19.1 s): 20 Chromium / 20 Firefox, 20 file / 20 HTTP |
+| Negative control (`69a5cfc4...`) | **20 failed / 20 passed** (1.7 min); same five discriminators (S5-23, 24a, 24b, 25b, 26) on all four combinations; same five locks (S5-23b, 23c, 24c, 25, 27) |
+| Stability (`--repeat-each=5`, 4 workers) | **200/200 passed** (1.5 min) |
+| Full committed matrix | **664/664 passed** (7.1 min) at `--workers=4` |
+| `npx playwright test --list` | **664 tests in 17 files** |
+| Inline script / spec parse / `git diff --check` | OK: inline **198,697** chars; spec parse OK; both diff checks clean |
+| Hostile export reopen | **0 scripts, 0 iframes, 0 script-or-iframe**, `window.__pwned` unset, hostile tags visible as text, HTML-preview note present, no page errors (export 1,549 bytes) |
+
+The control classification is unchanged and still honest: S5-24c remains a
+pre-green lock on the pre-P4-E app (the old per-cell and error-log copies also
+used `.then`), while its new deferred assertion strengthens it against future
+early-success regressions; the five failing rows remain the non-vacuous
+discriminators.
+
+### 12.3 Rebuilt survivor mutants
+
+Both survivors were rebuilt from the remediation app in TEMP copies and run
+against the strengthened rows:
+
+| Mutant | Mutation | Result |
+| --- | --- | --- |
+| e | show clipboard success before the deferred write resolves | **S5-24c fails 4/4**, all four browser/origin combinations; failure is exactly the pre-resolve assertion (`Expected: ""`, `Received: "Cell code copied to clipboard"` at spec line 321) |
+| g2 | clear the in-memory `unsavedNotebookIds` entry on a failed fallback download, without `saveState` | **S5-26 fails 4/4**, all four browser/origin combinations; failure is exactly the post-second-save persisted-flag predicate (spec line 461) |
+
+The repository app was re-verified unchanged after these runs
+(`f14f598a...` / `7733AD4A...` / 241,891 bytes).
+
+### 12.4 Documentation and closure
+
+- Record section 5.8 exists and matches the evidence above: QA-P4E-01/02/03
+  marked CLOSED, the deferred-clipboard and second-save mechanisms described
+  accurately, final identity `f14f598a...` / `7733AD4A...` / 241,891 bytes /
+  6,047 CRLF / 6,048 lines, P4-E matrix 40/40, control 20 failed / 20 passed
+  and stability 200/200 on the remediation build.
+- No prior QA/audit report was modified: `git diff --stat 9dfd0fe HEAD --
+  docs/audit` is empty. The only repository change from this addendum is this
+  report.
+- **QA-P4E-01 CLOSED. QA-P4E-02 CLOSED. QA-P4E-03 CLOSED.** No new finding was
+  opened. The historical findings remain in section 8. The P4-E verdict is
+  amended to **PASS**. Gate G4 is still not declared; P4-F (static guards,
+  documentation, final package) remains.
