@@ -17,6 +17,14 @@ const PLAN_SHA256 = '0ADF89542ACF3B9CDE0EEBD7C94542668CFA3CE1C8CD748B4F84DEF442A
 const PLAN_BLOB = '9941b6ba12fc6423a3ec81a530c97ac72ac964fc';
 const PEER_MD_SHA = '759C2A95F27D576BD2D0979A8AA05AE471FB21BCC57113E0D70F529261C13139';
 const PEER_NP_SHA = 'CD5B49DF8957C7FBFFBC0E05BEBF65BFEEF7E62846C56D9AE738FBD7688AA156';
+// Phase 5 boundary: the Phase 4 record keeps the frozen G4 identity. Live-app
+// identity is pinned by the Phase 5 static guard (S6-21/S6-22), so the Phase 4
+// guard no longer fails merely because Phase 5 changed the shipped file.
+const G4_BLOB = 'f14f598afc68fb8b9085663f5de7979bb2c2b7bc';
+const G4_SHA256 = '7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145';
+const G4_BYTES = '241,891';
+const G4_CRLF = '6,047';
+const G4_LINES = '6,048';
 
 function read(rel) {
   return readFileSync(path.resolve(repo, rel), 'utf8');
@@ -153,17 +161,17 @@ test.describe('phase4-f-static-guards', () => {
   });
 
   test('S5-29 N05..N17: docs, protocol pins, record identity and G4 status are consistent', () => {
-    const id = appIdentity();
     const record = read('docs/remediation/Notebook_Studio_Phase4_Implementation_Record.md');
     // QA-P4F-02: the final identity must be pinned in the §6.4 table itself,
-    // not merely somewhere in the record.
+    // not merely somewhere in the record. Phase 5 keeps this historical table
+    // frozen; live-app identity moved to the Phase 5 static guard.
     const finalTable = section(record, '### 6.4 Final package identity', '### 6.5');
     expect(finalTable.length).toBeGreaterThan(0);
-    expect(finalTable).toContain(id.sha);
-    expect(finalTable).toContain(id.blob);
-    expect(finalTable).toContain(id.bytes);
-    expect(finalTable).toContain(id.crlf);
-    expect(finalTable).toContain(id.lines);
+    expect(finalTable).toContain(G4_SHA256);
+    expect(finalTable).toContain(G4_BLOB);
+    expect(finalTable).toContain(G4_BYTES);
+    expect(finalTable).toContain(G4_CRLF);
+    expect(finalTable).toContain(G4_LINES);
     expect(record).toContain('## 6. Batch P4-F');
     for (let i = 1; i <= 30; i++) {
       expect(record, 'S5-' + i).toContain('S5-' + String(i).padStart(2, '0'));

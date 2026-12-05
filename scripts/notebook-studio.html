@@ -47,15 +47,21 @@
     --border-strong: #cbd5e1;
     --text-primary: #0f172a;
     --text-secondary: #475569;
-    --text-muted: #64748b;
+    --text-muted: #5a6a7d;
     --accent: #4f46e5;
     --accent-hover: #4338ca;
     --accent-light: #e0e7ff;
     --accent-text: #ffffff;
-    --accent-gradient: linear-gradient(135deg, #4f46e5, #06b6d4);
-    --success: #10b981;
-    --warning: #f59e0b;
-    --danger: #ef4444;
+    --accent-ink: #4f46e5;
+    --accent-gradient: linear-gradient(135deg, #4f46e5, #0e7490);
+    --success: #047857;
+    --warning: #b45309;
+    --danger: #b91c1c;
+    --danger-on: #ffffff;
+    --tag-python: #1d4ed8;
+    --tag-javascript: #92400e;
+    --tag-json: #0369a1;
+    --tag-yaml: #b91c1c;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
     --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.05);
@@ -78,14 +84,20 @@
     --text-primary: #f8fafc;
     --text-secondary: #cbd5e1;
     --text-muted: #94a3b8;
-    --accent: #6366f1;
+    --accent: #6264ef;
     --accent-hover: #4f46e5;
     --accent-light: #1e1b4b;
     --accent-text: #ffffff;
-    --accent-gradient: linear-gradient(135deg, #6366f1, #06b6d4);
+    --accent-ink: #a5b4fc;
+    --accent-gradient: linear-gradient(135deg, #6264ef, #0e7490);
     --success: #10b981;
     --warning: #f59e0b;
     --danger: #f87171;
+    --danger-on: #111827;
+    --tag-python: #60a5fa;
+    --tag-javascript: #fbbf24;
+    --tag-json: #7dd3fc;
+    --tag-yaml: #f87171;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
     --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
@@ -163,7 +175,7 @@
     font-size: 11px;
     padding: 2px 7px;
     background: var(--bg-surface);
-    color: var(--accent);
+    color: var(--accent-ink);
     border-radius: 999px;
     font-weight: 600;
     border: 1px solid var(--border);
@@ -231,6 +243,35 @@
     justify-content: center;
   }
 
+  /* P5-A: visible focus + screen-reader-only utility. */
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .tab-item:focus-visible,
+  .cell-action-btn:focus-visible,
+  .dropdown-item:focus-visible,
+  .cmd-item:focus-visible,
+  .quick-add-btn:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #cmdPaletteInput:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+  }
+
   /* Dropdown Menu */
   .dropdown {
     position: relative;
@@ -267,7 +308,7 @@
   }
   .dropdown-item:hover {
     background: var(--bg-surface-hover);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   /* ==========================================================================
@@ -326,6 +367,10 @@
   .tab-close {
     width: 16px;
     height: 16px;
+    border: none;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
     border-radius: 50%;
     display: flex;
     align-items: center;
@@ -337,7 +382,7 @@
   .tab-close:hover {
     opacity: 1;
     background: var(--danger);
-    color: #fff;
+    color: var(--danger-on);
   }
   .btn-new-tab {
     padding: 4px 8px;
@@ -416,7 +461,7 @@
   .quick-add-btn:hover {
     background: var(--bg-surface-hover);
     border-color: var(--accent);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 
   /* Individual Cell Card */
@@ -468,7 +513,7 @@
     justify-content: center;
     border: 1px solid var(--border);
     background: var(--bg-panel);
-    color: var(--accent);
+    color: var(--accent-ink);
     cursor: pointer;
     font-size: 12px;
     font-weight: bold;
@@ -483,7 +528,7 @@
   .cell-run-btn.running {
     animation: pulse 1s infinite alternate;
     background: var(--warning);
-    color: #fff;
+    color: #111827;
     border-color: var(--warning);
   }
   @keyframes pulse {
@@ -656,7 +701,7 @@
     margin: 4px 0;
   }
   .output-return {
-    color: var(--accent);
+    color: var(--accent-ink);
     border-top: 1px dashed var(--border);
     margin-top: 6px;
     padding-top: 6px;
@@ -758,7 +803,7 @@
     padding: 2px 6px;
     background: transparent;
     border: none;
-    color: var(--accent);
+    color: var(--accent-ink);
     cursor: pointer;
     border-radius: 3px;
     transition: all 0.1s;
@@ -844,7 +889,7 @@
   .var-item-name {
     font-family: var(--font-mono);
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .var-item-meta {
     display: flex;
@@ -863,7 +908,7 @@
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--accent-light);
-    color: var(--accent);
+    color: var(--accent-ink);
     text-transform: uppercase;
   }
   .var-item-preview {
@@ -939,7 +984,7 @@
     padding: 1px 7px;
     border-radius: 999px;
     background: var(--bg-surface-active);
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-weight: 700;
   }
   .error-log-badge.has-errors {
@@ -1001,10 +1046,10 @@
     white-space: nowrap;
     text-transform: uppercase;
   }
-  .error-log-tag.python { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
-  .error-log-tag.javascript { background: rgba(234, 179, 8, 0.15); color: #eab308; }
-  .error-log-tag.json { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
-  .error-log-tag.yaml { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+  .error-log-tag.python { background: rgba(59, 130, 246, 0.15); color: var(--tag-python); }
+  .error-log-tag.javascript { background: rgba(234, 179, 8, 0.15); color: var(--tag-javascript); }
+  .error-log-tag.json { background: rgba(56, 189, 248, 0.15); color: var(--tag-json); }
+  .error-log-tag.yaml { background: rgba(239, 68, 68, 0.15); color: var(--tag-yaml); }
   .error-log-tag.system { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
   .error-log-msg {
     flex: 1;
@@ -1186,7 +1231,7 @@
     color: var(--text-primary);
   }
   .cmd-item:hover { background: var(--bg-surface-hover); }
-  .cmd-item.active { background: var(--accent-light); color: var(--accent); }
+  .cmd-item.active { background: var(--accent-light); color: var(--accent-ink); }
   .cmd-item .cmd-item-label { flex: 1; }
   .cmd-item .cmd-item-meta { display: flex; gap: 8px; align-items: center; }
   .cmd-item .cmd-badge {
@@ -1220,6 +1265,42 @@
 
   /* Hidden file input */
   #fileInput { display: none; }
+
+  /* P5-A: narrow layouts. Toolbar/status wrap; the tab bar keeps its own
+     horizontal scroll; no page-level horizontal scroll is introduced. */
+  @media (max-width: 900px) {
+    .app-header {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 56px;
+      padding: 8px 12px;
+      gap: 8px;
+    }
+    .header-actions { flex-wrap: wrap; justify-content: flex-start; }
+    .notebook-toolbar { flex-wrap: wrap; gap: 8px; }
+    .statusbar {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 32px;
+      padding: 4px 12px;
+      row-gap: 4px;
+    }
+    .statusbar-left, .statusbar-right { flex-wrap: wrap; }
+    .notebook-container { padding: 12px; }
+  }
+  @media (max-width: 600px) {
+    .brand-tag { display: none; }
+    .header-actions { gap: 4px; }
+    .header-actions .btn { padding: 5px 8px; }
+    .statusbar-right { display: none; }
+    .cell-header,
+    .cell-header-left,
+    .cell-header-right { flex-wrap: wrap; min-width: 0; }
+    .cell-header-left { flex: 1 1 100%; }
+    .cell-lang-select { max-width: 130px; }
+    .pkg-install-group { flex-wrap: wrap; }
+    .pkg-install-input { width: 100%; min-width: 0; }
+  }
 </style>
 </head>
 <body>
@@ -1251,15 +1332,15 @@
 
     <!-- Export Menu -->
     <div class="dropdown">
-      <button class="btn" id="btnExportMenu" title="Export notebook">
+      <button class="btn" id="btnExportMenu" title="Export notebook" aria-haspopup="menu" aria-expanded="false" aria-controls="exportDropdown">
         <svg class="icon" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
         <span>Export ▾</span>
       </button>
-      <div class="dropdown-menu" id="exportDropdown">
-        <div class="dropdown-item" id="exportHtml">🌐 Standalone HTML</div>
-        <div class="dropdown-item" id="exportIpynb">📓 Jupyter (.ipynb)</div>
-        <div class="dropdown-item" id="exportJson">📦 Notebook JSON</div>
-        <div class="dropdown-item" id="exportMarkdown">📝 Markdown (.md)</div>
+      <div class="dropdown-menu" id="exportDropdown" role="menu" aria-label="Export notebook">
+        <div class="dropdown-item" id="exportHtml" role="menuitem" tabindex="0">🌐 Standalone HTML</div>
+        <div class="dropdown-item" id="exportIpynb" role="menuitem" tabindex="0">📓 Jupyter (.ipynb)</div>
+        <div class="dropdown-item" id="exportJson" role="menuitem" tabindex="0">📦 Notebook JSON</div>
+        <div class="dropdown-item" id="exportMarkdown" role="menuitem" tabindex="0">📝 Markdown (.md)</div>
       </div>
     </div>
 
@@ -1273,30 +1354,30 @@
       <svg class="icon" viewBox="0 0 24 24"><path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z"/></svg>
       <span>Clear Outputs</span>
     </button>
-    <button class="btn" id="btnToggleWidth" title="Toggle Full Width / Centered View">
+    <button class="btn" id="btnToggleWidth" title="Toggle Full Width / Centered View" aria-pressed="false">
       <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4V4zm2 2v12h12V6H6zm3 3h6v2H9V9zm0 4h6v2H9v-2z"/></svg>
       <span id="btnToggleWidthText">Full Width</span>
     </button>
-    <button class="btn" id="btnToggleVarInspector" title="Toggle Variable Inspector">
-      <span>🔍</span>
+    <button class="btn" id="btnToggleVarInspector" title="Toggle Variable Inspector" aria-controls="varInspectorDrawer" aria-expanded="false">
+      <span aria-hidden="true">🔍</span>
       <span>Variables</span>
     </button>
-    <button class="btn" id="btnCommandPalette" title="Command Palette (F1 / Ctrl+Shift+P)">⌘ Commands</button>
-    <button class="btn btn-icon" id="btnThemeToggle" title="Toggle Light / Dark Theme">
-      <svg class="icon" id="themeIcon" viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.46-.04-.92-.1-1.36-.98 1.37-2.58 2.26-4.4 2.26-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/></svg>
+    <button class="btn" id="btnCommandPalette" title="Command Palette (F1 / Ctrl+Shift+P)" aria-haspopup="dialog" aria-expanded="false" aria-label="Open command palette">⌘ Commands</button>
+    <button class="btn btn-icon" id="btnThemeToggle" title="Toggle Light / Dark Theme" aria-label="Switch to light theme">
+      <svg class="icon" id="themeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.46-.04-.92-.1-1.36-.98 1.37-2.58 2.26-4.4 2.26-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/></svg>
     </button>
   </div>
 </header>
 
 <!-- Hidden File Uploader -->
-<input type="file" id="fileInput" accept=".json,.ipynb,.nb,.txt,.md">
+<input type="file" id="fileInput" accept=".json,.ipynb,.nb,.txt,.md" aria-label="Open notebook file">
 
 <!-- ==========================================================================
      Tab Bar (Multi-Notebook Tabs)
      ========================================================================== -->
 <div class="tabbar-container">
-  <div class="tabs-list" id="tabsList"></div>
-  <button class="btn-new-tab" id="btnAddTab" title="Add new notebook">+</button>
+  <div class="tabs-list" id="tabsList" role="tablist" aria-label="Notebooks"></div>
+  <button class="btn-new-tab" id="btnAddTab" title="Add new notebook" aria-label="Add notebook">+</button>
 </div>
 
 <!-- ==========================================================================
@@ -1307,8 +1388,8 @@
   <div class="notebook-container">
     
     <!-- Python Engine Loader Banner -->
-    <div class="pyodide-banner" id="pyodideBanner">
-      <div class="spinner"></div>
+    <div class="pyodide-banner" id="pyodideBanner" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
       <span id="pyodideBannerText">Initializing Python 3.12 WebAssembly Engine...</span>
     </div>
 
@@ -1329,7 +1410,7 @@
       </div>
       <div style="display:flex; align-items:center; gap: 8px;">
         <div class="pkg-install-group">
-          <input type="text" id="pkgInstallInput" class="pkg-install-input" placeholder="Install PyPI pkg (e.g. numpy, matplotlib)...">
+          <input type="text" id="pkgInstallInput" class="pkg-install-input" placeholder="Install PyPI pkg (e.g. numpy, matplotlib)..." aria-label="Package name to install">
           <button class="quick-add-btn" id="btnInstallPkg" title="Install a PyPI package via micropip">📦 Install</button>
         </div>
         <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Shift+Enter to Run</span>
@@ -1343,15 +1424,15 @@
 </main>
 
 <!-- Variable Inspector Drawer (docked right) -->
-<aside class="var-inspector-drawer" id="varInspectorDrawer">
+<aside class="var-inspector-drawer" id="varInspectorDrawer" role="region" aria-label="Variable inspector" aria-hidden="true" inert>
   <div class="var-inspector-header">
     <div class="var-inspector-title">
-      <span>🔍</span>
+      <span aria-hidden="true">🔍</span>
       <span>Variable Inspector</span>
     </div>
     <div style="display:flex; align-items:center; gap:4px;">
       <button class="btn btn-sm" id="btnRefreshVars" title="Refresh variables">Refresh</button>
-      <button class="btn btn-sm btn-icon" id="btnCloseVarInspector" title="Close Variable Inspector">✕</button>
+      <button class="btn btn-sm btn-icon" id="btnCloseVarInspector" title="Close Variable Inspector" aria-label="Close variable inspector">✕</button>
     </div>
   </div>
   <div class="var-inspector-body" id="varInspectorBody">
@@ -1363,19 +1444,19 @@
 <!-- ==========================================================================
      Error Log Drawer (Locked size, Clearable)
      ========================================================================== -->
-<div class="error-log-drawer" id="errorLogDrawer" style="display:none;">
+<div class="error-log-drawer" id="errorLogDrawer" style="display:none;" role="region" aria-label="Error log" aria-hidden="true" inert>
   <div class="error-log-header">
     <div class="error-log-title">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
       <span>Error Log</span>
       <span class="error-log-badge" id="errorLogCountBadge">0</span>
     </div>
     <div class="error-log-actions">
       <button class="btn btn-sm" id="btnClearErrorLog" title="Clear all logged errors">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z"/></svg>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 9v10H8V9h8m-1.5-6h-5l-1 1H5v2h14V4h-3.5l-1-1zM18 7H6v12c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7z"/></svg>
         <span>Clear</span>
       </button>
-      <button class="btn btn-sm btn-icon" id="btnCloseErrorLog" title="Close Error Log (Esc)">✕</button>
+      <button class="btn btn-sm btn-icon" id="btnCloseErrorLog" title="Close Error Log (Esc)" aria-label="Close error log">✕</button>
     </div>
   </div>
   <div class="error-log-body" id="errorLogBody">
@@ -1389,13 +1470,13 @@
      ========================================================================== -->
 <footer class="statusbar">
   <div class="statusbar-left">
-    <div class="status-item" id="saveStatusItem">
+    <div class="status-item" id="saveStatusItem" role="status" aria-live="polite">
       <span class="status-dot" id="saveStatusDot"></span>
       <span id="saveStatusText">Saved to browser</span>
     </div>
-    <div class="status-item clickable status-error-toggle" id="statusErrorIndicator" title="Click to open/close Error Log" style="cursor:pointer;">
+    <div class="status-item clickable status-error-toggle" id="statusErrorIndicator" title="Click to open/close Error Log" style="cursor:pointer;" role="button" tabindex="0" aria-controls="errorLogDrawer" aria-expanded="false" aria-label="Toggle error log">
       <span class="error-dot clean" id="statusErrorDot"></span>
-      <span id="statusErrorText">0 Errors</span>
+      <span id="statusErrorText" role="status" aria-live="polite">0 Errors</span>
     </div>
     <div class="status-item">
       <span id="statCellCount">0 cells</span>
@@ -1403,7 +1484,7 @@
   </div>
 
   <div class="statusbar-right">
-    <div class="status-item" id="statusPythonRuntime">
+    <div class="status-item" id="statusPythonRuntime" role="status" aria-live="polite">
       <span style="font-size:11px;">🐍 Python: Click Run to initialize</span>
     </div>
     <div class="status-item">
@@ -1413,13 +1494,14 @@
 </footer>
 
 <!-- Toast message -->
-<div class="toast" id="toastMessage"></div>
+<div class="toast" id="toastMessage" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- Stage 4: Command Palette Modal (F1 / Ctrl+Shift+P) -->
-<div class="cmd-palette-overlay" id="commandPaletteModal">
-  <div class="cmd-palette">
-    <input type="text" id="cmdPaletteInput" placeholder="Type a command or search actions..." autocomplete="off" spellcheck="false">
-    <div class="cmd-palette-list" id="cmdPaletteList"></div>
+<div class="cmd-palette-overlay" id="commandPaletteModal" role="presentation">
+  <div class="cmd-palette" role="dialog" aria-modal="true" aria-labelledby="cmdPaletteLabel">
+    <div class="sr-only" id="cmdPaletteLabel">Command palette</div>
+    <input type="text" id="cmdPaletteInput" placeholder="Type a command or search actions..." autocomplete="off" spellcheck="false" role="combobox" aria-label="Search commands" aria-autocomplete="list" aria-controls="cmdPaletteList" aria-expanded="false">
+    <div class="cmd-palette-list" id="cmdPaletteList" role="listbox" aria-label="Commands"></div>
     <div class="cmd-palette-hint">↑ ↓ navigate · Enter execute · Esc close</div>
   </div>
 </div>
@@ -1500,7 +1582,18 @@
     if (!drawer) return;
     const isCurrentlyOpen = drawer.style.display !== 'none';
     const shouldOpen = typeof force === 'boolean' ? force : !isCurrentlyOpen;
+    if (shouldOpen === isCurrentlyOpen) return;
+
     drawer.style.display = shouldOpen ? 'flex' : 'none';
+    drawer.setAttribute('aria-hidden', shouldOpen ? 'false' : 'true');
+    if (shouldOpen) drawer.removeAttribute('inert');
+    else drawer.setAttribute('inert', '');
+
+    const toggle = document.getElementById('statusErrorIndicator');
+    if (toggle) toggle.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    if (!shouldOpen && toggle) {
+      try { toggle.focus(); } catch (err) {}
+    }
   }
 
   /**
@@ -1669,6 +1762,11 @@
 
   function updateThemeUI(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    if (btnThemeToggle) {
+      btnThemeToggle.setAttribute('aria-label', theme === 'dark'
+        ? 'Switch to light theme'
+        : 'Switch to dark theme');
+    }
     if (theme === 'dark') {
       themeIcon.innerHTML = '<path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.46-.04-.92-.1-1.36-.98 1.37-2.58 2.26-4.4 2.26-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/>';
     } else {
@@ -2755,26 +2853,61 @@
   // --------------------------------------------------------------------------
   // Tabs Rendering & Handling
   // --------------------------------------------------------------------------
+  function focusActiveTab() {
+    const active = document.querySelector('#tabsList .tab-item[aria-selected="true"]');
+    if (active && typeof active.focus === 'function') active.focus();
+  }
+
   function renderTabs() {
     const tabsList = document.getElementById('tabsList');
     tabsList.innerHTML = '';
 
     notebooks.forEach(function(nb) {
       const tab = document.createElement('div');
-      tab.className = 'tab-item' + (nb.id === activeNotebookId ? ' active' : '');
+      const isActive = nb.id === activeNotebookId;
+      tab.className = 'tab-item' + (isActive ? ' active' : '');
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-label', nb.name);
+      tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      tab.tabIndex = isActive ? 0 : -1;
+      tab.id = 'nb-tab-' + nb.id;
+      tab.dataset.notebookId = nb.id;
       tab.innerHTML = '<span class="tab-name" title="Double click to rename">' + escapeHtml(nb.name) + '</span>' +
-        '<span class="tab-close" title="Close notebook">✕</span>';
+        '<button type="button" class="tab-close" title="Close notebook" aria-label="Close ' +
+        escapeHtml(nb.name) + '">✕</button>';
 
       tab.onclick = function(e) {
-        if (e.target.classList.contains('tab-close')) {
-          closeNotebook(nb.id);
-          return;
-        }
+        if (e.target && e.target.closest && e.target.closest('.tab-close')) return;
         switchNotebook(nb.id);
       };
 
+      tab.onkeydown = function(e) {
+        if (e.target !== tab) return; // rename editor and close button handle their own keys
+        const tabs = Array.prototype.slice.call(tabsList.querySelectorAll('.tab-item'));
+        const idx = tabs.indexOf(tab);
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+          if (next) next.focus();
+        } else if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          const next = tabs[e.key === 'Home' ? 0 : tabs.length - 1];
+          if (next) next.focus();
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          switchNotebook(nb.id);
+          requestAnimationFrame(focusActiveTab);
+        }
+      };
+
+      const closeBtn = tab.querySelector('.tab-close');
+      closeBtn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        closeNotebook(nb.id);
+      });
+
       tab.ondblclick = function(e) {
-        if (e.target.classList.contains('tab-close')) return;
+        if (e.target && e.target.closest && e.target.closest('.tab-close')) return;
         const nameEl = tab.querySelector('.tab-name');
         nameEl.contentEditable = 'true';
         nameEl.focus();
@@ -2924,10 +3057,12 @@
     const nb = getActiveNotebook();
     if (!nb) return;
 
-    nb.cells.forEach(function(cell) {
+    nb.cells.forEach(function(cell, cellIndex) {
       const cellCard = document.createElement('div');
       cellCard.className = 'notebook-cell';
       cellCard.dataset.cellId = cell.id;
+      cellCard.setAttribute('role', 'group');
+      cellCard.setAttribute('aria-label', 'Cell ' + (cellIndex + 1) + ', ' + cell.language);
       cellCard.dataset.runState = cell.__runState === 'running'
         ? 'running'
         : (cell.__runState === 'failed' ? 'failed' : 'idle');
@@ -2946,15 +3081,16 @@
       // The badge title deliberately contains no apostrophes.
       const isJsCell = cell.language === 'javascript';
       const runBtnTitle = isJsCell ? 'Run Cell in isolated sandbox (Shift+Enter)' : 'Run Cell (Shift+Enter)';
+      const runBtnLabel = 'Run cell ' + (cellIndex + 1) + (isJsCell ? ' in isolated sandbox' : '');
       const sandboxBadge = isJsCell
         ? '<span class="cell-sandbox-badge" title="Runs in an isolated sandbox: no access to this page DOM, storage, or network">sandboxed</span>'
         : '';
 
       header.innerHTML = '<div class="cell-header-left">' +
-          '<button class="cell-run-btn" title="' + runBtnTitle + '">▶</button>' +
+          '<button class="cell-run-btn" title="' + runBtnTitle + '" aria-label="' + runBtnLabel + '">▶</button>' +
           '<span class="cell-prompt">' + promptText + '</span>' +
           sandboxBadge +
-          '<select class="cell-lang-select">' +
+          '<select class="cell-lang-select" aria-label="Language for cell ' + (cellIndex + 1) + '">' +
             '<option value="python"' + (cell.language === 'python' ? ' selected' : '') + '>🐍 Python</option>' +
             '<option value="javascript"' + (cell.language === 'javascript' ? ' selected' : '') + '>⚡ JavaScript</option>' +
             '<option value="html"' + (cell.language === 'html' ? ' selected' : '') + '>🌐 HTML</option>' +
@@ -2967,12 +3103,12 @@
           '<span class="cell-time-badge">' + timeBadgeText + '</span>' +
         '</div>' +
         '<div class="cell-header-right">' +
-          '<button class="cell-action-btn" data-action="send-notepad" title="Send Cell Code to Notepad++ Studio">↗ N++</button>' +
-          '<button class="cell-action-btn" data-action="move-up" title="Move Cell Up">↑</button>' +
-          '<button class="cell-action-btn" data-action="move-down" title="Move Cell Down">↓</button>' +
-          '<button class="cell-action-btn" data-action="copy" title="Copy Cell Code">📋</button>' +
-          '<button class="cell-action-btn" data-action="clear-output" title="Clear Output">↺</button>' +
-          '<button class="cell-action-btn delete" data-action="delete" title="Delete Cell">🗑️</button>' +
+          '<button class="cell-action-btn" data-action="send-notepad" title="Send Cell Code to Notepad++ Studio" aria-label="Send cell ' + (cellIndex + 1) + ' code to Notepad Studio">↗ N++</button>' +
+          '<button class="cell-action-btn" data-action="move-up" title="Move Cell Up" aria-label="Move cell ' + (cellIndex + 1) + ' up">↑</button>' +
+          '<button class="cell-action-btn" data-action="move-down" title="Move Cell Down" aria-label="Move cell ' + (cellIndex + 1) + ' down">↓</button>' +
+          '<button class="cell-action-btn" data-action="copy" title="Copy Cell Code" aria-label="Copy cell ' + (cellIndex + 1) + ' code">📋</button>' +
+          '<button class="cell-action-btn" data-action="clear-output" title="Clear Output" aria-label="Clear cell ' + (cellIndex + 1) + ' output">↺</button>' +
+          '<button class="cell-action-btn delete" data-action="delete" title="Delete Cell" aria-label="Delete cell ' + (cellIndex + 1) + '">🗑️</button>' +
         '</div>';
 
       const editorWrap = document.createElement('div');
@@ -4233,11 +4369,68 @@
 
   const btnExportMenu = document.getElementById('btnExportMenu');
   const exportDropdown = document.getElementById('exportDropdown');
+
+  function setExportMenuOpen(open) {
+    if (!exportDropdown) return;
+    exportDropdown.classList.toggle('show', !!open);
+    if (btnExportMenu) btnExportMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function exportMenuItems() {
+    if (!exportDropdown) return [];
+    return Array.prototype.slice.call(exportDropdown.querySelectorAll('[role="menuitem"]'));
+  }
+
   btnExportMenu.onclick = function(e) {
     e.stopPropagation();
-    exportDropdown.classList.toggle('show');
+    const open = !exportDropdown.classList.contains('show');
+    setExportMenuOpen(open);
+    if (open) {
+      const first = exportMenuItems()[0];
+      if (first) first.focus();
+    }
   };
-  window.addEventListener('click', function() { exportDropdown.classList.remove('show'); });
+  btnExportMenu.addEventListener('keydown', function(e) {
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setExportMenuOpen(true);
+      const first = exportMenuItems()[0];
+      if (first) first.focus();
+    } else if (e.key === 'Escape') {
+      setExportMenuOpen(false);
+    }
+  });
+  exportDropdown.addEventListener('keydown', function(e) {
+    const items = exportMenuItems();
+    const idx = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (items.length) items[(idx + 1 + items.length) % items.length].focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items.length) items[(idx - 1 + items.length) % items.length].focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      if (items.length) items[0].focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      if (items.length) items[items.length - 1].focus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const active = document.activeElement;
+      if (active && active.getAttribute && active.getAttribute('role') === 'menuitem') {
+        active.click();
+      }
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
+      setExportMenuOpen(false);
+      if (e.key === 'Escape' && btnExportMenu) {
+        e.preventDefault();
+        btnExportMenu.focus();
+      }
+    }
+  });
+  exportDropdown.addEventListener('click', function() { setExportMenuOpen(false); });
+  window.addEventListener('click', function() { setExportMenuOpen(false); });
 
   /**
    * N03: static/inert output rendering for the standalone HTML export.
@@ -4635,8 +4828,14 @@
       saveState();
       saveNotebookNativeOrFallback(false);
     } else if (e.key === 'Escape') {
+      // A control that already handled Escape (palette input, export menu)
+      // owns the action; do not also tear down drawers behind it.
+      if (e.defaultPrevented) return;
+      const palette = document.getElementById('commandPaletteModal');
+      if (palette && palette.classList.contains('show')) return;
       toggleErrorLog(false);
-      exportDropdown.classList.remove('show');
+      toggleVarInspector(false);
+      setExportMenuOpen(false);
     }
   });
 
@@ -4782,17 +4981,25 @@
   function toggleVarInspector(force) {
     const drawer = document.getElementById('varInspectorDrawer');
     if (!drawer) return;
-    let open;
-    if (typeof force === 'boolean') {
-      open = force;
-    } else {
-      open = !drawer.classList.contains('open');
-    }
+    const isOpen = drawer.classList.contains('open');
+    const open = typeof force === 'boolean' ? force : !isOpen;
+    if (open === isOpen) return;
+
     if (open) {
       drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+      drawer.removeAttribute('inert');
       updateVariableInspector();
     } else {
       drawer.classList.remove('open');
+      drawer.setAttribute('aria-hidden', 'true');
+      drawer.setAttribute('inert', '');
+    }
+
+    const toggle = document.getElementById('btnToggleVarInspector');
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open && toggle) {
+      try { toggle.focus(); } catch (err) {}
     }
   }
 
@@ -4844,6 +5051,12 @@
   });
 
   document.getElementById('statusErrorIndicator').onclick = function() { toggleErrorLog(); };
+  document.getElementById('statusErrorIndicator').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleErrorLog();
+    }
+  });
   document.getElementById('btnClearErrorLog').onclick = function() { clearErrorLog(); };
   document.getElementById('btnCloseErrorLog').onclick = function() { toggleErrorLog(false); };
   const btnNewNotebook = document.getElementById('btnNewNotebook');
@@ -4873,10 +5086,12 @@
       nbContainer.classList.remove('centered');
       if (btnToggleWidthText) btnToggleWidthText.textContent = 'Full Width';
       if (btnToggleWidth) btnToggleWidth.title = 'Switch to Centered View';
+      if (btnToggleWidth) btnToggleWidth.setAttribute('aria-pressed', 'true');
     } else {
       nbContainer.classList.add('centered');
       if (btnToggleWidthText) btnToggleWidthText.textContent = 'Centered';
       if (btnToggleWidth) btnToggleWidth.title = 'Switch to Full Width View';
+      if (btnToggleWidth) btnToggleWidth.setAttribute('aria-pressed', 'false');
     }
     requestAnimationFrame(function() {
       cellInstances.forEach(function(inst) {
@@ -5856,6 +6071,7 @@
 
   let cmdActiveIndex = 0;
   let paletteFilteredCommands = [];
+  let paletteOpener = null;
 
   function fuzzyMatch(query, text) {
     const q = query.toLowerCase();
@@ -5875,12 +6091,17 @@
     });
     list.innerHTML = '';
     if (!filtered.length) {
-      list.innerHTML = '<div class="cmd-empty">No matching commands</div>';
+      list.innerHTML = '<div class="cmd-empty" role="status">No matching commands</div>';
+      const emptyInput = document.getElementById('cmdPaletteInput');
+      if (emptyInput) emptyInput.removeAttribute('aria-activedescendant');
       return [];
     }
     filtered.forEach(function(cmd, i) {
       const item = document.createElement('div');
       item.className = 'cmd-item' + (i === 0 ? ' active' : '');
+      item.id = 'cmd-opt-' + i;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
       item.innerHTML =
         '<span class="cmd-item-label">' + escapeHtml(cmd.title) + '</span>' +
         '<span class="cmd-item-meta">' +
@@ -5892,6 +6113,8 @@
       list.appendChild(item);
     });
     cmdActiveIndex = 0;
+    const input = document.getElementById('cmdPaletteInput');
+    if (input) input.setAttribute('aria-activedescendant', 'cmd-opt-0');
     return filtered;
   }
 
@@ -5899,9 +6122,14 @@
     if (!paletteFilteredCommands.length) return;
     cmdActiveIndex = (idx + paletteFilteredCommands.length) % paletteFilteredCommands.length;
     const items = document.querySelectorAll('#cmdPaletteList .cmd-item');
-    items.forEach(function(el, i) { el.classList.toggle('active', i === cmdActiveIndex); });
+    items.forEach(function(el, i) {
+      el.classList.toggle('active', i === cmdActiveIndex);
+      el.setAttribute('aria-selected', i === cmdActiveIndex ? 'true' : 'false');
+    });
     const active = items[cmdActiveIndex];
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+    const input = document.getElementById('cmdPaletteInput');
+    if (input && active) input.setAttribute('aria-activedescendant', active.id);
   }
 
   function executePaletteCommand(cmd) {
@@ -5912,14 +6140,31 @@
   function openCommandPalette() {
     const modal = document.getElementById('commandPaletteModal');
     const input = document.getElementById('cmdPaletteInput');
+    paletteOpener = (document.activeElement && document.activeElement !== document.body)
+      ? document.activeElement
+      : document.getElementById('btnCommandPalette');
     modal.classList.add('show');
     input.value = '';
+    input.setAttribute('aria-expanded', 'true');
+    const trigger = document.getElementById('btnCommandPalette');
+    if (trigger) trigger.setAttribute('aria-expanded', 'true');
     paletteFilteredCommands = renderPaletteList('');
-    setTimeout(function() { input.focus(); }, 30);
+    requestAnimationFrame(function() { input.focus(); });
   }
 
   function closeCommandPalette() {
-    document.getElementById('commandPaletteModal').classList.remove('show');
+    const modal = document.getElementById('commandPaletteModal');
+    if (!modal.classList.contains('show')) return;
+    modal.classList.remove('show');
+    const input = document.getElementById('cmdPaletteInput');
+    if (input) input.setAttribute('aria-expanded', 'false');
+    const trigger = document.getElementById('btnCommandPalette');
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    const opener = paletteOpener;
+    paletteOpener = null;
+    if (opener && document.contains(opener)) {
+      try { opener.focus(); } catch (e) {}
+    }
   }
 
   function setupCommandPalette() {
@@ -5947,6 +6192,10 @@
         e.preventDefault();
         const cmd = paletteFilteredCommands[cmdActiveIndex];
         if (cmd) executePaletteCommand(cmd);
+      } else if (e.key === 'Tab') {
+        // Focus trap: the combobox is the only focusable control in the dialog.
+        e.preventDefault();
+        input.focus();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         closeCommandPalette();

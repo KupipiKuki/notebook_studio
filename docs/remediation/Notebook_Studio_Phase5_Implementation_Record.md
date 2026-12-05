@@ -1,0 +1,117 @@
+# Notebook Studio — Phase 5 implementation record
+
+Status: **P5-A implemented; independent QA/QC and auditor decision pending.** This record is
+append-only per batch. The binding specification is
+`docs/remediation/Notebook_Studio_Phase5_Handoff.md` (committed as `a6f0d8a` on `wp/phase1`).
+Governing plan: `notebook_studio_remediation_plan.md` §8 and Gate G5.
+
+Baseline for P5-A: `a6f0d8a` (Phase 5 handoff; Phase 4 final app is the G4 build). This record does
+not modify the plan, the rollback fixture, the Phase 4 record, earlier-phase records, or any QA/audit
+report.
+
+## 1. Batch P5-A — accessibility and focus (S6-01…S6-07)
+
+### 1.1 Scope
+
+Handoff §5 rows S6-01…S6-07: explicit accessible names and roles; the tablist keyboard model; command
+palette dialog/focus trap/restore; drawer semantics and focus restore; live regions; AA contrast for
+the tested text set; 360 and 768 narrow layouts. No P5-B…P5-E behavior is claimed here.
+
+### 1.2 Change register (`scripts/notebook-studio.html`)
+
+| Area | Change |
+| --- | --- |
+| CSS utilities and focus | Added `.sr-only`; global `:focus-visible` outline (3px accent, 2px offset) with explicit rules for tabs, cell actions, dropdown items, palette options and install buttons; `.tab-close` is now a button reset with a visible focus outline. |
+| Responsive CSS | Added `@media (max-width: 900px)` and `(max-width: 600px)`: header/actions/toolbar/status wrap, tab bar keeps its own horizontal scroll, container padding shrinks, cell header and package input wrap, `statusbar-right` is hidden at 600px. No page-level horizontal scrolling is introduced. |
+| Toolbar/markup names | Export trigger exposes `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`; export items are `role="menuitem" tabindex="0"`. Width toggle exposes `aria-pressed`; inspector toggle exposes `aria-controls`/`aria-expanded`; palette trigger exposes `aria-haspopup="dialog"`/`aria-expanded`; theme toggle label changes with the current theme (`Switch to light theme` / `Switch to dark theme`) instead of `aria-pressed`; file and package inputs are labelled; decorative SVGs are `aria-hidden`. |
+| Tabs | `#tabsList` is `role="tablist"`; each tab is `role="tab"` with an explicit name, `aria-selected`, a stable id and roving `tabindex`; ArrowLeft/ArrowRight/Home/End move focus; Enter/Space activates; the close control is a real `<button class="tab-close">` with a per-notebook name; focus returns to the active tab after keyboard activation. Existing `.tab-item`/`.tab-close` click selectors are unchanged. |
+| Command palette | Overlay is presentation; the panel is `role="dialog" aria-modal="true"` labelled by a visually hidden title; the input is a labelled `combobox` with `aria-controls`, `aria-expanded` and `aria-activedescendant`; options carry ids, `role="option"` and `aria-selected`; Tab/Shift+Tab stay in the dialog; Esc and overlay click close; the opener is captured and focus is restored. Opening/focusing uses `requestAnimationFrame` instead of a fixed sleep. |
+| Drawers | Variable inspector and error log are labelled `region`s with `aria-hidden` and `inert` while closed. Their toggles expose `aria-expanded`; close controls are real named buttons; Esc and close hide the drawer and restore focus to the toggle. Error rows continue to use data-only delegated handlers. |
+| Live regions | Toast (`role=status`, `aria-live=polite`, `aria-atomic`), save status, error count text, Python runtime status and the Python loading banner are live regions. Error-count changes still update the same visible text. |
+| Export menu keyboard | Arrow/Home/End navigation, Enter/Space activation, Esc/Tab close with focus return to the trigger; `aria-expanded` stays in sync with the menu state. |
+| Theme/width state | Theme switching updates the toggle's accessible label; width switching keeps `aria-pressed` in sync with the current mode. |
+| Contrast tokens | Light theme: `--danger` `#b91c1c`, `--success` `#047857`, `--warning` `#b45309`, `--text-muted` `#5a6a7d`, tag colours `#1d4ed8`/`#92400e`/`#0369a1`/`#b91c1c`, `--danger-on` white. Dark theme: `--accent` `#6264ef` (white text remains ≥4.5:1), `--accent-ink` `#a5b4fc` for accent-coloured text, `--danger-on` dark. Both gradients end at `#0e7490` so white text on the gradient endpoints is ≥4.5:1. No layout redesign. |
+
+No change to storage keys, `SCHEMA_VERSION`/`schemaVersion`, output persistence, the Studio Bus
+contract, the run generation guard, the Pyodide queue, run-all, teardown, SQL scope, or the Phase 4
+document/export formats.
+
+### 1.3 Behavior notes
+
+- The tab focus model follows the WAI-ARIA tabs pattern (roving tabindex; activation on Enter/Space).
+  Mouse clicks, double-click rename, and existing tab-close selectors keep their behavior.
+- The palette remains a combobox/listbox: DOM focus stays in the input while
+  `aria-activedescendant` tracks the active option. Tab is trapped because the input is the only
+  focusable control in the modal.
+- Drawer focus is restored only when a drawer actually closes, so a global Esc with drawers already
+  closed never steals focus from the editor.
+- S6-02 waits for the active tab to receive focus after Enter/Space activation (focus is applied in a
+  `requestAnimationFrame`) before sending the next key. The first stability attempt exposed this test
+  race; the fix removes it without a fixed sleep.
+- Contrast is measured from computed styles on a fixed selector set in both themes. Theme-change
+  transitions are settled by a measurement-only style override in the test, so the probe reads final
+  token values rather than interpolated colours.
+
+### 1.4 Application identity
+
+| | Blob (git) | SHA-256 (CRLF working tree) | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Pre-P5-A (Phase 4 final, Gate G4) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
+| P5-A candidate | `01fc7ae477dfa5fc2736f198515f94693ac6791f` | `F26B38AF53AC238A45EC71F78D7A7B095645A9923DD88F200EC41F1A9B68AFDE` | 253,701 | 6,296 | 6,297 |
+
+Negative-control app: the byte-exact G4 file extracted from git blob `f14f598a…` to
+`%TEMP%\opencode\notebook-studio-g4.html` (SHA-256 and 241,891 bytes verified above;
+`git hash-object --no-filters` of the LF extraction equals the blob).
+
+Phase-transition test contract: `tests/phase4-f-static-guards.spec.js` S5-29 previously compared the
+**live** app identity to the Phase 4 §6.4 table. Phase 5 legitimately changes the live app, so S5-29
+now pins the Phase 4 table to the frozen G4 constants, while live-app identity is pinned by the Phase
+5 static guard added in P5-E (S6-21/S6-22). This is a phase-boundary relocation of the assertion, not
+a relaxation: the historical G4 identity remains exact, and every Phase 5 batch identity is recorded
+here.
+
+### 1.5 Tests added (`tests/phase5-a-accessibility.spec.js`)
+
+Both browsers, `file://` + loopback HTTP, fresh contexts, synthetic storage, `trackErrors(...)`, no
+`.skip`/`.only`, no fixed sleeps. Contrast is DOM-computed; no axe or new dependency.
+
+| Row | Assertion |
+| --- | --- |
+| S6-01 | Every toolbar button, tab, tab close, cell action, language select, dropdown item, status toggle, drawer close and the palette input has a non-empty accessible name; icon-only toolbar controls use `aria-label`; tab closes are `BUTTON`s; cell-action names are unique; no positive `tabindex`. |
+| S6-02 | `role=tablist/tab`, exact `aria-selected`, one roving `tabindex=0`; ArrowLeft/Right and Home/End move focus without activating; Enter and Space activate; editor content survives a switch away and back. |
+| S6-03 | Palette is a labelled `role=dialog aria-modal=true`; input is focused; Tab/Shift+Tab stay inside; ArrowDown updates `aria-activedescendant`/`aria-selected`; Esc and overlay click close and restore focus to the opener. |
+| S6-04 | Inspector/error-log are labelled regions with `aria-expanded` toggles; open/close state, Esc and close-button paths hide the drawer and restore focus; inspector title meets contrast in both themes. |
+| S6-05 | Toast, save status, Python banner and runtime status are `role=status`/`aria-live=polite`; error text is live; a programmatic toast does not move focus; a real JavaScript error updates the visible error count. |
+| S6-06 | Computed contrast ≥4.5:1 in dark and light for body, save status, a normal and primary button, cell prompt, run button, CodeMirror text, output error, error-log message/time/tag/badge; white text on both gradient endpoints also ≥4.5:1. |
+| S6-07 | At 360×640 and 768×1024: no horizontal page overflow, header wraps, tab bar scrolls, run/copy actions stay focusable and inside the viewport. |
+
+### 1.6 Evidence
+
+- P5-A matrix: **28/28 passed** (7 rows × 2 origins × 2 browsers); the final app build.
+- Negative control on the byte-exact G4 app: **28/28 failed** — every row on every
+  browser/origin combination (S6-01…S6-07).
+- Full regression matrix: **698/698 passed** at `--workers=4` on the clean rerun after the S6-02
+  focus-wait change, including every Phase 1–4 row, the relocated Phase 4 identity guard and the new
+  P5-A rows. An intermediate final-bytes attempt was 694/698 with four Firefox `fonts.gstatic.com`
+  CORS console errors only (Phase 4 Jupyter rows, no assertion executed); it was not counted as a
+  pass.
+- Stability (`--repeat-each=5`, P5-A spec): **140/140 passed** at `--workers=4` on the clean rerun.
+  The first attempt was 135/140: one S6-02 focus race (fixed by waiting for the post-activation
+  `requestAnimationFrame` focus before sending the next key) and four Firefox 60 s CodeMirror boot
+  timeouts with no assertion executed. Timeouts were not counted as passes.
+- Rollback: **2/2 passed**; `--list`: **698 tests in 19 files**; inline syntax: **OK (206,633
+  chars)**.
+- Spec parse and scoped `git diff --check`: [DIFF CHECK PENDING].
+
+### 1.7 Limitations and non-claims
+
+- This is the tested accessibility subset from the handoff, not a full WCAG 2.2 conformance claim.
+  Screen-reader announcement quality was not tested with a real assistive technology; DOM semantics,
+  names, focus behavior and measured contrast are what is verified.
+- Contrast is measured for the fixed selector set and theme tokens; gradients are checked at their
+  endpoint colours, not at every interpolated pixel. Control text inside sandboxed user previews is
+  out of scope (opaque origin, user content).
+- The verification matrix remains Chromium + Firefox on `file://` and loopback HTTP. WebKit is not
+  part of the matrix. Native OS pickers, real Pyodide/matplotlib/sql.js and true CDN-denied operation
+  remain outside this batch's evidence.
+- Transition-freezing for measurement is test-only and does not change the shipped app.

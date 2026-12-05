@@ -245,3 +245,22 @@ Stop and report (do not weaken or skip) if:
 | S6-22 | P5-E | Docs/identity/G5 map |
 | S6-23 | P5-E | Spec hygiene |
 | S6-24 | P5-E | Final G5 package |
+
+## Addendum A — P5-A implementation notes (2026-12-04)
+
+- **Control identity.** The P5-A negative control was extracted from committed blob `f14f598a…`
+  (Phase 4 final / G4) into `%TEMP%\opencode\notebook-studio-g4.html`; the CRLF form is 241,891 bytes,
+  SHA-256 `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145`, 6,047 CRLF pairs and
+  6,048 lines, matching the Phase 4 record. A different `pre-p4e` temp file present in the environment
+  is **not** the G4 build and was not used as the control.
+- **Phase 4 guard boundary.** Because Phase 5 legitimately changes the shipped file,
+  `tests/phase4-f-static-guards.spec.js` S5-29 now pins the historical G4 identity inside the Phase 4
+  §6.4 table instead of comparing it to the live app. Live-app identity is pinned by the Phase 5
+  static guard added in P5-E (S6-21/S6-22). The relocation is recorded in the Phase 5 implementation
+  record §1.4; it is not a relaxation of the historical pin.
+- **Contrast measurement.** The P5-A spec freezes CSS transitions only while the probe reads computed
+  styles, so a theme change is measured at final token values in both browsers. This is test-only and
+  does not change the shipped app.
+- **Scope reminder.** P5-A verifies the tested subset (names/roles, keyboard model, focus trap and
+  restore, live regions, AA contrast for a fixed selector set, 360/768 layouts). It does not claim
+  full WCAG 2.2 conformance and does not add axe or any other dependency.
