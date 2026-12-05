@@ -432,3 +432,70 @@ The full-matrix run passed cleanly at `--workers=2`; no timeout or `fonts.gstati
 ---
 
 *Auditor-remediation closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
+
+---
+
+## Addendum (2026-12-05): P5-D final residual closure on `46a8310`
+
+**Remediation reviewed:** HEAD **`46a8310`** ("P5-D QA closure: implicit roles, tab-close tab stop and computed permission guards"), parent **`4fc37fb`** (this report's auditor-remediation closure addendum), base `c1c276e`. Branch `wp/phase1`; the working tree was clean before and after every run. The commit touches three files (`tests/phase5-d-inventory-permissions.spec.js`, implementation record §4.9/§4.10, cycle log) and **does not change the shipped app**: `git diff 4fc37fb..46a8310 -- scripts/notebook-studio.html` is empty; blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes, 6,373 CRLF, 6,374 lines.
+
+**Final P5-D verdict after residual closure: PASS.** The three residuals left open by the auditor-remediation closure addendum are **CLOSED**, each with a reproducing mutant that fails 4/4. All AUD-P5D-01..04 findings are CLOSED, and the original QA-P5D-01..07 findings remain CLOSED. The app is unchanged and all submitted evidence counts are independently reproduced.
+
+**Gate G5 remains NOT DECLARED.**
+
+### A.1 Residual status
+
+| Residual | Status | Evidence |
+| --- | --- | --- |
+| AUD-P5D-02 - implicit interactive tags | **CLOSED** | The reverse inventory now derives implicit roles (`a[href]` → link, `summary` → button, form controls) in addition to explicit roles. An added `<a id="linkUndocumented" href="#">x</a>` → **4/4 failed** (`documentedIds.has(id)`). |
+| AUD-P5D-01 - `.tab-close` Tab stop | **CLOSED** | The generated `.tab-close` buttons now require `tabIndex >= 0`. Adding `tabindex="-1"` to the tab-close template → **4/4 failed** (`toBeGreaterThanOrEqual(0)`). |
+| AUD-P5D-04 - computed/optional global access | **CLOSED** | The guard rejects any bracket `window[...]`/`navigator[...]`/`globalThis[...]` and optional-chaining `window?.`/`navigator?.`/`globalThis?.`. Harmless `var k='Notification'; void window[k];` → **4/4 failed**; harmless `void navigator?.share;` → **4/4 failed**. Neither mutant calls the API; both reached the static assertion, not a boot timeout. |
+
+With these closures, the final status of the auditor findings is: **AUD-P5D-01 CLOSED, AUD-P5D-02 CLOSED, AUD-P5D-03 CLOSED, AUD-P5D-04 CLOSED.** QA-P5D-01..07 remain CLOSED.
+
+### A.2 Independently reproduced evidence
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: 208,160 chars** |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (12.6 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (704 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.2 s) |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --repeat-each=5 --workers=4` | **60/60 passed** (44.6 s) |
+| `npx playwright test --workers=2` (full matrix) | **750/750 passed** (14.5 min), including rollback 2/2 |
+| `npx playwright test --list` | **750 tests in 22 files** |
+| `node --check tests/phase5-d-inventory-permissions.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | blob `84342be6...` / SHA-256 `7220600B...` / 256,613 bytes / 6,373 CRLF / 6,374 lines (unchanged) |
+| Working tree | clean before this addendum |
+
+The full-matrix run passed cleanly at `--workers=2`; no timeout or `fonts.gstatic.com` CORS noise occurred. The 14.5-minute duration versus the coder's 13.6 minutes is normal variance; the pass count is exact.
+
+### A.3 Residual-closure mutants (temp copies, `NB_APP_PATH`, removed after use)
+
+| Mutation | Row | Observed |
+| --- | --- | --- |
+| Added static `<a id="linkUndocumented" href="#">x</a>` | S6-17 | **4/4 failed** (implicit link id must be documented) |
+| Generated tab-close `tabindex="-1"` | S6-17 | **4/4 failed** (tab-close `tabIndex >= 0`) |
+| Harmless `var k='Notification'; void window[k];` | S6-18 | **4/4 failed** (bracket `window[...]` forbidden; no call, no boot timeout) |
+| Harmless `void navigator?.share;` | S6-18 | **4/4 failed** (optional `navigator?.` forbidden; no call, no boot timeout) |
+
+### A.4 Residual limitations (non-blocking)
+
+- The role extractor matches exact double-quoted, single-word `role="..."` values; a single-quoted or multi-token role attribute is not matched. The implicit tag derivation covers `a[href]`, `summary`, `button`, `select`, `textarea` and form `input` types.
+- The permission guard rejects bracket and optional access on `window`/`navigator`/`globalThis`, but a dotted `globalThis.Notification`, `self[...]`, or a string-computed property not routed through those globals is not matched. The current source uses only `navigator.clipboard`.
+- Chromium + Firefox on `file://` and loopback HTTP; no real OS permission prompts, AT/screen-reader audit, WebKit or true CDN-denied operation. The Mermaid decision remains “not implemented / separate approval.”
+
+### A.5 Final attestation
+
+- App unchanged at blob `84342be6...`, SHA-256 `7220600B...`, 256,613 bytes, 6,373 CRLF, 6,374 lines; no app diff from `4fc37fb` or `c1c276e`.
+- P5-D **12/12**; Phase 4F **6/6**; rollback **2/2**; stability **60/60**; full matrix **750/750** at `--workers=2` (14.5 min); `--list` **750 tests in 22 files**; inline **208,160 chars**; spec parse and `git diff --check` clean.
+- The three residual mutants fail 4/4 at the intended assertion; no timeout or call-driven failure is counted as a guard proof.
+- All AUD-P5D-01..04 findings and the three residuals are CLOSED; QA-P5D-01..07 remain CLOSED.
+- No application, test, workflow, plan, record, trust model or prior audit file was modified by this review; only this addendum is added to the QA report. The working tree is clean after the temp files are removed.
+- I did not weaken, skip, delete or relax any test.
+- Gate G5 is not declared by this report.
+
+---
+
+*Final residual-closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
