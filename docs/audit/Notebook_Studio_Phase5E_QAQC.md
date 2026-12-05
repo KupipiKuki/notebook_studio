@@ -209,3 +209,48 @@ Attestation:
 - No application, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant is outside the repository and removed; the working tree is clean.
 - I did not weaken, skip, delete or relax any test. No test was added or changed by this review; the only repository change is this report.
 - Gate G5 is not declared by this report.
+
+---
+
+## Addendum (2026-12-05): QA-P5E-01..06 closure on `36f9ff5`
+
+**Remediation reviewed:** HEAD **`36f9ff5b470bf367c08a61da0004d0bdb300c7f4`** ("P5-E QA remediation: frozen identity, G5 provenance phrase and pinned evidence values"), parent **`1e0228de0d067cd28b11a734c89359a8a1b19f65`** (this report). Branch `wp/phase1`; the working tree was clean before and after every run. The commit touches three files (`tests/phase5-e-static-guards.spec.js`, implementation record §5.3/§5.5/§5.9, cycle log) and **does not change the shipped app**: blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes / 6,373 CRLF / 6,374 lines. The plan (`9941b6ba…` / `0ADF8954…`), workflow, trust model and prior audit reports are unchanged.
+
+**Final P5-E QA/QC verdict after remediation: PASS WITH FINDINGS.** All six original findings are closed as scoped; no blocking finding remains. The residual notes are: QA-P5E-01's provenance is content-only (the coder documents it as an audit-process control, not authentication) and its negative veto treats a decision that also contains a historical `Gate G5: NOT DECLARED` as not declared; QA-P5E-04 pins the value tokens but `2/2` is not uniquely associated with the rollback line (removing only that occurrence still passes); QA-P5E-05/06 are accepted limitations recorded in §5.9 (`§5.7` itself was not expanded). The app is unchanged and no test was weakened.
+
+**Gate G5 remains NOT DECLARED.**
+
+### A.1 Finding status
+
+| Finding | Severity | Status | Closure evidence |
+| --- | --- | --- | --- |
+| QA-P5E-01 — unauthenticated G5 flip / narrow phrase | Low | **CLOSED as scoped** | S6-22 now accepts `Gate G5: DECLARED` and `Gate G5 is DECLARED`, requires `/auditor/i` + `/decision/i` in the decision file, and still requires `NOT DECLARED` absent an affirmative decision. Temp-repo mutants: fake provenance doc + record `DECLARED` → **2/2 pass** (content-only residual); `Gate G5 is DECLARED` + record `DECLARED` → **2/2 pass**; bare `Gate G5: DECLARED` without provenance → **2/2 fail** (`/auditor/i`); affirmative doc + record `NOT DECLARED` → **2/2 fail**; record `DECLARED` + no decision → **2/2 fail**; a decision containing both a historical `Gate G5: NOT DECLARED` and a final `Gate G5: DECLARED` → **2/2 fail** (residual negative veto). The coder's §5.9 row correctly scopes this as an audit-process control, not authentication. |
+| QA-P5E-02 — live-vs-record identity | Informational | **CLOSED** | `EXPECTED_APP` freezes the final blob/SHA-256/bytes/CRLF/lines; S6-22 asserts `live` equals it before the record table. The G4 control fails S6-22 2/2 (reproduced). A temp app one byte larger with record §5.4 updated to the new identity still fails 2/2 at `expect(live).toEqual(EXPECTED_APP)`. |
+| QA-P5E-03 — “freezes” overstatement | Informational | **CLOSED** | Record §5.3 now says representative source markers and assigns runtime behavior to S6-02/S6-03/S6-04. |
+| QA-P5E-04 — evidence values not pinned | Informational | **CLOSED (residual)** | S6-24 requires `758/758`, `40/40`, `2/2`, `208,160` in §5.5 and scans `/pending/i`. Temp-repo mutants: remove `40/40` → **2/2 fail**; add `Pending` → **2/2 fail**. Residual: `2/2` also occurs in the G4-control line, so removing only the rollback `2/2` still passes **2/2**; the token is pinned, the association is not. |
+| QA-P5E-05 — substring row coverage / literal scan | Informational | **CLOSED as scoped** | Accepted limitation; §5.9 records it. All 24 rows still have real test titles; no Phase 5 spec uses the sleeping helpers; no nested Phase 5 spec. |
+| QA-P5E-06 — docs half has no mutation control | Informational | **CLOSED as scoped** | Accepted limitation; §5.9 records it. The app half is exercised by the G4/`EXPECTED_APP` controls. Note: §5.7 “Limitations and non-claims” was not expanded; the acceptance is in §5.9. |
+
+### A.2 Independently reproduced evidence
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: 208,160 chars** (exit 0) |
+| `npx playwright test tests/phase5-e-static-guards.spec.js --reporter=list` | **8/8 passed** (730 ms) |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (11.0 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (664 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (4.8 s) |
+| G4 control via `NB_APP_PATH` | **4 failed / 4 passed** (791 ms): S6-21 2/2 and S6-22 2/2 failed; S6-23/S6-24 passed 2/2 each |
+| Stability `--repeat-each=5 --workers=4` | **40/40 passed** (4.8 s) |
+| Full matrix `npx playwright test --workers=2` | **758/758 passed** (13.2 min), including rollback 2/2; no timeout or CDN-noise result |
+| `npx playwright test --list` | **758 tests in 23 files** |
+| `node --check` spec / `git diff --check` | clean (exit 0) |
+| App identity | blob `84342be6…` / SHA-256 `7220600B…` / 256,613 bytes / 6,373 CRLF / 6,374 lines |
+| Working tree | clean before this addendum |
+
+### A.3 Attestation
+
+- No application, test, workflow, plan, record, trust-model or prior audit file was modified by this review; the only repository change is this addendum.
+- The temp-repo mutants live under `%TEMP%\opencode\p5e-closure-repo` (outside the repository) and were removed; the repository app and record were never edited for a mutant.
+- I did not weaken, skip, delete or relax any test. No test was added or changed by this review.
+- Gate G5 is not declared by this report.
