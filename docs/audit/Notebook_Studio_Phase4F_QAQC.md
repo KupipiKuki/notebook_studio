@@ -4,7 +4,7 @@
 
 Reviewer: independent QA/QC (spawned reviewer; not the P4-F coder and not the Phase 4 auditor). Date: 2026-12-04. Repository `C:\Git\notebook_studio`, branch `wp/phase1`, HEAD **`f9fec76`** ("Phase 4 P4-F: static guards, Phase 4 trust model and final package (S5-28..S5-30)") on top of `fea7359` (P4-E auditor decision), with `origin/wp/phase1` at `b2883f5`. The working tree was clean at the start and after every test and mutant run; the only repository change made by this review is this report.
 
-**P4-F QA/QC verdict: PASS WITH FINDINGS.** All required matrices, stability, rollback and package checks are green, and every required falsification mutant is caught. The findings below are non-blocking guard-depth and documentation-accuracy issues; the shipped app is unchanged and no app defect is claimed.
+**P4-F QA/QC verdict (amended 2026-12-04): PASS.** QA-P4F-01..05 are CLOSED on remediation HEAD `633a6e6` (addendum below); the historical PASS WITH FINDINGS review of `f9fec76` and its findings are retained. All required matrices, stability, rollback and package checks are green, and every required falsification mutant is caught. One new non-blocking informational observation, QA-P4F-06, is recorded in the addendum. The shipped app is unchanged and no app defect is claimed.
 
 **Gate G4 is NOT declared by this report.** The record and cycle log correctly leave G4 to the independent auditor. Only that auditor may declare G4, on independently reproduced evidence.
 
@@ -299,10 +299,11 @@ evidence.
 
 ## 10. Verdict and attestation
 
-**P4-F QA/QC verdict: PASS WITH FINDINGS.** The guards, documentation and final package satisfy the
-P4-F scope; all required matrices and package checks are green, and the required falsification
-mutants are caught. The findings QA-P4F-01..05 are non-blocking guard-depth and wording issues; none
-is an application defect or a false current G4 declaration.
+**P4-F QA/QC verdict at `f9fec76` (historical): PASS WITH FINDINGS.** The guards, documentation and
+final package satisfy the P4-F scope; all required matrices and package checks are green, and the
+required falsification mutants are caught. The findings QA-P4F-01..05 are non-blocking guard-depth
+and wording issues; none is an application defect or a false current G4 declaration. The amended
+PASS verdict after the QA remediation is in the addendum below.
 
 Attestation:
 
@@ -317,3 +318,109 @@ Attestation:
   app identity is unchanged.
 - The only repository change from this review is this report.
 - Gate G4 is not declared by this report.
+
+---
+
+## Addendum (2026-12-04): QA-P4F-01..05 closure on `633a6e6`
+
+Reviewed remediation HEAD **`633a6e6a43b80d7251f85f468b6e446cfd35de0c`** ("Phase 4 P4-F QA
+remediation: strict G4 status, §6.4 identity, plan LF pin, trust wording (QA-P4F-01..05)") on top of
+this report's commit `ef2457d` and the reviewed `f9fec76`. Branch `wp/phase1`, origin `b2883f5`;
+working tree clean at the start and after every run. The app is unchanged; only the guard, record,
+trust model and cycle log changed.
+
+| Item | Value |
+| --- | --- |
+| Remediation HEAD | `633a6e6a43b80d7251f85f468b6e446cfd35de0c` |
+| App git blob | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` |
+| App SHA-256 (CRLF working tree) | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` |
+| App bytes / CRLF / lines | 241,891 / 6,047 / 6,048 |
+| Plan git blob | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` |
+| Plan LF SHA-256 / LF bytes | `0ADF89542ACF3B9CDE0EEBD7C94542668CFA3CE1C8CD748B4F84DEF442A17B74` / 35,867 |
+| Plan CRLF working-tree bytes | 36,116 |
+
+`git diff ef2457d..HEAD -- scripts/notebook-studio.html` is empty. The remediation commit touches
+only `tests/phase4-f-static-guards.spec.js`, the implementation record, the trust model and the cycle
+log. `git diff --stat ef2457d..HEAD -- docs/audit` is empty: no prior QA/audit report was modified.
+Record §6.9 exists and describes the five closures.
+
+### A.1 Independent counts
+
+| Check | Result |
+| --- | --- |
+| Static guards (S5-28..30), Chromium + Firefox | **6/6 passed** (1.0 s) |
+| Full committed matrix | **670/670 passed** (7.5 min) at `--workers=4` |
+| Stability (P4-F, `--repeat-each=5`) | **30/30 passed** (4.3 s) |
+| Rollback compatibility | **2/2 passed** (5.5 s; the first Firefox attempt hit the documented 60 s CodeMirror boot timeout, no assertion failure; rerun green) |
+| `npx playwright test --list` | **670 tests in 18 files** |
+| Inline script / spec parse / `git diff --check` | OK: inline **198,697** chars; spec parse OK; diff check clean |
+
+The full matrix passed on the first attempt in this re-review, unlike the earlier review's first pass
+(666/670, four Firefox boot timeouts). The rollback first attempt reproduced that same environment
+boot-timeout class once; the immediate rerun was 2/2 and no assertion failed.
+
+### A.2 Rebuilt QA survivors and closure evidence
+
+Each mutation was applied to the committed remediation files, the full static guard was run, the
+file was restored with `git checkout -- <path>`, and the clean tree/app blob were re-verified.
+
+| # | Mutation | Observed | Guard |
+| --- | --- | --- | --- |
+| a | Corrupt only the §6.4 app-identity byte count (`241,891` -> `241,892`) | 2 failed / 4 passed | **S5-29 2/2** |
+| b | Append a line-start `Gate G4: DECLARED` with no auditor decision document | 2 failed / 4 passed | **S5-29 2/2** |
+| c | Corrupt a pinned peer SHA-256 in the protocol document | 2 failed / 4 passed | **S5-29 2/2** |
+| d | Convert the plan working tree from CRLF to LF (blob/content unchanged) | **6/6 passed** | line-ending independence verified |
+| e | Auditor decision `Gate G4: DECLARED` plus record status `DECLARED` (positive path) | **6/6 passed** | declaration path verified |
+
+The three original survivors are therefore closed: the §6.4 table-anchored identity catches (a), the
+strict status marker/exact-line rule catches (b), and the peer SHA pins catch (c).
+
+### A.3 Finding-by-finding closure
+
+| Finding | Remediation verified | Independent evidence | Status |
+| --- | --- | --- | --- |
+| QA-P4F-01 | S5-29 reads one `Gate G4 status:` marker and rejects a line-start coder-side `Gate G4: DECLARED`; the decision document is checked separately. | Mutant (b) fails S5-29 2/2; positive decision + record path passes 6/6. | **CLOSED** (see QA-P4F-06 observation) |
+| QA-P4F-02 | App identity is asserted inside the §6.4 table; plan is pinned by git blob `9941b6ba...` and LF SHA-256 `0ADF8954...` / 35,867 LF bytes. | Mutant (a) fails S5-29 2/2; CRLF checkout passes 6/6; LF-converted plan passes 6/6. | **CLOSED** |
+| QA-P4F-03 | Trust §6.2 now says the decoded 2 MiB PNG cap is enforced on import, not export. | Diff read against `buildJupyterOutputs`/`importJupyterOutputs`; wording now matches the code. | **CLOSED** |
+| QA-P4F-04 | Trust §6.4 and record §4.3 now say a non-acking v1 peer consumes the shared queue entry while the sender stays `Queued…`. | Diff read against protocol Addendum A (`queueAfterDelivery: []`, sender `Queued for NOTEPAD (not yet acknowledged)`). | **CLOSED** |
+| QA-P4F-05 | S5-28 asserts the exact `gemini_studio_*` key set, `showOpenFilePicker`/`showSaveFilePicker`/`AbortError`; S5-29 pins both peer SHA-256 values. | Mutant (c) fails S5-29 2/2; key-set/picker assertions read in the guard; runtime picker rows remain green. | **CLOSED** (S5-30 row coverage remains textual by design, as record §6.9 states) |
+
+### A.4 New non-blocking observation: QA-P4F-06 (Informational)
+
+QA-P4F-01's original false-pass is closed, but the remediation's decision-document regex introduces
+a false-failure edge and the record's prose wording is broader than the check:
+
+- **Negative decision misread.** The decision check is
+  `/Gate\s+G4[^\n]{0,20}DECLARED/i`. A temporary P4-F decision document containing the established
+  negative form `**Gate G4: NOT DECLARED.**` (the form the P4-E auditor used) makes the guard treat
+  the decision as affirmative; because record §6.8 correctly says `NOT DECLARED`, S5-29 fails
+  **2/2**. This is a false failure, not a false declaration, and the current no-decision state is
+  unaffected.
+- **"Any prose" wording.** Record §6.9 says S5-29 "rejects any `Gate G4: DECLARED` prose"; the check
+  rejects only a standalone exact line (`^\s*Gate G4:\s*DECLARED\s*$`). Appending
+  `Gate G4: DECLARED.` (period), or a bold/bullet variant, passes **6/6** because it is treated as
+  prose. The guard code comment says prose is not a declaration by design; the record wording should
+  say "standalone exact line" or the check should be broadened.
+- **Recommendation:** treat a decision as affirmative only when it contains the agreed affirmative
+  form and does not contain `NOT DECLARED` / `remains NOT DECLARED`; align record §6.9 with the
+  exact-line behaviour. This is non-blocking for the current truthful `NOT DECLARED` state and does
+  not reopen QA-P4F-01..05.
+
+### A.5 Amended verdict and attestation
+
+**P4-F QA/QC verdict (amended 2026-12-04): PASS.** QA-P4F-01..05 are **CLOSED** against `633a6e6`;
+the historical findings remain in section 7 for the record. QA-P4F-06 is a new non-blocking
+informational observation about a future negative auditor decision and the record's "any prose"
+wording. Gate G4 remains **NOT DECLARED**; only the independent auditor may declare it.
+
+Attestation:
+
+- All three rebuilt QA survivors now fail S5-29 2/2; the plan passes on both CRLF and LF forms; the
+  positive declaration path passes 6/6.
+- Static guards 6/6; full matrix 670/670; stability 30/30; rollback 2/2 after one environment-only
+  Firefox boot timeout; `--list` 670 tests in 18 files; inline 198,697 chars; spec parse and
+  `git diff --check` clean.
+- App blob/SHA-256/bytes and plan blob/LF SHA-256/bytes as stated above; every temporary mutant was
+  restored and the final tree is clean.
+- No prior QA/audit report was modified in the remediation commit; the only repository change from
+  this re-review is this addendum to the QA report.
