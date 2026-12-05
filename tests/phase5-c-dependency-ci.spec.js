@@ -158,8 +158,8 @@ for (const origin of ORIGINS) {
 
       // QA-P5C-02 / AUD-P5C-06: the only console noise is the blocked CodeMirror
       // resource. Require the console location URL to be a CodeMirror URL, or
-      // (when the browser reports no URL) the exact pinned CodeMirror tag URL in
-      // the message text. An injected generic app error fails.
+      // the exact pinned CodeMirror tag prefix in the message text. An injected
+      // generic app error fails.
       expect(pageErrors).toEqual([]);
       expect(failedRequests.some((url) => /codemirror/i.test(url))).toBe(true);
       const pinnedCodeMirrorTag = 'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/';
