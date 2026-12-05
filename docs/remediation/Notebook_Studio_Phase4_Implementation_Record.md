@@ -756,3 +756,98 @@ FINDINGS**.
 Post-remediation evidence (final identity above, `f14f598a…`): P4-E matrix **40/40**; control
 **20 failed / 20 passed** (unchanged classification); stability **200/200**; spec parse and
 `git diff --check` clean. The full 670-test package is re-run in §6.
+
+### 5.9 Auditor findings (AUD-P4E-01/02) — informational
+
+The independent auditor (`docs/audit/Notebook_Studio_Phase4E_Auditor_Decision.md`, `fea7359`) returned
+**P4-E PASS** with two informational findings; no behavior change is claimed for either.
+
+- **AUD-P4E-01 (native save + browser-persist failure) — NOTED:** a successful disk write whose
+  subsequent `saveState()` fails still ends with `Saved directly to disk: …`; the disk write is
+  truthful, and the browser-persist failure is logged (it may be overwritten by the success toast).
+  This is not a false file-save success. The fallback/download path already surfaces its own persist
+  failure honestly.
+- **AUD-P4E-02 (throw-branch coverage) — NOTED:** S5-23 forces the `URL.createObjectURL` throw; the
+  anchor-click/body-append throw branches and a synchronous clipboard throw are handled in code but
+  not directly pinned. The forced-create path plus the clipboard rejection path exercise the same
+  contract; this is coverage depth, not a defect.
+
+## 6. Batch P4-F — static guards, documentation and final package (all Phase 4)
+
+Status: **P4-F implemented (guards and docs); independent QA/QC and auditor decision pending.** The
+shipped app is unchanged from the P4-E final (blob `f14f598a…`); P4-F adds tests and documentation
+only. Gate G4 is not declared by the coder.
+
+### 6.1 Scope
+
+Plan §7 (all bullets), handoff §10 and §13: freeze the Phase 4 invariants in source/document guards,
+document the Phase 4 boundaries and limits, re-run the complete package, and hand the Gate G4 decision
+to the independent auditor. Rows S5-28…S5-30.
+
+### 6.2 Change register
+
+| Area | Change |
+| --- | --- |
+| `tests/phase4-f-static-guards.spec.js` | S5-28 source markers; S5-29 live app identity + protocol pins + trust-model §6 + unchanged plan + conditional Gate G4 status; S5-30 spec hygiene and row coverage. Origin-independent, no app open. |
+| `docs/security/Notebook_Studio_Trust_Model.md` | New §6 (Phase 4 document format, Jupyter limits, Markdown exactness/lossiness, Studio Bus v2 scope/ack/dedupe, failure-UX limits, non-guarantees). |
+| Record / cycle log | This section and one batch entry. |
+
+**No application change**: the app remains blob `f14f598a…` (P4-E QA remediation). No storage key,
+schema, renderer, export content or bus behavior changed in P4-F.
+
+### 6.3 Rows
+
+| Row | Assertion |
+| --- | --- |
+| S5-28 | The source contains the document-format constants/builder/validation, adaptive fence helpers, Jupyter 4.4 builder/importer/limits, the bus v2 constants/claim/ack/replay rules, the download/clipboard/save contracts, the documented storage keys, exactly one new key, one `new BroadcastChannel`, the v1-safe ack (no `targetApp`), and no app test hooks/skips. |
+| S5-29 | The record contains the computed live app blob/SHA-256/bytes/CRLF/lines, §6 and every S5 row; the protocol document pins both peers (commits, blobs, SHA-256) and the additive-v2 rule; the trust model has the Phase 4 section and markers; the plan's SHA-256 is the frozen constant; Gate G4 is consistent with the presence/absence of the auditor decision (not declared before, declared after). |
+| S5-30 | Every `tests/phase4-*.spec.js` is free of `.skip`, `.only`, `test.fixme` and `waitForTimeout`; every row S5-01…S5-30 is exercised. The guard scans itself with dynamically built literals. |
+
+### 6.4 Final package identity
+
+| | Blob (git) | SHA-256 | Bytes | CRLF pairs | Lines |
+| --- | --- | --- | ---: | ---: | ---: |
+| Shipped app (P4-E final, unchanged in P4-F) | `f14f598afc68fb8b9085663f5de7979bb2c2b7bc` | `7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145` | 241,891 | 6,047 | 6,048 |
+| Plan (frozen) | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` | `8A2B466EA9A6815511F3C72E391741650D66F9E28BB004AFD46B4E50351DB822` | 36,116 | — | — |
+
+Pinned peers: Markdown Studio `92b635c2aa6499687e573b5f67ba7809d3d10007` (blob
+`567402aac4d087dd1695309fd2a561c8d033de9d`), Notepad Studio
+`690cfc8e8e032fe78044da5fcdbe961baffde3c4` (blob `5c30b6328d46e3fad07f3e67b6a10c8c61c29d66`),
+with SHA-256 values in the protocol document.
+
+### 6.5 Evidence (P4-F final package)
+
+| Check | Result |
+| --- | --- |
+| Static guards (S5-28…30), Chromium + Firefox | **6/6 passed** (3 tests × 2 browsers) |
+| Full committed matrix | **670/670 passed** at `--workers=4` |
+| Stability (`--repeat-each=5`, P4-F) | **30/30 passed** |
+| Rollback compatibility | **2/2 passed** |
+| `npx playwright test --list` | **670 tests in 18 files** |
+| Inline syntax / spec parse / `git diff --check` | OK (inline script 198,697 chars) |
+
+### 6.6 Gate G4 map
+
+| Gate G4 clause | Evidence |
+| --- | --- |
+| Format fixture round trips preserve all documented fields | S5-02 (JSON/`.nb` exact), S5-11 (Jupyter source/language/id/executionCount/text-PNG), S5-16 (Markdown code text), S5-09 (metadata) |
+| Jupyter validation passes with documented polyglot limitations | S5-07 (vendored schema + negative fixtures), S5-09/S5-11 (no false Python equivalence; supported outputs only) |
+| Cross-studio messages delivered at most once per receiver across focus/broadcast/restart | S5-19 (two tabs/focus/replay), S5-20 (ack/queue/retry), S5-21 (restart/expiry/TTL), S5-22 (v1/v2 compatibility), protocol Addendum A (live peer probe) |
+| Fail/retry states accurate | S5-18 (no false delivered), S5-20 (retry), S5-23…S5-27 (download/clipboard/picker/format) |
+| Export fidelity and safe snapshots | S5-01/S5-05 (committed-only), S5-08 (outputs), S5-23c (HTML reopen) |
+| No regressions / frozen single file | full 670 matrix, P1/P2/P3 suites, rollback, S5-28 static guards |
+
+### 6.7 Residuals and limits
+
+- Static guards prove the presence/structure of the frozen markers, not runtime behavior; the runtime
+  rows S5-01…S5-27 cover behavior, and the guard is falsified by temporary copies during review.
+- The Gate G4 check is conditional so it stays valid before and after the auditor's declaration; only
+  the independent auditor declares G4.
+- The plan is pinned by SHA-256: any edit fails S5-29.
+- All earlier limits still apply: browser-level download blocking, best-effort same-origin bus claims,
+  real OS pickers/CDNs, real Pyodide/matplotlib/sql.js, WebKit, and no output persistence.
+
+### 6.8 Gate G4 status
+
+**Not declared by the coder.** The independent auditor decides P4-F and Gate G4 on independently
+reproduced evidence; only that decision may declare G4.

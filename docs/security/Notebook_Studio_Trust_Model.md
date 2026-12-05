@@ -200,3 +200,92 @@ WebKit and native OS pickers remain outside, as in Phase 2. Gate G3 was declared
 auditor (`7399ffe`) for the committed Chromium + Firefox (`file://` + loopback HTTP) matrix; the
 scope limits in that decision (no heap/GC proof, no CPU/memory cap, no synchronous-JS interruption,
 no Python/SQL cancellation or hard timeout, real runtimes and WebKit outside) apply.
+
+## 6. Phase 4 import/export and cross-studio boundaries (N05/N08/N09/N10/N12/N13/N17)
+
+This section records the Phase 4 boundaries and limits; §1–§5 remain the earlier baselines.
+
+### 6.1 Document format v1 (`.nb` / JSON)
+
+- The exported document adds `format: "notebook-studio"` and `formatVersion: 1`; the workspace
+  storage envelope keeps `schemaVersion: 1` and every storage key is unchanged.
+- Imports accept legacy documents (no `format`/`formatVersion`), reject an unknown format or version
+  atomically before any mutation, ignore unknown top-level fields, preserve a non-colliding notebook
+  id (collisions are repaired and logged), and keep cell ids unique.
+- Exports are a committed-only snapshot: source is synchronized from the editor; a running cell
+  exports `executionCount: null` and no output; the document carries no output fields. Exports never
+  write storage, and no output is persisted or restored on reload.
+
+### 6.2 Jupyter (nbformat 4.4)
+
+- Exports are validated offline against the vendored official nbformat 4.4 schema with a test-only
+  draft-04 subset validator (no runtime dependency). Markdown cells have no `outputs` or
+  `execution_count`; code cells always carry an outputs array.
+- Only committed `outputModel` blocks are exported: stdout/stderr streams, `text/plain`, tables as
+  TSV text, HTML/CSS previews as an explicit note, and plots as a strictly validated PNG (≤ 2 MiB
+  decoded). No raw preview HTML/CSS is emitted.
+- A polyglot notebook omits `language_info`/`kernelspec` and declares its languages explicitly; a
+  single Python/JavaScript notebook gets matching metadata. Language and cell identity ride in cell
+  metadata (nbformat 4.4 has no cell id).
+- Imports require nbformat 4 (3 or missing is rejected atomically), honor per-cell then notebook
+  language with repair notes, preserve cell ids, restore supported text/PNG into the transient output
+  model, and ignore HTML/Markdown/JSON MIME payloads, error outputs and invalid/oversized PNGs with a
+  repair note. Import never executes anything.
+
+### 6.3 Markdown
+
+- Fence length is `max(3, longest backtick run + 1)`; the info string is lowercased and restricted to
+  `[a-z0-9_+.-]` (empty → `text`); Markdown cells are emitted verbatim; code and Markdown text survive
+  byte-exactly between the structural newlines.
+- `.md` import remains lossy (other text becomes one Markdown cell): fences preserve code text and
+  language, not notebook/cell identity or metadata.
+- The editor normalizes CRLF to LF; exports snapshot the editor text. No CRLF-preservation claim is
+  made.
+
+### 6.4 Studio Bus v2
+
+- The channel `gemini_studio_bus`, the queue key `gemini_studio_transfer_queue_v1`, and the JSON-array
+  queue shape are unchanged, so released v1 peers interoperate. v2 adds `schemaVersion`,
+  `senderApp`, `contentLength`, `expiresAt` and `ackRequested`; unknown fields are ignored by v1.
+- Limits: 100,000 characters; 10-minute message TTL; 7-day processed/ack TTL; 3-second
+  acknowledgement timeout; 60 ms claim settle. The one new key is
+  `gemini_studio_bus_state_v2` (`{ processed, acks, claims }`), written lazily, never on boot.
+- Delivery is at most once per origin: a durable claim/settle and processed set; a processed id is
+  removed without inserting and is never re-acked (the delivery winner's ack is the only ack);
+  malformed queued entries are dropped once with a log. Recovery mode leaves a transfer queued
+  (no insert, ack or processed record) so a later retry delivers it.
+- Status is acknowledgement-gated: `Sending …` only until an ack, `Delivered to <TARGET>` only after a
+  live or durable ack, otherwise `Queued for <TARGET> (not yet acknowledged)`. A queue write or
+  broadcast is never a delivery claim. A v1 peer that never acks stays queued.
+- Scope is one origin/browser profile: cross-app delivery requires a shared origin (loopback HTTP);
+  `file://` documents are opaque origins in the tested Chromium, so cross-file delivery is not
+  guaranteed. The claim is a best-effort single-winner protocol over localStorage (no CAS), not a
+  distributed guarantee.
+
+### 6.5 Failure UX and export reopen safety
+
+- Downloads return `{ ok, error }`; success is reported only after the click was attempted, and a
+  forced URL/anchor failure surfaces `Export failed: …` or `Save failed: …` with one log entry. A
+  browser-level download that is silently blocked is not detectable and is an explicit limit.
+- Clipboard success is reported only on a resolved write; an absent API is "unavailable" and a
+  rejection is `Copy failed: …`, never an unhandled rejection. Per-cell and error-log copy share the
+  contract.
+- Picker cancel (open or save) is silent; a non-cancel open error falls back to the hidden input; a
+  non-cancel save error falls back to a download. If the fallback download also fails, the save
+  reports `Save failed: …` and the unsaved-to-file flag stays set.
+- Incompatible documents (unknown format/version, nbformat 3, binary/NUL, oversize, unreadable cell)
+  give one explicit error, one log entry, and no partial import.
+- HTML export is script-free by construction: source/title/language are escaped, HTML/CSS previews
+  are replaced by notes, Markdown output is sanitized, and plots only accept validated PNG data URLs.
+  The exported file is reopened in a real browser with zero scripts/iframes and hostile text kept as
+  text.
+
+### 6.6 Phase 4 non-guarantees
+
+- Silently blocked downloads; real OS picker/permission UX; real Pyodide/matplotlib/sql.js; WebKit and
+  cross-browser profiles; CDN-denied operation.
+- The bus is a same-origin integration surface and trusts the receiver's ack; it is not an
+  authenticated channel and does not provide distributed at-most-once delivery.
+- Markdown is lossy and does not preserve CRLF; Jupyter is text/PNG only with documented polyglot
+  limits.
+- No output is persisted or restored.
