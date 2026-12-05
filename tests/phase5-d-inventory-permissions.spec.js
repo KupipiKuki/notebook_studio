@@ -174,6 +174,10 @@ for (const origin of ORIGINS) {
         // needs a non-negative programmatic tab index.
         expect(row.tabIndex, row.sel).toBeGreaterThanOrEqual(0);
       }
+      // QA-P5D-03 closure: the installer's documented name source is
+      // aria-label, not merely the placeholder fallback.
+      expect(((await page.locator('#pkgInstallInput').getAttribute('aria-label')) || '').trim().length)
+        .toBeGreaterThan(0);
 
       // Tabs: role=tab names, roving tabindex, real named close buttons.
       await expect(page.locator('#tabsList')).toHaveAttribute('role', 'tablist');
@@ -316,6 +320,16 @@ for (const origin of ORIGINS) {
         .filter((m) => m.startsWith('#') && m.indexOf(' ') === -1 && m.indexOf('[') === -1)
         .map((m) => m.slice(1)));
       for (const id of staticIds) expect(documentedIds.has(id), id).toBe(true);
+      // QA-P5D-02 closure: a custom role=button control must also be documented.
+      const roleButtonIds = [];
+      for (const m of markup.matchAll(/<[a-z][^>]*>/gi)) {
+        const tagText = m[0];
+        if (!/role="button"/i.test(tagText)) continue;
+        const idMatch = /\bid="([A-Za-z0-9_-]+)"/i.exec(tagText);
+        if (idMatch) roleButtonIds.push(idMatch[1]);
+      }
+      expect(roleButtonIds.length).toBeGreaterThan(0);
+      for (const id of roleButtonIds) expect(documentedIds.has(id), id).toBe(true);
 
       // The documented table names every inventoried selector/id.
       const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
@@ -370,10 +384,12 @@ for (const origin of ORIGINS) {
       // No permission API outside the documented inventory is used.
       const app = fs.readFileSync(appPath, 'utf8');
       for (const forbidden of [
-        /new\s+Notification\b/i, /Notification\.requestPermission/i, /navigator\.permissions/i,
+        /new\s+(?:window\.)?Notification\b/i, /\bwindow\.Notification\b/i,
+        /Notification\.requestPermission/i, /navigator\.permissions/i,
         /requestPermission\s*\(/i, /navigator\.geolocation/i, /navigator\.mediaDevices/i,
         /getUserMedia/i, /getDisplayMedia/i, /navigator\.share\b/i, /navigator\.storage\.(persist|estimate)/i,
         /navigator\.(usb|serial|bluetooth|hid|wakeLock|credentials)\b/i,
+        /navigator\s*\[\s*['"](?:share|permissions|geolocation|mediaDevices|usb|serial|bluetooth|hid|wakeLock|credentials|clipboard|storage)\b/i,
         /showDirectoryPicker/i, /navigator\.clipboard\.read(Text)?\b/i,
       ]) {
         expect(app, String(forbidden)).not.toMatch(forbidden);

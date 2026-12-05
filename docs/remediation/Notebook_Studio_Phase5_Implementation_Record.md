@@ -485,3 +485,24 @@ Evidence on the unchanged app blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (S
 Firefox `fonts.gstatic.com` CORS console noise in Phase 5-A S6-07 and was not counted; rollback
 **2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**; spec parse and
 scoped `git diff --check` clean.
+
+### 4.8 P5-D QA closure hardening (QA-P5D-02/03/05 residuals)
+
+The QA closure addendum (`docs/audit/Notebook_Studio_Phase5D_QAQC.md`, commit `05a78a0`) returned
+**PASS WITH FINDINGS** with one open sub-item and two optional residuals; all three were closed:
+
+- S6-17 asserts `#pkgInstallInput` carries a non-empty `aria-label` (the documented name source), not
+  merely the placeholder fallback. A mutant that removes the attribute fails 4/4.
+- The reverse inventory also extracts static `role="button"` controls with an id and requires each to
+  be documented; an added `<div role="button" id="btnUndocumented2">` fails 4/4.
+- The permission guard rejects `new window.Notification` / `window.Notification` and bracket
+  `navigator['share'|'permissions'|…]` access; a `navigator['share']` + `new window.Notification`
+  mutant fails 4/4.
+
+Evidence after the closure hardening, on the unchanged app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-D matrix **12/12**; installer-label, role=button and bracket/window.Notification
+mutants each failed **4/4**; stability **60/60** (46.5 s); full matrix **750/750** at `--workers=2`
+(14.1 min); rollback **2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**;
+spec parse and scoped `git diff --check` clean.
