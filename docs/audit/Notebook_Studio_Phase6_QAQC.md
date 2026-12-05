@@ -351,3 +351,65 @@ documentation-precision and guard-depth observations only.
 Review artifact: this file only,
 `docs/audit/Notebook_Studio_Phase6_QAQC.md`. No app, test, plan, record, prior QA/audit or
 fixture file was modified by this review.
+
+---
+
+## Addendum (2026-12-05): QA-P6-01…05 closure on `8cd477d`
+
+**Remediation reviewed:** HEAD **`8cd477dff89c9ad7d1a8fdb8b070b139c9e7e6fe`** ("Phase 6 QA
+remediation: byte-exact rollback route, explicit blocked count, non-affirmative G6 guard"),
+parent **`4eff869ee021b69db962256fc34fe4be414d67e8`** (this report). Branch `wp/phase1`; the
+working tree was clean before and after every run. The commit touches four files
+(`Notebook_Studio_Final_Report.md`, `Notebook_Studio_Phase6_Checksums.sha256`,
+`Notebook_Studio_Phase6_Implementation_Record.md` §9 and `tests/phase6-final-package.spec.js`)
+and **does not change the shipped app**: blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes / 6,373
+CRLF / 6,374 lines. The plan, rollback fixture, app, handoff, evidence index and prior audit
+reports are unchanged.
+
+**Final Phase 6 QA/QC verdict after remediation: PASS.** All five findings are closed or
+accepted; no open or blocking finding remains. QA-P6-01, QA-P6-02 and QA-P6-04 are verified
+closed with independent evidence (including a temp-repo S7-08 mutant); QA-P6-03 and QA-P6-05
+are accepted and recorded as non-blocking limitations in record §9. The app is unchanged and no
+test was weakened.
+
+**Gate G6 remains NOT DECLARED.**
+
+### A.1 Finding status
+
+| Finding | Severity | Status | Closure evidence |
+| --- | --- | --- | --- |
+| QA-P6-01 — rollback checkout vs fixture bytes | Low | **CLOSED** | Report §8 now names the fixture copy as the byte-exact route: LF, 111,401 bytes, blob `d0dddc01…`, SHA-256 `259C0A7E…`. It describes `git checkout 8321e8c` as CRLF, 114,612 bytes, SHA-256 `7E50E310…`, behaviorally equivalent. Independently re-derived: fixture 111,401 bytes / 0 CRLF / `259C0A7E…`; simulated checkout 114,612 bytes / 3,211 CRLF / `7E50E310…`. |
+| QA-P6-02 — summary blocked count | Informational | **CLOSED** | Report §5 now says “Row-level counts: fixed 20, disproved 0, standalone deferred 0, failed 0, blocked 0, not run 0”, alongside the N16 blocked sub-check. |
+| QA-P6-03 — nested deferrals inside `fixed` | Informational | **ACCEPTED (recorded)** | Record §9 records N13/N15 approved deferrals inside a `fixed` row; they are not standalone tokens. Non-blocking. |
+| QA-P6-04 — non-affirmative G6 decision branch | Informational | **CLOSED** | Spec S7-08’s else branch now requires `Gate G6 status: NOT DECLARED` when a decision file exists but is non-affirmative. Full temp-repo copy under `%TEMP%`: non-affirmative decision + record `NOT DECLARED` → **18/18 pass**; non-affirmative decision + record `DECLARED` → S7-08 **2/2 fail**; affirmative decision + record `DECLARED` → S7-08 **2/2 pass**. The temp clone and node_modules junction were removed. |
+| QA-P6-05 — static resolvability guards | Informational | **ACCEPTED (recorded)** | Record §9 records that S7-02/S7-03/S7-05 are static guards and the behavioral evidence remains the full matrix. Non-blocking. |
+
+### A.2 Independently reproduced evidence
+
+| Command / check | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK** (`inline script 1: OK (208160 chars)`, exit 0) |
+| `npx playwright test tests/phase6-final-package.spec.js --reporter=list` | **18/18 passed** (1.9 s) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (6.4 s) |
+| `npx playwright test --list` | **776 tests in 24 files** |
+| `NB_APP_PATH=<G4 control> npx playwright test tests/phase5-e-static-guards.spec.js --reporter=list` | **4 failed / 4 passed** (718 ms): S6-21/S6-22 failed 2/2; S6-23/S6-24 passed 2/2 |
+| `npx playwright test --workers=2 --reporter=list` | **776/776 passed** (12.7 min), including rollback 2/2 and the Phase 6 guard |
+| `git diff --check` | **clean** (exit 0) |
+| `Notebook_Studio_Phase6_Checksums.sha256` | **9/9 verify** (0 mismatches, 0 missing) |
+| App identity | blob `84342be…` / SHA-256 `7220600B…` / 256,613 bytes / 6,373 CRLF / 6,374 lines |
+| `git diff 2465af0..HEAD` confinement | Phase 6 additions (including this QA report), the cycle log and `.gitattributes`; no app diff, no plan, no prior-phase record, no prior QA/audit and no fixture change |
+
+No timeout, CDN-noise or environment-blocked result was counted as a pass.
+
+### A.3 Attestation
+
+- The remediation commit `8cd477d` changes only the Phase 6 final report, checksums, record §9
+  and the S7-08 guard; the app, plan, rollback fixture and prior records/reports are unchanged.
+- The S7-08 mutant ran in a full temp repo copy under `%TEMP%` (with a junctioned
+  `node_modules`), never the repository; the junction and temp copy were removed.
+- No test was weakened, skipped, deleted or relaxed; the only test change is the added
+  non-affirmative `else` assertion.
+- This review adds only this addendum; the working tree was clean before it.
+- **Gate G6 is not declared by this report.** Only the independent auditor may declare Gate G6.
