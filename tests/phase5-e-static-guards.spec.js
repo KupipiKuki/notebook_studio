@@ -206,8 +206,9 @@ test.describe('phase5-e-static-guards', () => {
       expect(decisionText).toMatch(/auditor/i);
       expect(decisionText).toMatch(/decision/i);
       const affirmative = /\bGate\s+G5\s*(?::|\bis)\s*DECLARED\b/i.test(decisionText);
-      const negative = /\bGate\s+G5\s*(?::|\bis)\s*NOT\s+DECLARED\b/i.test(decisionText);
-      declared = affirmative && !negative;
+      // A decision may mention a historical "NOT DECLARED" alongside the final
+      // declaration; only an affirmative declaration is treated as authoritative.
+      declared = affirmative;
     }
     if (declared) {
       expect(status[1]).toBe('DECLARED');
@@ -284,8 +285,9 @@ test.describe('phase5-e-static-guards', () => {
       expect(lower, marker).toContain(marker);
     }
     expect(evidence).not.toMatch(/pending/i);
-    // QA-P5E-04: the recorded final values are pinned, not only the labels.
-    for (const value of ['758/758', '40/40', '2/2', '208,160']) {
+    // QA-P5E-04: the recorded final values are pinned, not only the labels; the
+    // rollback marker is unique so removing one value cannot be masked.
+    for (const value of ['758/758 passed', '40/40 passed', 'Rollback: **2/2 passed**', '208,160']) {
       expect(evidence, value).toContain(value);
     }
     // Byte-exact control identities are recorded.

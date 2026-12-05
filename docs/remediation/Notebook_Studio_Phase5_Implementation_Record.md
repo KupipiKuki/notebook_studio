@@ -583,7 +583,7 @@ the shipped app is unchanged.
 
 ### 5.5 Final package evidence
 
-- Full matrix: **758/758 passed** at `--workers=2` (12.7 min), including rollback **2/2**.
+- Full matrix: **758/758 passed** at `--workers=2` (13.1 min), including rollback **2/2**.
 - Stability (`--repeat-each=5`, P5-E spec): **40/40 passed**.
 - Rollback: **2/2 passed**; `--list`: **758 tests in 23 files**.
 - Inline syntax: **OK (208,160 chars)**; spec parse and scoped `git diff --check`: clean.
@@ -611,6 +611,9 @@ Only the independent P5-E auditor may declare Gate G5; the coder and QA do not. 
 
 - The guards are static/source and documentation assertions; runtime behavior remains covered by the
   P5-A…P5-D specs on Chromium + Firefox (`file://` + loopback HTTP).
+- S6-23 row coverage is substring presence over spec text and its skip/sleep scan is literal (not
+  AST-aware); a docs mutant of §5.4/§5.5 is not exercised without tracked-doc writes — the
+  app-identity half is exercised by `EXPECTED_APP` and the G4 control.
 - Scope remains the committed browser/origin matrix; WebKit, real OS pickers, real
   Pyodide/matplotlib/sql.js and true CDN-denied operation stay outside it.
 - No accessibility-conformance claim, no offline claim, no SRI/CSP adoption and no Mermaid/MathJax
@@ -645,3 +648,23 @@ Evidence after the QA remediation, on the unchanged app blob
 2/2; S6-23/24 green); stability **40/40** (5.2 s); full matrix **758/758** at `--workers=2`
 (12.7 min); rollback **2/2**; `--list` **758 tests in 23 files**; inline syntax **OK (208,160 chars)**;
 spec parse and scoped `git diff --check` clean.
+
+### 5.10 P5-E QA closure polish (QA-P5E-04 residual / G5 phrase)
+
+The QA closure addendum (`docs/audit/Notebook_Studio_Phase5E_QAQC.md`, commit `f8ae500`) returned
+**PASS WITH FINDINGS** with no blockers. The final polish:
+
+- S6-24 now pins the unique `Rollback: **2/2 passed**` marker plus `758/758 passed`, `40/40 passed`
+  and `208,160`; removing the rollback value can no longer be masked by the G4-control `2/2` text.
+- S6-22 treats any affirmative `Gate G5: DECLARED` / `Gate G5 is DECLARED` as authoritative even if
+  the same decision mentions a historical `NOT DECLARED`, so the auditor's final decision cannot be
+  vetoed by its own history. Non-affirmative decisions still leave the record `NOT DECLARED`.
+- Record §5.7 records the QA-P5E-05/06 residuals (substring row coverage; literal skip/sleep scan;
+  docs mutants need tracked-doc writes).
+
+Evidence after the closure polish, on the unchanged app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-E matrix **8/8**; G4 negative control **4 failed / 4 passed**; stability **40/40**
+(4.7 s); full matrix **758/758** at `--workers=2` (13.1 min); rollback **2/2**; `--list` **758 tests
+in 23 files**; inline syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.
