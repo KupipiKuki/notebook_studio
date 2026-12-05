@@ -309,3 +309,92 @@ The shipped added behavior (source-order guard, zero-write storage instrumentati
 - No app, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant was removed; the working tree is clean.
 - I did not weaken, skip, delete or relax any test. The only repository change from this review is this addendum.
 - Gate G5 is **NOT DECLARED** by this report.
+
+---
+
+## Addendum (2026-12-05): AUD-P5C-01..06 closure on `dca9d55`
+
+**Remediation reviewed:** HEAD **`dca9d554180ea0915290155504c9d84002f74400`** ("P5-C auditor remediation: guard-depth proofs, exact order, offline negative and documented partial failure"), parent `55a7d55` (the P5-C auditor decision), on top of the prior QA closure `a3cfe95`. Branch `wp/phase1`; the working tree was clean before and after every run. The coder commit touches only `tests/phase5-c-dependency-ci.spec.js`, the implementation record (new §3.8 and the §3.6 core-only note), the trust model §7.4 and the cycle log. **The app is unchanged**: blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, **256,613 bytes / 6,373 CRLF / 6,374 lines**, matching record §1.4/§3.7. The workflow, plan, rollback fixture and prior audit/QA reports were not modified.
+
+**Final verdict: PASS.** All six auditor findings are **CLOSED** on `dca9d55`: AUD-P5C-01 by the required documentation (the core-only third-party page errors are a disclosed, accepted limitation), AUD-P5C-02..06 by strengthened tests that catch the specified mutants. The narrow residuals in A.5 are documented limitations, not current P5-C defects. **Gate G5 remains NOT DECLARED.**
+
+### A.1 Finding status
+
+| Finding | Status | Independent closure evidence |
+| --- | --- | --- |
+| **AUD-P5C-01** | **CLOSED (documented)** | Record §3.6 and trust §7.4 now state that a core-only CodeMirror failure still shows the panel, inerts the background and leaves storage untouched, while mode/addon scripts throw `CodeMirror is not defined` before the inline guard. S6-15 deliberately keeps the whole-set abort (`**/codemirror/**`, spec line 76). Independent core-only probe (block only `**/codemirror.min.js`): **11 page errors** in both Chromium and Firefox, all `CodeMirror is not defined`; panel focused, **8/8** non-panel/non-script siblings inert+aria-hidden, **0** storage writes, key set exactly `['np_notebook_state']`, seeded value unchanged. The docs are truthful. |
+| **AUD-P5C-02** | **CLOSED** | S6-15 now records `setItem`, `removeItem` and `clear` and asserts zero recorded operations (spec lines 80-103, 149-155). The static proof requires only comments/whitespace between `'use strict';` and the guard and requires the guard before the first `localStorage` token (lines 52-73). Temp `removeItem` before the guard: **4/4 failed**; temp `clear` before the guard: **4/4 failed**; temp `removeItem` inside the guard: **4/4 failed** with `remove:np_theme`; temp named-property write+delete before the guard: **4/4 failed** at source order. The named-property write+delete **inside** the guard after the check passes **4/4** — documented residual A.5. |
+| **AUD-P5C-03** | **CLOSED** | S6-15 now requires `inertSiblings === totalSiblings` for every non-panel/non-script body child and both `inert` and `aria-hidden="true"` (lines 123-140). Temp app inerting only the `app-header`: **4/4 failed** with 2 inert of 8 siblings. Shipped app passes 8/8. |
+| **AUD-P5C-04** | **CLOSED** | S6-15 asserts the panel text does not match `/\boffline\b/i` (lines 115-116). Temp panel copy "Works fully offline.": **4/4 failed**. The shipped panel has no offline claim. |
+| **AUD-P5C-05** | **CLOSED** | S6-16 compares the unsorted exact 19-URL tag order (line 226) and uses the quote/space-tolerant SRI regex `\sintegrity\s*=\s*['"]sha(256|384|512)-/i` (line 258). Temp app reordering the core and Python-mode tags: **2/2 failed** at tag-order equality. Temp app adding `integrity='sha256-AAAA'`: **2/2 failed** at the SRI regex. |
+| **AUD-P5C-06** | **CLOSED** | S6-15 now requires each console error to have a CodeMirror location URL or the pinned CodeMirror prefix in the message text (lines 160-169); `pageErrors` remain separately unfiltered. Temp generic error after the guard: **4/4 failed** at the correlation check; temp self-labelled `codemirror app error` after the guard: **4/4 failed** at the same check. The original textual residual is closed for these mutants; the text branch is a prefix, see A.5. |
+
+No test was weakened, skipped, deleted or relaxed. The spec still has no `.skip`/`.only`/`fixme` and no fixed sleep; its only timeout is the operational `test.setTimeout(120000)`.
+
+### A.2 Independently reproduced evidence
+
+Environment: Windows host, Node `v24.20.0`, Playwright `1.65.1`, Chromium + Firefox, `file://` + loopback HTTP. No auditor or other suite ran concurrently. No timeout or CDN-noise result was counted as a pass.
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: inline script 208,160 chars** (matches the record) |
+| `npx playwright test tests/phase5-c-dependency-ci.spec.js --reporter=list` | **8/8 passed** (5.5 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (961 ms) |
+| Prior-batch control via `NB_APP_PATH` (hash-verified `AE964E5C...`, 254,087 bytes) | **6 failed / 2 passed** (3.2 s): S6-15 4/4 failed at source order, S6-16 2/2 failed, S6-19 2/2 passed; no timeouts |
+| Stability `--repeat-each=5 --workers=4` | **40/40 passed** (25.8 s) |
+| Full `npx playwright test --workers=2` first pass | **737/738 passed** (14.5 min); one non-P5-C failure, see below |
+| Failed test rerun (`phase2b-js-isolation` S3-06) | **4/4 passed** (5.9 s) |
+| Full clean rerun `--workers=2` | **738/738 passed** (13.9 min), including rollback 2/2 |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (6.4 s) |
+| `npx playwright test --list` | **738 tests in 21 files** |
+| `node --check tests/phase5-c-dependency-ci.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | **256,613 bytes / `7220600B...` / 6,373 CRLF / 6,374 lines**; blob `84342be...` |
+
+**Non-P5-C first-pass failure.** The first full pass failed one Phase 2 test, `tests/phase2b-js-isolation.spec.js:497` S3-06 `@file`, at `expect(cellOutput).toContain('Out: undefined,undefined')`; it received `Out: 1,true`. This is an assertion in a Phase 2 JS-isolation row, not a P5-C row and not a timeout. The exact S3-06 test reran **4/4** and the clean full rerun was **738/738**. The first pass is not counted as a pass; the clean rerun is the reported full-matrix result. The failure is consistent with a test-isolation/order flake under parallel load, not a P5-C behavior change (the app is unchanged from the audited `84342be...` bytes).
+
+### A.3 Independent mutant and probe results
+
+All mutants were applied to copies under `%TEMP%\opencode\`; no tracked file was edited. App mutants used `NB_APP_PATH`; the core-only probe used a temporary project with the current app and helpers. All temp files/directories were removed afterwards.
+
+| # | Temporary mutation/probe | Target | Observed | Status |
+| --- | --- | --- | --- | --- |
+| a | `localStorage.removeItem(...)` before the guard | S6-15 | **4/4 failed** (guard before first `localStorage` token) | AUD-P5C-02 CLOSED |
+| b | `localStorage.clear()` before the guard | S6-15 | **4/4 failed** (guard before first `localStorage` token) | AUD-P5C-02 CLOSED |
+| c | `localStorage.removeItem('np_theme')` inside the guard | S6-15 | **4/4 failed** (`remove:np_theme` recorded) | AUD-P5C-02 CLOSED |
+| d | Named-property write+delete before the guard | S6-15 | **4/4 failed** at source order | AUD-P5C-02 CLOSED |
+| e | Named-property write+delete inside the guard, after the check | S6-15 | **4/4 passed** | **documented residual A.5** |
+| f | Inert only the `app-header` | S6-15 | **4/4 failed** (2 inert / 8 siblings) | AUD-P5C-03 CLOSED |
+| g | Add "Works fully offline." to the panel | S6-15 | **4/4 failed** at the offline negative | AUD-P5C-04 CLOSED |
+| h | Reorder the core and Python-mode script tags | S6-16 | **2/2 failed** at tag-order equality | AUD-P5C-05 CLOSED |
+| i | Add `integrity='sha256-AAAA'` to the core script | S6-16 | **2/2 failed** at the SRI regex | AUD-P5C-05 CLOSED |
+| j | Inject generic `console.error('Failed to load resource: injected app error')` after the guard | S6-15 | **4/4 failed** at console correlation | AUD-P5C-06 CLOSED |
+| k | Inject `console.error('... codemirror app error')` after the guard | S6-15 | **4/4 failed** at console correlation | AUD-P5C-06 CLOSED |
+| l | Core-only probe: abort only `**/codemirror.min.js` | S6-15 scenario | Panel visible/focused; 8/8 inert; 0 storage writes; key/state unchanged; **11 `CodeMirror is not defined` page errors** in both browsers | AUD-P5C-01 documented |
+
+The required mutants for AUD-P5C-02..06 are caught. The one survivor (named-property write+delete inside the guard) is exactly the residual anticipated by the task and is recorded in A.5. The core-only page-error behavior is documented and accepted; it is not a current app-storage or panel defect.
+
+### A.4 Documentation truthfulness
+
+- Record §3.6 now records the partial core-only failure: panel shows, background inert, storage untouched, mode/addon scripts throw `CodeMirror is not defined` before the inline guard, and S6-15 intentionally aborts the whole set. The independent probe matches this description (11 page errors in both browsers; panel/storage/inert contract intact).
+- Trust §7.4 adds the same limitation and calls the mode-script errors "third-party script noise, not an app error." The panel copy itself remains truthful and makes no offline claim.
+- Record §3.8 and the cycle log describe the strengthened tests without claiming that the core-only page errors are eliminated. The app blob/SHA/bytes/CRLF/lines are unchanged and match both §1.4 and §3.7.
+- The S6-15 whole-set abort is retained at spec line 76. No test was changed to hide the partial failure.
+
+### A.5 Residual limitations
+
+- **Named-property storage writes inside the guard are not intercepted.** The test wraps `Storage.prototype.setItem/removeItem/clear` and proves no statement occurs before the guard; a named-property write+delete *inside* the guard after the check restores the final state and passes **4/4**. This is the residual the task anticipated. A strict no-write proof for that shape would need an instrumented `localStorage` proxy or a storage-access CSP, not a method wrapper.
+- **Core-only CDN failure still produces 11 third-party page errors.** The app's panel/storage/inert behavior is correct, but mode/addon scripts execute against an undefined global before the inline guard. This is documented in record §3.6/trust §7.4 and is accepted for P5-C; P5-E should not lose it if it treats the handoff's "no page error" literally.
+- **Console text correlation uses a pinned prefix, not a full exact tag URL.** The generic and self-labelled `codemirror` mutants are caught 4/4, but an app error whose text contains `https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/` would pass the text branch. The location-URL branch is stronger when the browser reports the failed URL.
+- **Offline negative is literal `offline`.** `/\boffline\b/i` catches "offline"/"Works fully offline." but not "off-line", "without network" or "no internet". The current panel makes no such claim.
+- **S6-16 retains a prefix allowlist.** The exact 19-tag order and single-quoted SRI shape are now pinned; a new URL under an allowed prefix would still pass the allowlist. This is the auditor's informational note, retained deliberately.
+- **Route-abort double, CI and browser scope remain unchanged.** True network denial, live GitHub Actions, WebKit, real Pyodide/matplotlib/sql.js and real OS pickers remain outside the matrix. CI is environment-blocked, not passed.
+
+### A.6 Final attestation
+
+- All six AUD-P5C findings are **CLOSED** (AUD-P5C-01 documented; AUD-P5C-02..06 by the specified mutants). Final P5-C verdict is **PASS**.
+- App blob `84342be...`, SHA-256 `7220600B...`, 256,613 bytes / 6,373 CRLF / 6,374 lines; the remediation commit changes tests/docs only.
+- P5-C **8/8**, Phase 4 static guards **6/6**, prior-batch control **6 failed / 2 passed**, stability **40/40**, clean full rerun **738/738** at `--workers=2`, rollback **2/2**, `--list` **738 tests in 21 files**, inline syntax **208,160 chars**, spec parse and `git diff --check` clean. The first full pass was **737/738** with one non-P5-C Phase 2 assertion failure; the affected test reran 4/4 and the clean rerun was 738/738. No timeout or noise was counted as a pass.
+- No app, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant/probe was removed; the working tree is clean.
+- I did not weaken, skip, delete or relax any test. The only repository change from this review is this addendum.
+- Gate G5 is **NOT DECLARED** by this report.
