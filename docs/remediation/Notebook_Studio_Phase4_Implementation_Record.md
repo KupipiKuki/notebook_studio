@@ -774,9 +774,10 @@ The independent auditor (`docs/audit/Notebook_Studio_Phase4E_Auditor_Decision.md
 
 ## 6. Batch P4-F — static guards, documentation and final package (all Phase 4)
 
-Status: **P4-F implemented (guards and docs); independent QA/QC and auditor decision pending.** The
-shipped app is unchanged from the P4-E final (blob `f14f598a…`); P4-F adds tests and documentation
-only. Gate G4 is not declared by the coder.
+Status: **P4-F approved (PASS); Gate G4 DECLARED by the independent auditor** in
+`docs/audit/Notebook_Studio_Phase4F_Auditor_Decision.md` (`3527595`). The shipped app is unchanged
+from the P4-E final (blob `f14f598a…`); P4-F adds tests and documentation only. The coder does not
+declare G4; the auditor did.
 
 ### 6.1 Scope
 
@@ -826,6 +827,11 @@ with SHA-256 values in the protocol document.
 | `npx playwright test --list` | **670 tests in 18 files** |
 | Inline syntax / spec parse / `git diff --check` | OK (inline script 198,697 chars) |
 
+Post-declaration alignment evidence (app unchanged): static guards **6/6** on the declared path;
+full matrix **670/670** at `--workers=4` on the clean rerun (a first attempt was 662/670 with eight
+Firefox 60 s CodeMirror boot timeouts; no assertion executed); stability **30/30**; rollback **2/2**;
+`--list` **670 in 18 files**; inline **198,697**; spec parse and diff check clean.
+
 ### 6.6 Gate G4 map
 
 | Gate G4 clause | Evidence |
@@ -849,11 +855,22 @@ with SHA-256 values in the protocol document.
 
 ### 6.8 Gate G4 status
 
-Gate G4 status: NOT DECLARED (coder; the independent auditor decides).
+Gate G4 status: DECLARED.
 
-The independent auditor decides P4-F and Gate G4 on independently reproduced evidence; only that
-decision may declare G4. After the decision, this line becomes `Gate G4 status: DECLARED` and S5-29
-accepts it only when the auditor decision document also declares it.
+The independent auditor declared Gate G4 in
+`docs/audit/Notebook_Studio_Phase4F_Auditor_Decision.md` (`3527595`) for the exact scope below; the
+coder aligned this marker after the decision (AUD-P4F-03). S5-29 accepts it only because the decision
+document also declares it.
+
+**Declared scope:** Chromium + Firefox on `file://` and loopback HTTP; all committed rows S5-01…S5-30;
+the 670-test final matrix and final static guards; the pre-batch controls; stability, rollback, the
+pinned peer comparison and the live v1-peer probe.
+
+**Carried limitations:** same-origin best-effort Studio Bus (no CAS/distributed guarantee); v1 peers
+never ack and leave the sender `Queued…`; silently blocked browser downloads are undetectable; real OS
+pickers/Pyodide/matplotlib/sql.js, WebKit and cross-browser profiles are out of scope; Markdown is
+lossy and CRLF is normalized by the editor; Jupyter preserves text/PNG only with the import-side 2 MiB
+cap; no output persistence; P4-C/P4-E informational residuals and the P4-F guard-depth notes remain.
 
 ### 6.9 QA remediation (QA-P4F-01..05)
 

@@ -290,3 +290,10 @@ This section records the Phase 4 boundaries and limits; §1–§5 remain the ear
 - Markdown is lossy and does not preserve CRLF; Jupyter is text/PNG only with documented polyglot
   limits.
 - No output is persisted or restored.
+
+### 6.7 Gate G4 declaration
+
+Gate G4 was declared by the independent auditor (`docs/audit/Notebook_Studio_Phase4F_Auditor_Decision.md`,
+commit `3527595`) for the committed Chromium + Firefox (`file://` + loopback HTTP) matrix, all rows
+S5-01…S5-30, the 670-test final package and its controls, with the scope limits in that decision and
+§6.6. The auditor, not the coder, declares the gate.
