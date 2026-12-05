@@ -360,3 +360,75 @@ The full-matrix run passed cleanly at `--workers=2`; no timeout or `fonts.gstati
 ---
 
 *Final closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
+
+---
+
+## Addendum (2026-12-05): AUD-P5D-01..04 auditor-remediation closure on `c1c276e`
+
+**Remediation reviewed:** HEAD **`c1c276ec4bc7a821cf5a6eee224289a7bc15514d`** ("P5-D auditor remediation: dynamic tab stops, interactive-role inventory and bracket guard"), parent **`639cc06956f784feccec1b43321bebeb4723ab38`** (the independent auditor decision), base `f233590` (this report's final closure addendum). Branch `wp/phase1`; the working tree was clean before and after every run. The commit touches four files (`tests/phase5-d-inventory-permissions.spec.js`, trust model §8.1, implementation record §4.3/§4.4/§4.9, cycle log) and **does not change the shipped app**: `git diff 639cc06..c1c276e -- scripts/notebook-studio.html` is empty; blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes, 6,373 CRLF, 6,374 lines.
+
+**Final P5-D verdict after auditor remediation: PASS WITH FINDINGS.** The four required auditor mutants are caught 4/4, and AUD-P5D-01, AUD-P5D-03 and AUD-P5D-04 are CLOSED for the specified scope. **AUD-P5D-02 is PARTIALLY CLOSED:** explicit interactive roles are now inventoried, but a plain `<a id=...>` with an implicit `link` role is still not extracted (the auditor's own `<a id=…>` example); an `<a id>` mutant passes 4/4. Non-blocking residuals remain for `.tab-close` tab index and computed `window[k]` access. No current app defect; the app is unchanged.
+
+**Gate G5 remains NOT DECLARED.**
+
+### A.1 AUD finding status
+
+| Finding | Severity | Status | Closure evidence |
+| --- | --- | --- | --- |
+| AUD-P5D-01 - dynamic Tab stops | Low | **CLOSED** | S6-17 now asserts `tabIndex >= 0` on cell actions, export menu items, drawer buttons and error-row buttons; an export item `tabindex="-1"` → **4/4 failed**. The trust/record wording is scoped to controls in the Tab order and names roving tabs/listbox options as exceptions. Residual (non-blocking): `.tab-close` is name/focus checked but not tabIndex-asserted; a tab-close `tabindex="-1"` passes 4/4. |
+| AUD-P5D-02 - reverse inventory scope | Low | **PARTIALLY CLOSED** | The inventory now covers explicit interactive roles (`button`, `menuitem`, `tab`, `option`, `combobox`, `textbox`, `checkbox`, `radio`, `switch`, `link`) and documents the four export item ids; an added `<div role="menuitem" id="menuUndocumented">` → **4/4 failed**. **Open sub-item:** a plain `<a id="linkUndocumented" href="#">` has an implicit `link` role and no explicit `role` attribute, so neither the four-tag extraction nor the explicit-role scan catches it; it passes **4/4**. The auditor's evidence explicitly named `<a id=…>`. |
+| AUD-P5D-03 - unasserted inventory items | Informational | **CLOSED** | S6-17 asserts `#tabsList` `aria-label="Notebooks"` and `#statusErrorText` `role=status`/`aria-live="polite"`; `#statusErrorText` is in §8.1 and the inventory. Removing the tablist label → **4/4 failed**. |
+| AUD-P5D-04 - window/bracket access | Informational | **CLOSED** | S6-18 rejects any bracket `navigator[...]` access and literal bracket `window['Notification']`; the harmless `void window['Notification']; void navigator['share'];` mutant → **4/4 failed** without a call or boot timeout. Residual (non-blocking): computed `window[k]`/`globalThis[...]`/optional-chaining shapes are not matched; a `window[k]` probe passes 4/4. |
+
+The original QA-P5D-01..07 findings remain CLOSED. The auditor's four findings are closed except the implicit-link sub-item of AUD-P5D-02.
+
+### A.2 Independently reproduced evidence
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: 208,160 chars** |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (13.2 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (670 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.3 s) |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --repeat-each=5 --workers=4` | **60/60 passed** (42.0 s) |
+| `npx playwright test --workers=2` (full matrix) | **750/750 passed** (14.2 min), including rollback 2/2 |
+| `npx playwright test --list` | **750 tests in 22 files** |
+| `node --check tests/phase5-d-inventory-permissions.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | blob `84342be6...` / SHA-256 `7220600B...` / 256,613 bytes / 6,373 CRLF / 6,374 lines (unchanged) |
+| Working tree | clean before this addendum |
+
+The full-matrix run passed cleanly at `--workers=2`; no timeout or `fonts.gstatic.com` CORS noise occurred. The 14.2-minute duration versus the coder's 14.8 minutes is normal variance; the pass count is exact.
+
+### A.3 Auditor-remediation mutants (temp copies, `NB_APP_PATH`, removed after use)
+
+| Mutation | Row | Observed |
+| --- | --- | --- |
+| `#exportHtml` `tabindex="0"` → `"-1"` | S6-17 | **4/4 failed** (dynamic export item `tabIndex >= 0`) |
+| Added static `<div role="menuitem" id="menuUndocumented">` | S6-17 | **4/4 failed** (interactive-role id must be documented) |
+| Removed `#tabsList` `aria-label="Notebooks"` | S6-17 | **4/4 failed** (`toHaveAttribute` aria-label) |
+| Harmless `void window['Notification']; void navigator['share'];` | S6-18 | **4/4 failed** (`not.toMatch` forbidden bracket pattern; no call, no boot timeout) |
+| Added static `<a id="linkUndocumented" href="#">` | S6-17 | **4/4 passed** — **SURVIVOR** (AUD-P5D-02 implicit-link sub-item) |
+| `.tab-close` template `tabindex="-1"` | S6-17 | **4/4 passed** — residual (AUD-P5D-01 tab-close Tab stop) |
+| Computed `const k='Notification'; window[k]` (no call) | S6-18 | **4/4 passed** — residual (AUD-P5D-04 computed window key) |
+
+### A.4 Residual limitations
+
+- **AUD-P5D-02 implicit interactive tags (open; the reason for PASS WITH FINDINGS).** The reverse inventory combines static `button/input/select/textarea` ids with explicit interactive `role="..."` ids. A plain `<a id=...>` (implicit link role) or similar implicit interactive tag is not extracted; the auditor's `<a id=…>` example still passes 4/4. The current app has no static anchor control.
+- **AUD-P5D-01 `.tab-close` Tab stop.** The four listed dynamic groups are now tab-stop checked; `.tab-close` is checked for tag/name/focus but not `tabIndex`. A `tabindex="-1"` on a tab-close passes 4/4. The doc treats tab close as a button with Tab/Enter, so this is a document/coverage residual.
+- **AUD-P5D-04 computed window key.** The guard rejects any bracket `navigator[...]` and literal bracket `window['Notification']`, but not computed `window[k]`, `globalThis[...]` or optional-chaining forms. The auditor's literal `window['Notification']` and computed `navigator[k]` shapes are caught.
+- **Scope unchanged.** Chromium + Firefox on `file://` and loopback HTTP; no real OS permission prompts, AT/screen-reader audit, WebKit or true CDN-denied operation. The Mermaid decision remains “not implemented / separate approval.”
+
+### A.5 Final attestation
+
+- App unchanged at blob `84342be6...`, SHA-256 `7220600B...`, 256,613 bytes, 6,373 CRLF, 6,374 lines; no app diff from `639cc06` or `f233590`.
+- P5-D **12/12**; Phase 4F **6/6**; rollback **2/2**; stability **60/60**; full matrix **750/750** at `--workers=2` (14.2 min); `--list` **750 tests in 22 files**; inline **208,160 chars**; spec parse and `git diff --check` clean.
+- The four required auditor mutants fail 4/4 at the intended assertion; the surviving probes are reported above, not counted as passes.
+- AUD-P5D-01, AUD-P5D-03 and AUD-P5D-04 are CLOSED; AUD-P5D-02 is PARTIALLY CLOSED for the implicit-link sub-item. The original QA-P5D-01..07 findings remain CLOSED.
+- No application, test, workflow, plan, record, trust model or prior audit file was modified by this review; only this addendum is added to the QA report. The working tree is clean after the temp files are removed.
+- I did not weaken, skip, delete or relax any test.
+- Gate G5 is not declared by this report.
+
+---
+
+*Auditor-remediation closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
