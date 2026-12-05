@@ -61,6 +61,7 @@ document/export formats.
 | P5-A QA-remediation candidate | `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` | `DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46` | 253,837 | 6,298 | 6,299 |
 | P5-A auditor-remediation candidate | `5ad13720832330c68b487f99c0192e77b4364bdf` | `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` | 254,087 | 6,304 | 6,305 |
 | P5-C candidate (P5-B final + boot guard) | `d8e470fc4bd991e7580ad548064453dd07afc0ba` | `4EAD4CFBFD7CD81CF9C201A67B06AF7778EE74DC764A91C117CC2A16ED61AF47` | 255,907 | 6,355 | 6,356 |
+| P5-C QA-remediation candidate (focus/inert panel) | `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` | `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C` | 256,613 | 6,373 | 6,374 |
 
 Negative-control app: the byte-exact G4 file extracted from git blob `f14f598a…` to
 `%TEMP%\opencode\notebook-studio-g4.html` (SHA-256 and 241,891 bytes verified above;
@@ -292,7 +293,7 @@ inline syntax check plus the full Chromium + Firefox suite.
 
 | Area | Change |
 | --- | --- |
-| Boot guard | At the top of the application IIFE, `typeof window.CodeMirror === 'undefined'` shows `#dependencyFailure` and returns **before** `loadState()`, editor creation, storage access or any app binding. |
+| Boot guard | At the top of the application IIFE, `typeof window.CodeMirror === 'undefined'` shows `#dependencyFailure` and returns **before** `loadState()`, editor creation, storage access or any app binding. On failure the panel takes focus, the remaining body children become `inert`/`aria-hidden`, and Tab stays on the panel. |
 | Dependency panel | New `role=alert` overlay with an explicit message: CodeMirror could not load, network access is required on first load, no notebook was opened and browser storage was not modified, reload when available. No offline claim. |
 | CSS | Panel/card tokens use the existing theme variables; no new dependency. |
 | Workflow | `.github/workflows/playwright.yml` now runs `node tests/check-inline-syntax.mjs` and the full `npx playwright test` suite (Chromium + Firefox), still uploads `playwright-report/`. |
@@ -302,25 +303,28 @@ dependency was changed. The panel is static markup plus the existing inline scri
 
 ### 3.3 Dependency inventory and behavior notes
 
-- The guard runs synchronously after the CDN script tags. If CodeMirror loaded, behavior is unchanged.
+- The guard runs synchronously after the CDN script tags and before `loadState()`. If CodeMirror
+  loaded, behavior is unchanged. On failure the panel takes focus, the rest of the document becomes
+  `inert`/`aria-hidden`, and Tab stays on the panel.
 - The blocked-CDN fixture aborts the whole `codemirror/**` set (core, modes, addons) so no mode script
-  runs against an undefined global; the app itself throws no page error and only the deliberate
-  resource failure reaches the console.
-- Storage is byte-identical after the guard: no `np_theme`/`np_layout_width` writes and no rewritten
-  `np_notebook_state`; reloading with the CDN restored boots the seeded notebook.
+  runs against an undefined global; the app itself throws no page error, and every remaining console
+  error is correlated to a blocked CodeMirror URL rather than accepted by a loose substring.
+- Storage is byte-identical after the guard: an instrumented `localStorage.setItem` records **zero**
+  app writes, `np_theme`/`np_layout_width` are absent and `np_notebook_state` is unchanged; reloading
+  with the CDN restored boots the seeded notebook.
 - Pinned inventory and the SRI/CSP decision are documented in the trust model §7.3–§7.5; SRI and a
   top-level CSP are **not adopted** in this phase because the required whole-file hashing/CORS and
   inline-script CSP would add a separate `file://` portability risk. No dependency was upgraded.
-- CI execution on GitHub Actions is **environment-blocked** here (no runner/network); the workflow
-  file and the same local commands are verified, and the limitation is recorded rather than counted
-  as a pass.
+- CI execution on GitHub Actions is **environment-blocked** here (no GitHub Actions runner in this
+  environment); the workflow file and the same local commands are verified, and the limitation is
+  recorded rather than counted as a pass.
 
 ### 3.4 Tests added (`tests/phase5-c-dependency-ci.spec.js`)
 
 | Row | Assertion |
 | --- | --- |
-| S6-15 | With `**/codemirror/**` aborted, the dependency panel is visible with the required truthful text; no CodeMirror/notebook DOM exists; `localStorage` has only the seeded key and byte-identical value; no page error or unexpected console error. Restoring the route and reloading boots the seeded notebook and hides the panel. |
-| S6-16 | The app contains the boot guard and panel markers; every external URL is HTTPS and pinned; exact CodeMirror 5.65.16/js-yaml 4.1.0/marked 12.0.2/DOMPurify 3.5.1/Pyodide 0.25.1/sql.js 1.10.3 pins exist; no SRI attributes/top-level CSP meta (documented decision); trust model and record list the inventory and decision. |
+| S6-15 | Source order puts the CodeMirror guard before `loadState()`. With `**/codemirror/**` aborted, the dependency panel is visible with the required truthful text, owns focus, makes the background inert and keeps Tab on it; no CodeMirror/notebook DOM exists; an instrumented storage wrapper records zero app writes and `localStorage` has only the seeded byte-identical key; no page error, and every console error correlates to a blocked CodeMirror URL. Restoring the route and reloading boots the seeded notebook and hides the panel. |
+| S6-16 | The app contains the boot guard and panel markers; the exact external tag URL set and every HTTPS reference in the file match the pinned allowlist (no new/unpinned host or version); the Pyodide/sql.js lazy loader strings are pinned too; no SRI attributes and no top-level CSP meta (two intentional `srcdoc` CSPs are counted); trust model and record pin the inventory and the exact “evaluated but not adopted” decision text. |
 | S6-19 | The workflow contains the inline-syntax command, a full `npx playwright test` (not a spec subset), Chromium + Firefox installation, artifact upload and report path; the record marks live CI as environment-blocked. |
 
 ### 3.5 Evidence
@@ -330,8 +334,8 @@ dependency was changed. The panel is static markup plus the existing inline scri
   — S6-15 4/4 failed (no panel/guard), S6-16 2/2 failed (no guard markers), S6-19 2/2 passed (the
   workflow is current). No timeouts; every failure is an assertion.
 - Stability (`--repeat-each=5`, P5-C spec): **40/40 passed**.
-- Full matrix: **738/738 passed** at `--workers=2` (13.5 min), including rollback **2/2**;
-  `--list`: **738 tests in 21 files**; inline syntax: **OK (207,454 chars)**; spec parse
+- Full matrix: **738/738 passed** at `--workers=2` (16.4 min), including rollback **2/2**;
+  `--list`: **738 tests in 21 files**; inline syntax: **OK (208,160 chars)**; spec parse
   (`node --check`) and scoped `git diff --check`: clean.
 
 ### 3.6 Limitations and non-claims
@@ -342,3 +346,27 @@ dependency was changed. The panel is static markup plus the existing inline scri
   by earlier phases.
 - CI was not executed on GitHub in this environment; only the committed workflow and the equivalent
   local commands are verified.
+
+### 3.7 P5-C QA remediation (QA-P5C-01…07)
+
+Independent QA report `docs/audit/Notebook_Studio_Phase5C_QAQC.md` (commit `a213b6a`) returned
+**PASS WITH FINDINGS**. The actionable items were remediated; the shipped behavior change is limited
+to the failure panel's focus/inert handling.
+
+| Finding | Resolution |
+| --- | --- |
+| QA-P5C-01 (Low): S6-15 proved final storage equality, not guard placement/no-write. | S6-15 now asserts the guard's source index precedes `loadState()`, and seeds/instruments `localStorage.setItem` in one init script; a mutant that writes and removes `np_theme` or rewrites state records a write and fails. |
+| QA-P5C-02 (Low): console allowlist was substring-based. | Every console error must now correlate (message text or location URL) to a CodeMirror URL, and at least one CodeMirror request must have failed; an injected “Failed to load resource” app error fails. |
+| QA-P5C-03 (Low): S6-16 pinned only a subset. | S6-16 now asserts the exact 19-URL tag set and that every HTTPS reference in the file stays in the pinned allowlist; changing an unlisted mode version (e.g. xml 5.65.17) fails. |
+| QA-P5C-04 (Low): the decision check was marker-only. | S6-16 pins the exact “evaluated but not adopted” text plus “separate, separately tested work”, and rejects an uppercase ADOPTED claim near SRI/CSP in both trust model and record. |
+| QA-P5C-05 (Informational): CSP count comment was inaccurate. | The spec now counts the two intentional `srcdoc` CSPs (CSS preview and JS runner) and still asserts no top-level CSP. |
+| QA-P5C-06 (Low): the failure panel was not modal; Tab reached dead controls. | The boot guard now focuses the panel, marks the other body children `inert`/`aria-hidden`, and traps Tab on the panel; S6-15 asserts focus/inert/Tab. |
+| QA-P5C-07 (Informational): “no runner/network” wording. | Record §3.3 now says there is no GitHub Actions runner in this environment; network availability is not misstated. |
+
+No test was weakened, skipped or relaxed; no fixed sleeps. Evidence on app blob
+`84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-C matrix **8/8**; prior-batch control **6 failed / 2 passed** (S6-15 4/4, S6-16 2/2,
+S6-19 2/2; no timeouts); stability **40/40**; full matrix **738/738** at `--workers=2` (16.4 min)
+including rollback **2/2**; `--list` **738 tests in 21 files**; inline syntax **OK (208,160 chars)**;
+spec parse and scoped `git diff --check` clean.

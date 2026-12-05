@@ -1554,10 +1554,28 @@
 
   // P5-C (N15): the synchronous editor dependency must exist before any state
   // is read, editor initialized or storage touched. On failure, show one
-  // explicit panel and stop; a reload with the dependency restored boots.
+  // explicit panel, make the rest of the document inert and keep focus on the
+  // panel; a reload with the dependency restored boots normally.
   if (typeof window.CodeMirror === 'undefined') {
     const dependencyPanel = document.getElementById('dependencyFailure');
-    if (dependencyPanel) dependencyPanel.hidden = false;
+    if (dependencyPanel) {
+      dependencyPanel.hidden = false;
+      dependencyPanel.classList.add('show');
+      dependencyPanel.setAttribute('tabindex', '-1');
+      Array.prototype.forEach.call(document.body.children, function(el) {
+        if (el !== dependencyPanel && el.tagName !== 'SCRIPT') {
+          el.setAttribute('inert', '');
+          el.setAttribute('aria-hidden', 'true');
+        }
+      });
+      try { dependencyPanel.focus(); } catch (err) {}
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          try { dependencyPanel.focus(); } catch (err) {}
+        }
+      }, true);
+    }
     return;
   }
 

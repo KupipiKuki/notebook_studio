@@ -35,22 +35,48 @@ for (const origin of ORIGINS) {
     // ---------------------------------------------------------------
     test('S6-15: missing CodeMirror shows the dependency panel and leaves storage untouched', async ({ page }) => {
       const mon = h.trackErrors(page, origin, [
-        'Failed to load resource', 'net::ERR', 'NS_ERROR',
+        'Failed to load resource', 'net::ERR', 'NS_ERROR', 'Load failed',
       ]);
       const pageErrors = [];
       const consoleErrors = [];
+      const failedRequests = [];
       page.on('pageerror', (e) => pageErrors.push(e && e.message ? e.message : String(e)));
       page.on('console', (m) => {
-        if (m.type() === 'error') consoleErrors.push(m.text());
+        if (m.type() === 'error') {
+          const loc = m.location ? m.location() : null;
+          consoleErrors.push({ text: m.text(), url: (loc && loc.url) || '' });
+        }
       });
+      page.on('requestfailed', (r) => failedRequests.push(r.url()));
+
+      // QA-P5C-01: prove the guard is source-ordered before loadState().
+      const appSource = fs.readFileSync(appPath, 'utf8');
+      const guardIndex = appSource.indexOf("typeof window.CodeMirror === 'undefined'");
+      const loadStateIndex = appSource.indexOf('loadState();');
+      expect(guardIndex).toBeGreaterThan(-1);
+      expect(loadStateIndex).toBeGreaterThan(-1);
+      expect(guardIndex).toBeLessThan(loadStateIndex);
 
       let blockCdn = true;
       await page.route('**/codemirror/**', (route) => (
         blockCdn ? route.abort() : route.continue()
       ));
 
+      // QA-P5C-01: seed and instrument in one init script. Any write the app
+      // performs after boot is recorded; the seed write itself is not counted.
       const seeded = JSON.stringify(h.soloWorkspace());
-      await h.seedStorage(page, { np_notebook_state: seeded });
+      await page.addInitScript((state) => {
+        if (window.parent !== window) return;
+        window.__storageWrites = [];
+        const realSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          window.__storageWrites.push(String(key));
+          return realSetItem.call(this, key, value);
+        };
+        if (localStorage.getItem('np_notebook_state') === null) {
+          realSetItem.call(localStorage, 'np_notebook_state', state);
+        }
+      }, seeded);
       await page.goto(appUrl, { timeout: 60000 });
 
       const panel = page.locator('#dependencyFailure');
@@ -61,24 +87,49 @@ for (const origin of ORIGINS) {
       await expect(panel).toContainText('No notebook was opened');
       await expect(panel).toContainText('browser storage was not modified');
 
+      // QA-P5C-06: the panel owns focus and the rest of the document is inert.
+      await expect(panel).toBeFocused();
+      const focusState = await page.evaluate(() => {
+        const p = document.getElementById('dependencyFailure');
+        let inertSiblings = 0;
+        for (const el of document.body.children) {
+          if (el !== p && el.tagName !== 'SCRIPT' && el.hasAttribute('inert')) inertSiblings++;
+        }
+        const btn = document.getElementById('btnNewNotebook');
+        if (btn) btn.focus();
+        return {
+          active: document.activeElement === p,
+          inertSiblings: inertSiblings,
+          backgroundFocusable: document.activeElement === btn,
+        };
+      });
+      expect(focusState.active).toBe(true);
+      expect(focusState.inertSiblings).toBeGreaterThan(0);
+      expect(focusState.backgroundFocusable).toBe(false);
+      await page.keyboard.press('Tab');
+      await expect(panel).toBeFocused();
+
       // No editor or notebook DOM was initialized.
       expect(await page.locator('.CodeMirror').count()).toBe(0);
       expect(await page.locator('.notebook-cell').count()).toBe(0);
 
-      // Storage is byte-identical to the seed; no theme/layout key was written.
+      // QA-P5C-01: the guard performed no storage write at all.
       const storage = await page.evaluate(() => ({
+        writes: window.__storageWrites.slice(),
         keys: Object.keys(localStorage).sort(),
         state: localStorage.getItem('np_notebook_state'),
       }));
+      expect(storage.writes).toEqual([]);
       expect(storage.keys).toEqual(['np_notebook_state']);
       expect(storage.state).toBe(seeded);
 
-      // The only console noise is the deliberate blocked-resource failure;
-      // the app itself must not throw.
+      // QA-P5C-02: the only console noise is the blocked CodeMirror resource.
+      // Correlate by message location (or text) rather than a loose substring.
       expect(pageErrors).toEqual([]);
-      const unexpectedConsole = consoleErrors.filter((text) =>
-        !/Failed to load resource|net::ERR|NS_ERROR|Load failed/i.test(text));
-      expect(unexpectedConsole).toEqual([]);
+      expect(failedRequests.some((url) => /codemirror/i.test(url))).toBe(true);
+      for (const entry of consoleErrors) {
+        expect(entry.text + ' ' + entry.url, JSON.stringify(entry)).toMatch(/codemirror/i);
+      }
 
       // Restoring the dependency and reloading boots the seeded notebook.
       blockCdn = false;
@@ -106,46 +157,69 @@ test.describe('phase5c-static-guards', () => {
     expect(app).toContain('Editor dependency unavailable');
     expect(app).toContain('No notebook was opened and browser storage was not modified');
 
-    // Every external script/stylesheet URL is HTTPS and pinned; no floating tag.
-    const urls = [];
-    const re = /(?:src|href)="(https:\/\/[^"]+)"/g;
-    let match;
-    while ((match = re.exec(app)) !== null) urls.push(match[1]);
-    expect(urls.length).toBeGreaterThan(10);
-    for (const url of urls) {
-      expect(url, url).toMatch(/^https:\/\//);
-      expect(url, url).not.toMatch(/@latest|\/latest\/|\/master\/|\/main\//);
-      // Google Fonts preconnect/CSS are unversioned by design and only affect
-      // typography; every script/stylesheet that carries code is pinned.
-      if (url.indexOf('fonts.googleapis.com') === -1 &&
-          url.indexOf('fonts.gstatic.com') === -1) {
-        expect(url, url).toMatch(/\/(\d+\.\d+\.\d+|v\d+\.\d+\.\d+)\//);
-      }
+    // QA-P5C-03: the exact external tag set is pinned (not a subset). Any new,
+    // removed, re-pinned or reordered dependency fails this equality.
+    const expectedTagUrls = [
+      'https://fonts.googleapis.com',
+      'https://fonts.gstatic.com',
+      'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/yaml/yaml.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/sql/sql.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/markdown/markdown.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.1/purify.min.js',
+    ];
+    const tagUrls = [];
+    const tagRe = /(?:src|href)="(https:\/\/[^"]+)"/g;
+    let tagMatch;
+    while ((tagMatch = tagRe.exec(app)) !== null) tagUrls.push(tagMatch[1]);
+    expect(tagUrls.slice().sort()).toEqual(expectedTagUrls.slice().sort());
+
+    // Every HTTPS reference in the whole file (tags, lazy loaders and loader
+    // prefixes) must stay inside the pinned allowlist. This catches a URL added
+    // anywhere, not just in the tag scan above.
+    const allowedUrl = [
+      /^https:\/\/fonts\.googleapis\.com(\/css2\?[^"']+)?$/,
+      /^https:\/\/fonts\.gstatic\.com$/,
+      /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/codemirror\/5\.65\.16\//,
+      /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/js-yaml\/4\.1\.0\//,
+      /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/marked\/12\.0\.2\//,
+      /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/dompurify\/3\.5\.1\//,
+      /^https:\/\/cdn\.jsdelivr\.net\/pyodide\/v0\.25\.1\//,
+      /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/sql\.js\/1\.10\.3\//,
+    ];
+    const httpsRefs = app.match(/https:\/\/[^\s'"<>)]+/g) || [];
+    expect(httpsRefs.length).toBeGreaterThan(15);
+    for (const ref of httpsRefs) {
+      expect(allowedUrl.some((re) => re.test(ref)), ref).toBe(true);
+      expect(ref, ref).not.toMatch(/@latest|\/latest\/|\/master\/|\/main\//);
     }
 
-    // Exact pinned inventory (whole dependency set).
-    for (const pin of [
-      'codemirror/5.65.16/codemirror.min.js',
-      'codemirror/5.65.16/mode/python/python.min.js',
-      'codemirror/5.65.16/mode/javascript/javascript.min.js',
-      'codemirror/5.65.16/mode/markdown/markdown.min.js',
-      'js-yaml/4.1.0/js-yaml.min.js',
-      'marked/12.0.2/marked.min.js',
-      'dompurify/3.5.1/purify.min.js',
-      'pyodide/v0.25.1/full/pyodide.js',
-      'sql.js/1.10.3/sql-wasm.js',
-    ]) {
-      expect(app, pin).toContain(pin);
-    }
-    expect(app).toContain('fonts.googleapis.com/css2?family=Inter');
+    // Lazy loaders carry the same pins (they are JS strings, not tag URLs).
+    expect(app).toContain("script.src = 'https://cdn.jsdelivr.net/pyodide/v0.25.1/full/pyodide.js';");
+    expect(app).toContain("await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js');");
+    expect(app).toContain("return 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/' + file;");
 
-    // Phase decision: no SRI attributes and no top-level CSP meta (the only CSP
-    // is the intentional meta inside the sandboxed JavaScript runner's srcdoc).
-    // Documented against file:// portability; pins remain the control.
+    // Phase decision: no SRI attributes and no top-level CSP meta. The app has
+    // exactly two intentional CSP policies inside srcdoc documents (the CSS
+    // preview iframe, whose meta is literal source, and the sandboxed
+    // JavaScript runner, whose meta is escaped inside a JS string). Neither is
+    // a document-level CSP for the app itself.
     expect(app).not.toMatch(/\sintegrity="sha(256|384|512)-/);
     const beforeFirstScript = app.slice(0, app.indexOf('<script'));
     expect(beforeFirstScript).not.toContain('Content-Security-Policy');
-    expect((app.match(/http-equiv="Content-Security-Policy"/g) || []).length).toBe(1);
+    expect((app.match(/Content-Security-Policy/g) || []).length).toBe(2);
 
     const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
     for (const marker of [
@@ -164,6 +238,10 @@ test.describe('phase5c-static-guards', () => {
     ]) {
       expect(trust, marker).toContain(marker);
     }
+    // QA-P5C-04: pin the decision text itself, not just the words SRI/CSP.
+    expect(trust).toContain('Subresource Integrity and a strict Content-Security-Policy are **evaluated but not adopted**');
+    expect(trust).toContain('Any SRI/CSP adoption is separate, separately tested work');
+    expect(trust).not.toMatch(/(?:SRI|CSP)[^\n]{0,120}\bADOPTED\b/);
 
     const record = read('docs/remediation/Notebook_Studio_Phase5_Implementation_Record.md');
     for (const marker of [
@@ -175,6 +253,8 @@ test.describe('phase5c-static-guards', () => {
     ]) {
       expect(record, marker).toContain(marker);
     }
+    expect(record).toMatch(/SRI and a\s+top-level CSP are \*\*not adopted\*\*/);
+    expect(record).not.toMatch(/(?:SRI|CSP)[^\n]{0,120}\bADOPTED\b/);
   });
 
   // ---------------------------------------------------------------
