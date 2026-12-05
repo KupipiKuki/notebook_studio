@@ -297,3 +297,70 @@ Gate G4 was declared by the independent auditor (`docs/audit/Notebook_Studio_Pha
 commit `3527595`) for the committed Chromium + Firefox (`file://` + loopback HTTP) matrix, all rows
 S5-01…S5-30, the 670-test final package and its controls, with the scope limits in that decision and
 §6.6. The auditor, not the coder, declares the gate.
+
+## 7. Phase 5 accessibility, UI-state and dependency boundaries
+
+### 7.1 Accessibility subset (tested, not a conformance claim)
+
+Phase 5 verifies a tested accessibility subset with DOM/Playwright assertions and no new dependency
+(no axe): accessible names/roles for toolbar, tabs, palette, drawers, cell actions and dialog
+controls; the tablist keyboard model; the command-palette focus trap/restore; drawer focus restore;
+live regions; AA contrast for a fixed selector set and the rendered syntax-token classes; and 360/768
+layouts. This is not a full WCAG 2.2 conformance claim, and announcement quality with a real
+assistive technology is not tested. The detailed evidence and non-claims are in
+`docs/remediation/Notebook_Studio_Phase5_Implementation_Record.md` §1–§2.
+
+### 7.2 UI state and containment
+
+Theme switching, Markdown render/edit, the inspector, the package installer, HTML/CSS preview
+sizing, long output and large plots are exercised with synthetic storage and labeled API-boundary
+doubles. CSS/HTML previews remain sandboxed without same-origin; hostile styles/scripts cannot change
+host controls, and static export stays script-free. Task-list checkboxes are intentionally stripped by
+the fail-closed Markdown sanitizer; task text remains. Mermaid/MathJax rendering is not implemented or
+claimed.
+
+### 7.3 Dependency inventory (exact pinned versions)
+
+| Dependency | Pinned version | Source | Role / failure mode |
+| --- | --- | --- | --- |
+| CodeMirror | 5.65.16 | cdnjs | Essential editor. Boot guard shows the dependency panel and stops before storage if missing. |
+| CodeMirror modes/addons | 5.65.16 | cdnjs | python/javascript/xml/css/htmlmixed/yaml/sql/markdown, closebrackets, matchbrackets, comment. |
+| js-yaml | 4.1.0 | cdnjs | YAML validation; missing → explicit validation failure, no host fallback. |
+| marked | 12.0.2 | cdnjs | Markdown rendering; missing → escaped source + explicit error (fail closed). |
+| DOMPurify | 3.5.1 | cdnjs | HTML sanitization; missing → output withheld (fail closed). |
+| Pyodide | 0.25.1 | jsDelivr | Lazy Python runtime; load failure/timeout is explicit and unbounded work is not retried silently. |
+| sql.js | 1.10.3 | cdnjs | Lazy SQL engine; explicit lazy-load error. |
+| Inter / JetBrains Mono | Google Fonts CSS | fonts.googleapis.com | UI typography only; a font failure degrades to system fonts and never blocks the app. |
+
+No pinned version is upgraded in this phase and no unpinned/floating dependency is introduced.
+The pinned set is CodeMirror 5.65.16, js-yaml 4.1.0, marked 12.0.2, DOMPurify 3.5.1, Pyodide 0.25.1,
+sql.js 1.10.3, plus the Google Fonts stylesheet.
+
+### 7.4 Missing-CDN behavior and no offline-execution claim
+
+If CodeMirror is absent at boot, the app checks `window.CodeMirror` before `loadState()`/editor
+creation, shows a single `role=alert` panel explaining that network access is required on first load,
+initializes no editors or notebook UI, and leaves `localStorage` untouched. A reload with the
+dependency restored boots normally. This is **not** an offline-execution feature and the app makes
+**no offline-execution claim**: optional dependencies keep their fail-closed/lazy errors. True
+CDN-denied operation is outside the verified matrix; S6-15 uses a labeled route-abort boot fixture.
+
+### 7.5 SRI and CSP decision (this phase)
+
+Subresource Integrity and a strict Content-Security-Policy are **evaluated but not adopted** in this
+phase. SRI would require maintaining per-file hashes and correct CORS for every cross-origin asset;
+a single wrong hash would silently brick boot, and the current pinned CDN URLs already provide
+version stability. A top-level CSP would need an allow-list plus `unsafe-inline`/`unsafe-eval` for the
+single-file inline application and its sandboxed runner, and its interaction with `file://` would need
+its own portability proof; adopting it as part of defect remediation would risk the required single-file
+`file://` matrix. The dependency panel, pinned versions and existing fail-closed checks remain the
+control. Any SRI/CSP adoption is separate, separately tested work, not a blanket dependency upgrade.
+
+### 7.6 Phase 5 non-guarantees
+
+- No full WCAG conformance, real screen-reader quality, or accessibility-tree exposure proof beyond DOM
+  semantics.
+- No offline execution; CDN availability is required on first load.
+- WebKit, real OS pickers, real Pyodide/matplotlib/sql.js, and real network-denial behavior remain
+  outside the matrix.
+- Mermaid/MathJax are not rendering features in this remediation.

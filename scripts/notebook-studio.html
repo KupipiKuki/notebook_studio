@@ -1263,6 +1263,39 @@
     text-align: center;
   }
 
+  /* P5-C (N15): explicit failure panel when the essential CodeMirror
+     dependency did not load. The app stops before reading/writing storage. */
+  .dependency-failure {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-page);
+    padding: 24px;
+    z-index: 3000;
+  }
+  .dependency-failure[hidden] { display: none; }
+  .dependency-failure-card {
+    max-width: 560px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 24px;
+    box-shadow: var(--shadow-lg);
+    color: var(--text-primary);
+  }
+  .dependency-failure-card h2 {
+    margin: 0 0 12px 0;
+    font-size: 18px;
+  }
+  .dependency-failure-card p {
+    margin: 0 0 10px 0;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
   /* Hidden file input */
   #fileInput { display: none; }
 
@@ -1493,6 +1526,15 @@
   </div>
 </footer>
 
+<!-- P5-C (N15): shown only by the boot guard when CodeMirror is missing. -->
+<div class="dependency-failure" id="dependencyFailure" role="alert" hidden>
+  <div class="dependency-failure-card">
+    <h2>Editor dependency unavailable</h2>
+    <p>CodeMirror could not be loaded from its CDN. Notebook Studio requires network access on first load.</p>
+    <p>No notebook was opened and browser storage was not modified. Check the connection and reload the page.</p>
+  </div>
+</div>
+
 <!-- Toast message -->
 <div class="toast" id="toastMessage" role="status" aria-live="polite" aria-atomic="true"></div>
 
@@ -1509,6 +1551,15 @@
 <script>
 (function() {
   'use strict';
+
+  // P5-C (N15): the synchronous editor dependency must exist before any state
+  // is read, editor initialized or storage touched. On failure, show one
+  // explicit panel and stop; a reload with the dependency restored boots.
+  if (typeof window.CodeMirror === 'undefined') {
+    const dependencyPanel = document.getElementById('dependencyFailure');
+    if (dependencyPanel) dependencyPanel.hidden = false;
+    return;
+  }
 
   // --------------------------------------------------------------------------
   // Utility & Unique IDs

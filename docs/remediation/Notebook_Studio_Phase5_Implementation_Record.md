@@ -60,6 +60,7 @@ document/export formats.
 | P5-A candidate | `01fc7ae477dfa5fc2736f198515f94693ac6791f` | `F26B38AF53AC238A45EC71F78D7A7B095645A9923DD88F200EC41F1A9B68AFDE` | 253,701 | 6,296 | 6,297 |
 | P5-A QA-remediation candidate | `d64e97f04e1fa28e49ad950cbb94ae6e88a7be8e` | `DB5F8C666EE5DB1B22035CCCEEF6DA3FDF359665C501A4F5C519062B44786D46` | 253,837 | 6,298 | 6,299 |
 | P5-A auditor-remediation candidate | `5ad13720832330c68b487f99c0192e77b4364bdf` | `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` | 254,087 | 6,304 | 6,305 |
+| P5-C candidate (P5-B final + boot guard) | `d8e470fc4bd991e7580ad548064453dd07afc0ba` | `4EAD4CFBFD7CD81CF9C201A67B06AF7778EE74DC764A91C117CC2A16ED61AF47` | 255,907 | 6,355 | 6,356 |
 
 Negative-control app: the byte-exact G4 file extracted from git blob `f14f598a…` to
 `%TEMP%\opencode\notebook-studio-g4.html` (SHA-256 and 241,891 bytes verified above;
@@ -278,3 +279,66 @@ deadband; S6-13 also asserts the CSS iframe has an empty (no `allow-*`) sandbox.
 these spec bytes: P5-B matrix **28/28**; prior-batch control **28/28**; stability **140/140**; full
 matrix **730/730** at `--workers=2`; rollback **2/2**; `--list` **730 tests in 20 files**; inline
 syntax **OK (207,019 chars)**; spec parse and scoped `git diff --check` clean.
+
+## 3. Batch P5-C — dependency resilience and CI (S6-15, S6-16, S6-19)
+
+### 3.1 Scope
+
+Handoff §7: a visible, non-destructive failure when the essential CodeMirror CDN is missing; an exact
+dependency inventory with pinned versions and an evaluated SRI/CSP decision; and CI that runs the
+inline syntax check plus the full Chromium + Firefox suite.
+
+### 3.2 Change register (`scripts/notebook-studio.html`, workflow)
+
+| Area | Change |
+| --- | --- |
+| Boot guard | At the top of the application IIFE, `typeof window.CodeMirror === 'undefined'` shows `#dependencyFailure` and returns **before** `loadState()`, editor creation, storage access or any app binding. |
+| Dependency panel | New `role=alert` overlay with an explicit message: CodeMirror could not load, network access is required on first load, no notebook was opened and browser storage was not modified, reload when available. No offline claim. |
+| CSS | Panel/card tokens use the existing theme variables; no new dependency. |
+| Workflow | `.github/workflows/playwright.yml` now runs `node tests/check-inline-syntax.mjs` and the full `npx playwright test` suite (Chromium + Firefox), still uploads `playwright-report/`. |
+
+No storage key, schema version, Studio Bus contract, output persistence, export format or runtime
+dependency was changed. The panel is static markup plus the existing inline script.
+
+### 3.3 Dependency inventory and behavior notes
+
+- The guard runs synchronously after the CDN script tags. If CodeMirror loaded, behavior is unchanged.
+- The blocked-CDN fixture aborts the whole `codemirror/**` set (core, modes, addons) so no mode script
+  runs against an undefined global; the app itself throws no page error and only the deliberate
+  resource failure reaches the console.
+- Storage is byte-identical after the guard: no `np_theme`/`np_layout_width` writes and no rewritten
+  `np_notebook_state`; reloading with the CDN restored boots the seeded notebook.
+- Pinned inventory and the SRI/CSP decision are documented in the trust model §7.3–§7.5; SRI and a
+  top-level CSP are **not adopted** in this phase because the required whole-file hashing/CORS and
+  inline-script CSP would add a separate `file://` portability risk. No dependency was upgraded.
+- CI execution on GitHub Actions is **environment-blocked** here (no runner/network); the workflow
+  file and the same local commands are verified, and the limitation is recorded rather than counted
+  as a pass.
+
+### 3.4 Tests added (`tests/phase5-c-dependency-ci.spec.js`)
+
+| Row | Assertion |
+| --- | --- |
+| S6-15 | With `**/codemirror/**` aborted, the dependency panel is visible with the required truthful text; no CodeMirror/notebook DOM exists; `localStorage` has only the seeded key and byte-identical value; no page error or unexpected console error. Restoring the route and reloading boots the seeded notebook and hides the panel. |
+| S6-16 | The app contains the boot guard and panel markers; every external URL is HTTPS and pinned; exact CodeMirror 5.65.16/js-yaml 4.1.0/marked 12.0.2/DOMPurify 3.5.1/Pyodide 0.25.1/sql.js 1.10.3 pins exist; no SRI attributes/top-level CSP meta (documented decision); trust model and record list the inventory and decision. |
+| S6-19 | The workflow contains the inline-syntax command, a full `npx playwright test` (not a spec subset), Chromium + Firefox installation, artifact upload and report path; the record marks live CI as environment-blocked. |
+
+### 3.5 Evidence
+
+- P5-C matrix: **8/8 passed** (S6-15 × 2 origins × 2 browsers + S6-16/S6-19 static guards).
+- Prior-batch control (P5-B final app, blob `5ad1372…`, hash-verified CRLF copy): **6 failed / 2 passed**
+  — S6-15 4/4 failed (no panel/guard), S6-16 2/2 failed (no guard markers), S6-19 2/2 passed (the
+  workflow is current). No timeouts; every failure is an assertion.
+- Stability (`--repeat-each=5`, P5-C spec): **40/40 passed**.
+- Full matrix: **738/738 passed** at `--workers=2` (13.5 min), including rollback **2/2**;
+  `--list`: **738 tests in 21 files**; inline syntax: **OK (207,454 chars)**; spec parse
+  (`node --check`) and scoped `git diff --check`: clean.
+
+### 3.6 Limitations and non-claims
+
+- The blocked-CDN fixture is a labeled route abort of the CodeMirror asset set, not a real offline
+  machine; true CDN-denied operation stays outside the matrix.
+- Fonts and optional libraries are not blocked in S6-15; their fail-closed/lazy errors remain covered
+  by earlier phases.
+- CI was not executed on GitHub in this environment; only the committed workflow and the equivalent
+  local commands are verified.
