@@ -80,8 +80,10 @@ async function installLargePlotDouble(page) {
 async function installInstallerDouble(page) {
   await page.addInitScript(() => {
     // API-boundary double (Pyodide + micropip install) — labeled per Phase 5 rules.
-    window.__install = { calls: [], mode: 'ok', finish: null, fail: null };
-    window.loadPyodide = async function() {
+    window.__install = {
+      calls: [], mode: 'ok', loadMode: 'ok', finish: null, fail: null, releaseLoad: null,
+    };
+    function makePyodide() {
       return {
         loadPackage: async function() {},
         pyimport: function(name) {
@@ -105,6 +107,14 @@ async function installInstallerDouble(page) {
         },
         runPythonAsync: async function() { return undefined; },
       };
+    }
+    window.loadPyodide = function() {
+      if (window.__install.loadMode === 'hold') {
+        return new Promise(function(resolve) {
+          window.__install.releaseLoad = function() { resolve(makePyodide()); };
+        });
+      }
+      return Promise.resolve(makePyodide());
     };
   });
 }
@@ -286,12 +296,28 @@ for (const origin of ORIGINS) {
         await expect(page.locator('#varInspectorBody .var-item-name')).toHaveText(['alpha', 'beta']);
       }
 
-      // QA-P5B-01: overlapping refreshes are newest-wins. The slow snapshot is
-      // discarded; only the later fast snapshot may render.
+      // QA-P5B-01: overlapping refreshes are newest-wins. Observe every render
+      // so the discarded slow snapshot cannot slip through unnoticed.
+      await page.evaluate(() => {
+        window.__varRenders = [];
+        const body = document.getElementById('varInspectorBody');
+        const obs = new MutationObserver(() => {
+          const names = Array.from(body.querySelectorAll('.var-item-name'))
+            .map((el) => el.textContent);
+          window.__varRenders.push(names.join(','));
+        });
+        obs.observe(body, { childList: true, subtree: true, characterData: true });
+        window.__varObserver = obs;
+      });
       await page.click('#btnRefreshVars');
       await page.click('#btnRefreshVars');
       await expect(page.locator('#varInspectorBody .var-item-name')).toHaveText(['fast'], { timeout: 30000 });
-      await expect(page.locator('#varInspectorBody .var-item-preview')).toHaveText(['7']);
+      const renders = await page.evaluate(() => {
+        window.__varObserver.disconnect();
+        return window.__varRenders.slice();
+      });
+      expect(renders.some((r) => r.indexOf('fast') !== -1)).toBe(true);
+      expect(renders.some((r) => r.indexOf('slow') !== -1)).toBe(false);
 
       // Close restores focus to the toggle.
       await page.click('#btnCloseVarInspector');
@@ -316,15 +342,29 @@ for (const origin of ORIGINS) {
       await expect(page.locator('#toastMessage')).toHaveText('Enter a package name first');
       expect(await page.evaluate(() => window.__install.calls.length)).toBe(0);
 
+      // Pending runtime load: no success may be shown before loadPyodide
+      // resolves (an early success mutant would otherwise be overwritten by
+      // the engine-ready toast).
+      await page.evaluate(() => { window.__install.loadMode = 'hold'; });
+      await input.fill('loadpkg');
+      await button.click();
+      await expect(button).toBeDisabled();
+      await expect(button).toHaveText(/Installing/);
+      await expect(page.locator('#toastMessage')).not.toContainText('Package installed: loadpkg');
+      expect(await page.evaluate(() => window.__install.calls.length)).toBe(0);
+      await page.evaluate(() => window.__install.releaseLoad());
+      await expect(page.locator('#toastMessage')).toHaveText('Package installed: loadpkg', { timeout: 30000 });
+      await expect(button).toBeEnabled();
+
       // Pending install: disabled + Installing, then success only after resolve.
-      await page.evaluate(() => { window.__install.mode = 'hold'; });
+      await page.evaluate(() => { window.__install.loadMode = 'ok'; window.__install.mode = 'hold'; });
       await input.fill('goodpkg');
       await button.click();
       await expect(button).toBeDisabled();
       await expect(button).toHaveText(/Installing/);
-      expect((await page.evaluate(() => window.__install.calls))[0]).toBe('goodpkg');
+      expect((await page.evaluate(() => window.__install.calls)).slice(-1)[0]).toBe('goodpkg');
       // No success may be shown before the install promise resolves.
-      await expect(page.locator('#toastMessage')).not.toContainText('Package installed');
+      await expect(page.locator('#toastMessage')).not.toContainText('Package installed: goodpkg');
       await page.evaluate(() => window.__install.finish());
       await expect(page.locator('#toastMessage')).toHaveText('Package installed: goodpkg', { timeout: 30000 });
       await expect(button).toBeEnabled();
@@ -408,7 +448,7 @@ for (const origin of ORIGINS) {
       expect(finalHeight).toBe(grownHeight);
       expect(finalHeight).toBeLessThanOrEqual(20000);
 
-      // Boundary: 20,000 px content is accepted; 20,001 px is rejected (the
+      // Boundary: 20,000 px content is accepted; 20,100 px is rejected (the
       // displayed height is left unchanged). Drive the real ResizeObserver
       // inside the child document.
       const frameHandle = await frame.elementHandle();
@@ -419,7 +459,7 @@ for (const origin of ORIGINS) {
       await expect.poll(async () => frame.evaluate((el) => parseFloat(el.style.height) || el.offsetHeight),
         { timeout: 5000 }).toBeGreaterThan(19000);
       await child.evaluate(() => {
-        document.getElementById('__nb_content__').style.height = '20001px';
+        document.getElementById('__nb_content__').style.height = '20100px';
       });
       await page.evaluate(() => new Promise((resolve) => {
         requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -487,6 +527,9 @@ for (const origin of ORIGINS) {
       const cssFrameEl = page.locator('iframe.css-preview-frame');
       await expect(cssFrameEl).toBeVisible();
       expect(await cssFrameEl.getAttribute('srcdoc')).not.toContain('<script');
+      const cssSandbox = await cssFrameEl.getAttribute('sandbox');
+      expect(cssSandbox).not.toBeNull();
+      expect(cssSandbox).not.toContain('allow-');
       const cssHandle = await cssFrameEl.elementHandle();
       const cssDoc = await cssHandle.contentFrame();
       expect(await cssDoc.evaluate(() => getComputedStyle(document.body).backgroundColor))

@@ -219,11 +219,11 @@ plot behavior. This batch adds tests and a test-only image fixture; it changes n
 
 | Row | Assertion |
 | --- | --- |
-| S6-08 | Theme toggles both ways; `data-theme`/`np_theme`, body/editor colours change; editor content, tab focus and workspace scroll survive; reload keeps the choice and edit. |
+| S6-08 | Theme toggles both ways; `data-theme`/`np_theme`, body/editor/status colours change; editor content, tab focus and workspace scroll survive; reload keeps the choice and edit. |
 | S6-09 | Markdown heading/task text/code fence/mermaid fence/image render; scripts and event handlers are absent; editor collapses after render and returns on double-click; rerun updates output; theme change keeps it sanitized. |
 | S6-10 | Inspector empty state, then populated `alpha`/`beta` rows with type/preview after refresh; overlapping refreshes are newest-wins; close restores focus; readable in dark and light. |
 | S6-11 | Installer empty request, pending disabled state with no success before resolve, success only after resolve, explicit failure with exactly one logged error/no false success, and Enter submission; input stays focusable. |
-| S6-12 | HTML preview grows with 900 px content; a 25,000 px message from the real frame is ignored; 20,000 px is accepted and 20,001 px is ignored; wrong-source and malformed messages do not resize; the CSS preview is fixed-height/scriptless; host scroll metrics stay usable. |
+| S6-12 | HTML preview grows with 900 px content; a 25,000 px message from the real frame is ignored; 20,000 px is accepted and 20,100 px is ignored; wrong-source and malformed messages do not resize; the CSS preview is fixed-height/scriptless; host scroll metrics stay usable. |
 | S6-13 | Hostile CSS/HTML cannot change host background, hide/insert host controls, or gain same-origin; the CSS iframe applies the hostile style only inside and is scriptless; theme and 360/768 px width changes keep the host usable; export has no live script or marker. |
 | S6-14 | 300-line stdout scrolls inside the output region; a 1600×900 plot is constrained to the output width; no page overflow at default or 360 px; export carries the fixture's validated base64 image and no script. |
 
@@ -269,3 +269,12 @@ at `--workers=2` on the clean rerun (two `--workers=3` attempts were 727/730 wit
 CodeMirror boot timeouts and no assertion executed; they were not counted as passes); rollback
 **2/2**; `--list` **730 tests in 20 files**; inline syntax **OK (207,019 chars)**; spec parse and
 scoped `git diff --check` clean.
+
+Second QA-remediation pass (mutant-strength): S6-10 now records every inspector render through a
+MutationObserver and asserts the slow snapshot never appears (not only the final rows); S6-11 holds
+the `loadPyodide` promise itself and asserts no success before the runtime resolves, in addition to the
+held micropip install; S6-12 raises the rejected boundary to 20,100 px so it exceeds the 3 px resize
+deadband; S6-13 also asserts the CSS iframe has an empty (no `allow-*`) sandbox. Final evidence on
+these spec bytes: P5-B matrix **28/28**; prior-batch control **28/28**; stability **140/140**; full
+matrix **730/730** at `--workers=2`; rollback **2/2**; `--list` **730 tests in 20 files**; inline
+syntax **OK (207,019 chars)**; spec parse and scoped `git diff --check` clean.
