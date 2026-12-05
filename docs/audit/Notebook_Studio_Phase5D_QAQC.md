@@ -212,3 +212,83 @@ Attestation:
 - No application, test, workflow, plan, record, trust-model or prior audit file was modified by this review. Every temporary mutant is outside the repository and removed; the working tree is clean.
 - I did not weaken, skip, delete or relax any test. No test was added or changed by this review; the only repository change is this report.
 - Gate G5 is not declared by this report.
+
+---
+
+## Addendum (2026-12-05): QA-P5D-01..07 closure on `51990eb`
+
+**Remediation reviewed:** HEAD **`51990eb0dc249eeb93127d45e8d6fe5755fcde20`** ("P5-D QA remediation: dialog row, reverse inventory, tab-stop proofs, permission allowlist and Mermaid globals"), parent **`4c90db73746a5c8dc42ace32129a448420b65629`** (this report), base `a1a297e`. Branch `wp/phase1`; the working tree was clean before and after every run. The commit touches four files (`tests/phase5-d-inventory-permissions.spec.js`, trust model §8.1/§8.2, implementation record §4.3/§4.4/§4.7, cycle log) and **does not change the shipped app**: `git diff 4c90db7..51990eb -- scripts/notebook-studio.html` is empty; blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes, 6,373 CRLF, 6,374 lines. The plan, workflow, rollback fixture and prior audit reports are unchanged.
+
+**Final P5-D verdict after remediation: PASS WITH FINDINGS.** The requested remediation is implemented and every required closure mutant is caught 4/4. Six findings are CLOSED. QA-P5D-03 is **PARTIALLY CLOSED**: the run/lang, drawer, palette, file-input and Tab-stop defects are fixed, but the original finding's placeholder-only name-source sub-item is still green (removing `#pkgInstallInput`'s `aria-label` leaves the placeholder and S6-17 passes 4/4). Two non-blocking guard-depth residuals are also recorded (QA-P5D-02 custom `div role=button` controls; QA-P5D-05 `new window.Notification`/bracket `navigator['share']` access). No current app defect; the app is unchanged.
+
+**Gate G5 remains NOT DECLARED.**
+
+### A.1 Finding status
+
+| Finding | Severity | Status | Closure evidence |
+| --- | --- | --- | --- |
+| QA-P5D-01 - §8.1 palette row wrong | Medium | **CLOSED** | §8.1 now has separate `#commandPaletteModal` (presentation) and `.cmd-palette` (`role=dialog`, `aria-modal=true`, `aria-labelledby=cmdPaletteLabel`) rows plus `#cmdPaletteLabel` and `#cmdPaletteList` (listbox, `aria-label=Commands`). S6-17 asserts each exact attribute and the non-empty label. Temp app changing the overlay to `role=dialog` → **4/4 failed**; changing the inner `aria-labelledby` → **4/4 failed**. |
+| QA-P5D-02 - inventory one-directional | Low | **CLOSED** | S6-17 now extracts every static `button/input/select/textarea` id from the pre-`<script>` markup (20 current ids) and requires each in the documented id set. Adding `#btnUndocumented` → **4/4 failed**. Residual: a new custom `<div role="button" id=...>` is not in the four-tag extraction (probed; see A.3). |
+| QA-P5D-03 - uncovered names/roles and focus-vs-Tab | Low | **PARTIALLY CLOSED** | Run/lang now name/role/`tabIndex>=0`; drawer regions, palette containers and hidden `#fileInput` are asserted; static controls require `tabIndex>=0`. `tabindex="-1"` → **4/4 failed**; nameless run button → **4/4 failed**. **Open sub-item:** removing `#pkgInstallInput`'s `aria-label` (placeholder remains) still passes **4/4**; section 8.1 says the name source is `aria-label`, so the documented name source is unverified. |
+| QA-P5D-04 - storage evidence citation | Low | **CLOSED** | §8.2 now cites only Phase 1 N1-10 (quota) and FAIL-9 (recovery-key write denied); the unrelated Studio Bus `S5-17…S5-22` citation is gone. |
+| QA-P5D-05 - substring permission guard | Low | **CLOSED** | S6-18 now rejects `new Notification`, `Notification.requestPermission`, Permissions API, geolocation, media devices, `getUserMedia`, `getDisplayMedia`, share, persistent/estimated storage, USB/serial/Bluetooth/HID/wake lock/credentials, directory picker and clipboard read; it also requires the only dotted `navigator.*` surface to be `clipboard`. `new Notification` → **4/4 failed**; `navigator.share` → **4/4 failed**. Residual: `new window.Notification(...)` and `navigator['share']` are not matched (probed; see A.3). |
+| QA-P5D-06 - clipboard payload/log row | Informational | **CLOSED** | S6-18 captures the denied `writeText` argument and requires it to equal the first cell's source; it opens the error log and requires a `Copy failed` row. A wrong payload → **4/4 failed**; a changed log-row message (toast unchanged) → **4/4 failed**. |
+| QA-P5D-07 - Mermaid/MathJax DOM/globals | Informational | **CLOSED** | S6-20 now also requires no `.mjx-container`, no `window.mermaid`/`window.MathJax`/`window.katex`, and no Mermaid/MathJax/Katex request URL. Adding `.mjx-container` after `innerHTML` → **4/4 failed**. |
+
+### A.2 Independently reproduced evidence
+
+| Command | Independent result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK: 208,160 chars** |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --reporter=list` | **12/12 passed** (13.1 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (728 ms) |
+| `npx playwright test tests/phase1-rollback.spec.js --reporter=list` | **2/2 passed** (5.2 s) |
+| `npx playwright test tests/phase5-d-inventory-permissions.spec.js --repeat-each=5 --workers=4` | **60/60 passed** (42.6 s) |
+| `npx playwright test --workers=2` (full matrix) | **750/750 passed** (14.0 min), including rollback 2/2 |
+| `npx playwright test --list` | **750 tests in 22 files** |
+| `node --check tests/phase5-d-inventory-permissions.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| App identity | blob `84342be6...` / SHA-256 `7220600B...` / 256,613 bytes / 6,373 CRLF / 6,374 lines (unchanged) |
+| Working tree | clean before this addendum |
+
+The full-matrix run passed cleanly at `--workers=2`; the coder's earlier 748/750 Firefox `fonts.gstatic.com` CORS console failure did not recur and is not counted as a pass here.
+
+### A.3 Closure mutants (temp copies, `NB_APP_PATH`, removed after use)
+
+| Mutation | Row | Observed |
+| --- | --- | --- |
+| Overlay `#commandPaletteModal` role presentation → dialog | S6-17 | **4/4 failed** (`toHaveAttribute` role) |
+| Inner `.cmd-palette` `aria-labelledby` changed | S6-17 | **4/4 failed** (`toHaveAttribute` aria-labelledby) |
+| Added static `#btnUndocumented` button | S6-17 | **4/4 failed** (static-id subset assertion) |
+| `tabindex="-1"` on `#btnNewNotebook` | S6-17 | **4/4 failed** (`tabIndex >= 0`) |
+| Nameless run button (label and text removed) | S6-17 | **4/4 failed** (name non-empty) |
+| `new Notification(...)` in a function | S6-18 | **4/4 failed** (forbidden pattern) |
+| `navigator.share(...)` in a function | S6-18 | **4/4 failed** (forbidden pattern) |
+| `.mjx-container` span appended to Markdown render | S6-20 | **4/4 failed** (`.mjx-container` count) |
+| Wrong `writeText` payload (`p5d-wrong-payload`) | S6-18 | **4/4 failed** (payload equality) |
+| Changed error-log message only (toast still `Copy failed`) | S6-18 | **4/4 failed** (`toContainText('Copy failed')`) |
+| `#pkgInstallInput` `aria-label` removed (placeholder remains) | S6-17 | **4/4 passed** — **SURVIVOR** (QA-P5D-03 open sub-item) |
+| `new window.Notification(...)` in a function | S6-18 | **4/4 passed** — residual (QA-P5D-05) |
+| `navigator['share'](...)` in a function | S6-18 | **4/4 passed** — residual (QA-P5D-05) |
+| Added `<div role="button" id="btnUndocDiv">` | S6-17 | **4/4 passed** — residual (QA-P5D-02) |
+
+### A.4 Residual risks and limitations
+
+- **QA-P5D-03 placeholder-only name source (open).** `READ_CONTROL` still treats `placeholder` as a name for inputs/selects, and the new S6-17 checks do not assert the documented `aria-label` source for `#pkgInstallInput`. Removing that attribute leaves a placeholder-derived name and the row passes 4/4. The app is still accessible (placeholder is a fallback name), but the §8.1 “name source” column is not enforced. The record's “All findings were addressed” is therefore slightly broader than the test.
+- **QA-P5D-02 custom-control scope.** The reverse inventory covers static `button/input/select/textarea` ids; a new custom `<div role="button" id=...>` is not extracted and passes 4/4. The existing status toggle is explicitly in the runtime static set, so this is a residual edge rather than a current regression.
+- **QA-P5D-05 dotted-access scope.** The positive allowlist only inspects `navigator.<letters>` and the denylist uses dotted/constructor patterns. `new window.Notification(...)` and `navigator['share']` pass 4/4. The specified `new Notification` and `navigator.share` mutants fail, so the finding is closed for the requested standard, but the permission-surface allowlist is not exhaustive.
+- **QA-P5D-04 scope.** The §8.2 storage row is now accurate; storage denial remains Phase 1 evidence (labelled quota/recovery-key doubles), not a re-run in Phase 5.
+- **Scope unchanged.** Chromium + Firefox on `file://` and loopback HTTP; no real OS permission prompts, AT/screen-reader audit, WebKit, or true CDN-denied operation. The Mermaid decision remains “not implemented / separate approval.”
+
+### A.5 Final attestation
+
+- App unchanged at blob `84342be6...`, SHA-256 `7220600B...`, 256,613 bytes, 6,373 CRLF, 6,374 lines; no app diff from `4c90db7` or `a1a297e`.
+- P5-D **12/12**; Phase 4F **6/6**; rollback **2/2**; stability **60/60**; full matrix **750/750** at `--workers=2` (14.0 min); `--list` **750 tests in 22 files**; inline **208,160 chars**; spec parse and `git diff --check` clean.
+- The required closure mutants above fail 4/4 at the intended assertion; the surviving probes are reported in A.3/A.4, not counted as passes.
+- No application, test, workflow, plan, record, trust model or prior audit file was modified by this review; only this addendum is added to the QA report. The working tree is clean after the temp files are removed.
+- I did not weaken, skip, delete or relax any test.
+- Gate G5 is not declared by this report.
+
+---
+
+*Closure review authored by independent QA/QC on 2026-12-05; not the coder and not the Phase 5 auditor.*
