@@ -368,3 +368,78 @@ control. Any SRI/CSP adoption is separate, separately tested work, not a blanket
 - WebKit, real OS pickers, real Pyodide/matplotlib/sql.js, and real network-denial behavior remain
   outside the matrix.
 - Mermaid/MathJax are not rendering features in this remediation.
+
+## 8. Phase 5 control inventory, permissions and rendering-feature decision
+
+### 8.1 Control inventory (S6-17)
+
+The S6-17 scan is DOM-based and runs on Chromium + Firefox on `file://` and loopback HTTP. Every
+visible static control below has a non-empty accessible name, a role (explicit or implicit) and is
+keyboard-focusable; dynamic groups are asserted after the UI creates them. Status/live elements are
+listed for completeness even though they are not focus targets.
+
+| Group | Selector / id | Accessible name source | Role | Keyboard path |
+| --- | --- | --- | --- | --- |
+| Toolbar | `#btnNewNotebook` | visible text | button | Tab / Enter |
+| Toolbar | `#btnLoadExamples` | visible text | button | Tab / Enter |
+| Toolbar | `#btnOpenNotebook` | visible text | button | Tab / Enter |
+| Toolbar | `#btnSaveNotebook` | visible text | button | Tab / Enter |
+| Toolbar | `#btnExportMenu` | visible text + `aria-haspopup` | button | Tab / Enter / ArrowDown |
+| Toolbar | `#btnRunAll` | visible text | button | Tab / Enter |
+| Toolbar | `#btnClearAllOutputs` | visible text | button | Tab / Enter |
+| Toolbar | `#btnToggleWidth` | visible text + `aria-pressed` | button | Tab / Enter |
+| Toolbar | `#btnToggleVarInspector` | visible text + `aria-expanded` | button | Tab / Enter |
+| Toolbar | `#btnCommandPalette` | `aria-label` | button | Tab / Enter |
+| Toolbar | `#btnThemeToggle` | `aria-label` (updates with theme) | button | Tab / Enter |
+| Toolbar | `#fileInput` | `aria-label` | button (file) | picker path |
+| Tabs | `#tabsList` | `aria-label` | tablist | Tab enters the roving tab |
+| Tabs | `#btnAddTab` | `aria-label` | button | Tab / Enter |
+| Tabs | `.tab-item` | `aria-label` (notebook name) | tab, roving `tabindex` | Arrow / Home / End / Enter / Space |
+| Tabs | `.tab-close` | `aria-label` (per notebook) | button | Tab / Enter |
+| Quick add | `.quick-add-btn[data-lang]` | visible text (8 languages) | button | Tab / Enter |
+| Installer | `#pkgInstallInput` | `aria-label` | textbox | Tab / type / Enter |
+| Installer | `#btnInstallPkg` | visible text | button | Tab / Enter |
+| Cell | `.cell-run-btn` | `aria-label` (cell number) | button | Tab / Enter |
+| Cell | `.cell-lang-select` | `aria-label` (cell number) | combobox | Tab / Arrow / type |
+| Cell | `.cell-action-btn` | `aria-label` (action + cell number) | button | Tab / Enter |
+| Export menu | `#exportDropdown [role="menuitem"]` | visible text | menuitem | Arrow / Home / End / Enter / Space / Esc |
+| Inspector | `#varInspectorDrawer` | `aria-label` region | region | toggle from toolbar |
+| Inspector | `#btnRefreshVars` | visible text | button | Tab / Enter |
+| Inspector | `#btnCloseVarInspector` | `aria-label` | button | Tab / Enter / Esc |
+| Error log | `#errorLogDrawer` | `aria-label` region | region | toggle from status |
+| Error log | `#btnClearErrorLog` | visible text | button | Tab / Enter |
+| Error log | `#btnCloseErrorLog` | `aria-label` | button | Tab / Enter / Esc |
+| Error rows | `[data-error-action]` (copy/dismiss) | `aria-label` | button | Tab / Enter |
+| Status | `#saveStatusItem` | visible text + live | status | announcement only |
+| Status | `#statusErrorIndicator` | `aria-label` | button | Tab / Enter |
+| Status | `#statusPythonRuntime` | visible text + live | status | announcement only |
+| Status | `#pyodideBanner` | visible text + live | status | announcement only |
+| Status | `#toastMessage` | visible text + live | status | announcement only |
+| Palette | `#commandPaletteModal` | `aria-labelledby` | dialog (`aria-modal`) | F1 / Ctrl+K / Ctrl+Shift+P |
+| Palette | `#cmdPaletteInput` | `aria-label` | combobox | type / Arrow / Enter / Esc |
+| Palette | `#cmdPaletteList` `[role="option"]` | visible text | listbox/option | `aria-activedescendant` from the input |
+
+### 8.2 Permission and denial inventory (S6-18)
+
+No new browser permission is requested in Phase 5. The app uses only the surfaces below, and each
+denial path is explicit (no false success), per the Phase 1 and Phase 4 contracts.
+
+| Surface | API / trigger | Denial/fallback behavior | Evidence |
+| --- | --- | --- | --- |
+| Browser storage | `localStorage` on every save | Quota/denial keeps the dirty state, reports failure honestly, keeps edits in memory and offers recovery; no false "saved". | Phase 1 N1-10, FAIL-9; Phase 4 S5-17…S5-22 |
+| Clipboard | `navigator.clipboard.writeText` via per-cell/error Copy | Missing API reports unavailable; rejection reports `Copy failed: …`; success only after the promise resolves. | Phase 4 S5-24a/b/c |
+| Open file picker | `showOpenFilePicker` | Cancel is silent; a non-cancel error is logged and falls back to the hidden file input; no partial import. | Phase 4 S5-25/25b |
+| Save file picker | `showSaveFilePicker` | Cancel is silent; a non-cancel error falls back to a download; if that fails, `Save failed: …` and the unsaved flag stays set. | Phase 4 S5-26 |
+| Downloads | Blob/object URL/anchor | Success only after the click attempt; forced failures show `Export failed: …`/`Save failed: …`; the object URL is revoked. | Phase 4 S5-23/23b/23c |
+| Essential CDN | CodeMirror at boot | Missing core shows the non-destructive dependency panel and stops before storage; a partial core-only failure still fails closed (documented page-error noise). | Phase 5 S6-15 |
+| Optional CDN | js-yaml/marked/DOMPurify/Pyodide/sql.js | Lazy/fail-closed errors; no host fallback and no unsanitized render. | Phase 2/3 rows |
+| Not requested | notifications, geolocation, camera/mic, display capture, persistent storage, directory picker, Permissions API | The source contains no call to these APIs; the S6-18 guard asserts their absence. | Phase 5 S6-18 |
+
+### 8.3 Mermaid/MathJax decision (S6-20)
+
+Mermaid and MathJax are **not implemented** and are **not** part of this remediation. A fence whose
+info string is `mermaid` (or any other language) is rendered as ordinary code inside `<pre><code>`;
+no Mermaid/MathJax dependency, script, global or stylesheet is loaded, and their absence introduces no
+console error. Rendering parity is a separate feature milestone that requires explicit approval, a
+pinned dependency and its own trust/threat analysis before it is added. The current behavior is
+covered by S6-09 and S6-20.

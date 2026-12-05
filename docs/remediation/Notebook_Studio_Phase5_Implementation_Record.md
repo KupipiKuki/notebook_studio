@@ -395,3 +395,68 @@ Evidence on the unchanged app blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (S
 6,374 lines): P5-C matrix **8/8**; prior-batch control **6 failed / 2 passed**; stability **40/40**;
 full matrix **738/738** at `--workers=2` (13.5 min) including rollback **2/2**; `--list` **738 tests
 in 21 files**; inline syntax **OK (208,160 chars)**; spec parse and scoped `git diff --check` clean.
+
+## 4. Batch P5-D — control inventory, permissions and Mermaid decision (S6-17, S6-18, S6-20)
+
+### 4.1 Scope
+
+Handoff §8: an automated control inventory whose documented table matches the source; an inventory of
+denied permissions/fallbacks that behaves per the Phase 1/4 contracts and requests no new permission;
+and a documented Mermaid/MathJax decision (not implemented; separate approval) with a mermaid-looking
+fence still rendering as code and no new console error.
+
+### 4.2 Change register
+
+| Area | Change |
+| --- | --- |
+| Shipped app | **Unchanged** from the P5-C final build: blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`, SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes / 6,373 CRLF / 6,374 lines. No permission, rendering feature or dependency was added. |
+| Tests | Added `tests/phase5-d-inventory-permissions.spec.js` (S6-17 runtime inventory, S6-18 denial inventory + clipboard denial, S6-20 Mermaid render/no-error, plus static docs/source guards), both browsers, `file://` + loopback HTTP, no `.skip`/`.only`, no fixed sleeps. |
+| Docs | Trust model §8.1 control inventory, §8.2 permission/denial inventory, §8.3 Mermaid/MathJax decision; this record section. |
+
+### 4.3 Behavior notes
+
+- Every visible static control (toolbar, tabs, quick-add, installer, cell actions, export menu,
+  drawers, status, palette) has a non-empty accessible name, a role and a keyboard path; dynamic
+  controls are checked after the UI creates them (tab close buttons, export menu items, palette
+  options, error-row copy/dismiss).
+- No new browser permission is requested. Storage, clipboard, open/save pickers and downloads keep
+  their Phase 1/4 denial contracts; the S6-18 static guard rejects permission APIs the app does not
+  use (notifications, geolocation, camera/mic, display capture, persistent storage, directory picker,
+  Permissions API).
+- Mermaid/MathJax are not implemented: `mermaid` fences render as code, no Mermaid/MathJax asset or
+  global is loaded, and their absence produces no console error. Any parity feature is separate,
+  separately approved work.
+
+### 4.4 Tests added (`tests/phase5-d-inventory-permissions.spec.js`)
+
+| Row | Assertion |
+| --- | --- |
+| S6-17 | On file:// and loopback HTTP in both browsers: every documented static control is present, visible, has a non-empty accessible name and a role, and can take focus; tabs/close, export menu items, palette combobox/options and error-row copy/dismiss are checked after creation; no positive `tabindex`; the trust-model inventory table contains every selector/id the scan covers. |
+| S6-18 | A denied `navigator.clipboard.writeText` reports `Copy failed: …` (or unavailable) without a page error and logs the failure; the source requests no new permission API (notifications/geolocation/camera/mic/display/persistent storage/directory picker/Permissions API) and the documented permission/denial inventory matches the Phase 1/4 evidence rows. |
+| S6-20 | A Markdown cell with a `mermaid` fence renders `<pre><code>graph TD; A-->B</code></pre>`, creates no `.mermaid`/MathJax DOM, produces no console/page error mentioning mermaid/MathJax, and the source loads no Mermaid/MathJax asset; the trust model documents “not implemented / separate approval”. |
+
+### 4.5 Evidence
+
+- P5-D matrix: **12/12 passed** (S6-17, S6-18, S6-20 × `file://`/HTTP × Chromium/Firefox).
+- Non-vacuity mutants (temp app copies under `%TEMP%`, no tracked file edited): a positive
+  `tabindex="2"` made S6-17 fail 4/4; a `void navigator.permissions;` line made S6-18 fail 4/4;
+  a `/* mermaid */` marker made S6-20 fail 4/4. The temp files were removed.
+- Prior-batch control: the shipped app is byte-identical to the P5-C final build
+  (`84342be6…`), so a P5-C-final control is the candidate itself and passes 12/12 by construction;
+  test strength is demonstrated by the mutants above rather than by a byte-identical control.
+- Stability (`--repeat-each=5`, P5-D spec): **60/60 passed** (43.4 s).
+- Full matrix: **750/750 passed** at `--workers=2` (14.0 min), including rollback **2/2**;
+  `--list`: **750 tests in 22 files**; inline syntax: **OK (208,160 chars)**; spec parse
+  (`node --check`) and scoped `git diff --check`: clean.
+- Shipped-app identity re-verified unchanged: blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c`,
+  SHA-256 `7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`, 256,613 bytes /
+  6,373 CRLF / 6,374 lines.
+
+### 4.6 Limitations and non-claims
+
+- The inventory is a DOM/Playwright subset, not a complete accessibility-tree or AT audit; status/live
+  elements are intentionally not focus targets.
+- Denial behavior is exercised with labeled API-boundary doubles (clipboard here; storage/pickers in
+  Phase 1/4), not real OS permission prompts; real network denial is outside the matrix.
+- The Mermaid decision is “not implemented”, not a rendering-parity claim; a future Mermaid/MathJax
+  feature requires separate approval, a pinned dependency and its own threat analysis.
