@@ -416,3 +416,87 @@ Attestation:
 - No test was weakened, skipped, deleted or relaxed; no fixed sleeps were added. All mutants were
   temp copies and are removed; the only repository change from this review is this addendum.
 - Gate G5 is **not** declared by this report.
+
+---
+
+## Addendum 2 (2026-12-05): final QA-P5B-01/02/04 closure and S6-13 sandbox on `1ef5616`
+
+Reviewed final follow-up HEAD **`1ef5616dbfb2e34c47bcc88a2065d9aa4e23920f`** ("P5-B QA
+follow-up: mutant-strength newest-wins, runtime-hold and boundary checks"), parent `035f3f8` (the
+second QA report), base `4fecf2f`. The commit changes only `tests/phase5-b-ui-states.spec.js`
+(+53/-10), record sections 2.4/2.7, and the cycle log. The shipped app remains unchanged: blob
+`5ad13720832330c68b487f99c0192e77b4364bdf`, SHA-256
+`AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246`, 254,087 bytes / 6,304 CRLF /
+6,305 lines. `git diff 035f3f8..1ef5616 -- scripts/notebook-studio.html` is empty. All temp mutants
+are under `%TEMP%` and were removed; the only repository change from this review is this addendum.
+
+### B.1 Independently reproduced results
+
+| Command | Result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK (207,019 chars)** |
+| `npx playwright test tests/phase5-b-ui-states.spec.js --reporter=list` | **28/28 passed** (17.2 s) |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (1.3 s) |
+| P5-A control via `NB_APP_PATH`, SHA-256 `AE964E5C...` | **28/28 passed** (17.0 s) |
+| Stability `--repeat-each=5 --workers=4` | **140/140 passed** (1.3 min) |
+| `npx playwright test --workers=2 --reporter=list` | **730/730 passed** (13.6 min), clean first pass |
+| `npx playwright test --list` | **730 tests in 20 files** |
+| `node --check tests/phase5-b-ui-states.spec.js` | **OK** (exit 0) |
+| `git diff --check` | **clean** (exit 0) |
+| `git diff 035f3f8..1ef5616 -- scripts/notebook-studio.html` | **empty** (exit 0) |
+
+No timeout, CDN error or other environment-only result occurred in the full run; rollback's two
+tests passed inside the full matrix. No result was counted as a pass without an executed assertion.
+
+### B.2 Mutant verification
+
+Temp app copies were run through `NB_APP_PATH` on Chromium for `file://` and HTTP (2 tests per row),
+and removed afterwards.
+
+| Finding | Temp mutation | Observed | Interpretation |
+| --- | --- | --- | --- |
+| QA-P5B-01 | Remove `if (mySeq !== inspectorSeq) return;` | **2 failed** at the slow-row MutationObserver assertion | newest-wins is now discriminating |
+| QA-P5B-02 | Emit success toast before awaiting `getPyodide` | **2 failed** at the held-load no-success assertion | pre-runtime false success is now caught |
+| QA-P5B-02 | Log a second distinct error on failure | **2 failed** at `errorsBefore + 1` | exactly-one-error remains pinned |
+| QA-P5B-04 | Remove `height > 20000` | **2 failed** at 20,100 px (height became 20,100) | the boundary is now outside the deadband |
+| QA-P5B-03 | Change the CSS iframe sandbox to `allow-scripts` | **2 failed** at the no-`allow-*` assertion | allow-less sandbox assertion is genuine |
+
+### B.3 S6-13 sandbox wording
+
+The test now asserts the CSS iframe's `sandbox` attribute is non-null and contains no `allow-*`
+token; the shipped value is `sandbox=""`, and the `allow-scripts` mutant fails 2/2. This is an
+**allow-less** assertion, not a strict `sandbox === ""` assertion. Record section 2.7 says "empty
+(no `allow-*`) sandbox", which is accurate for the shipped value but slightly broader than the test
+condition; an unknown non-allow token would pass. This is informational wording only—the security
+property (no sandbox capability) is tested—and does not reopen QA-P5B-03. If exact emptiness is
+wanted, assert `sandbox === ''` or change the record wording to "allow-less".
+
+### B.4 Final finding status
+
+| Finding | Status | Verification |
+| --- | --- | --- |
+| **QA-P5B-01** | **CLOSED** | MutationObserver records every inspector render; removing the `mySeq` guard fails S6-10 2/2, while the guarded fast-row and close/focus path passes. |
+| **QA-P5B-02** | **CLOSED** | Held `loadPyodide` plus held micropip; the pre-load premature-success mutant and the double-error mutant each fail 2/2; the post-load held-install assertion remains in the same row. |
+| **QA-P5B-03** | **CLOSED** | CSS iframe body hostile background, zero scripts and no `allow-*` sandbox; `executeCss` no-op and `allow-scripts` mutants fail 2/2. See the informational empty-vs-allow-less wording note. |
+| **QA-P5B-04** | **CLOSED** | 20,000 accepted / 20,100 rejected through the real ResizeObserver; removing the upper bound fails 2/2. CSS preview and host-scroll checks remain. |
+| **QA-P5B-05** | **CLOSED** | Status colour measured; record §2.3 narrowed to body/editor/status. |
+| **QA-P5B-06** | **CLOSED** | Fixture base64 prefix and 360 px containment asserted. |
+
+### B.5 Final verdict and attestation
+
+**P5-B QA/QC final verdict: PASS.** All QA-P5B-01..06 findings are closed. The final spec passes
+28/28 on both origins and browsers, the prior-batch control passes 28/28, the Phase 4 guards pass
+6/6, stability passes 140/140, the full matrix passes 730/730 at `--workers=2`, `--list` is 730 tests
+in 20 files, inline syntax is 207,019 chars, and the spec parse and diff checks are clean. The app is
+byte-identical to the P5-A final build and no application defect is claimed. The only residual is the
+informational S6-13 "empty" vs "allow-less" wording note in B.3.
+
+Attestation:
+
+- App identity unchanged: blob `5ad1372...`, SHA-256 `AE964E5C...`, 254,087 bytes / 6,304 CRLF /
+  6,305 lines; app diff empty.
+- No test was weakened, skipped, deleted or relaxed; no fixed sleep was added. All mutants were temp
+  copies and were removed.
+- This review modified no prior report, plan, record or fixture; the only repository change from
+  this review is this addendum.
+- Gate G5 is **not** declared by this report.
