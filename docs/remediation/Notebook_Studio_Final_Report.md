@@ -162,6 +162,9 @@ counted as a pass.
   `scripts/notebook-studio.html`, run `git apply --whitespace=nowarn Notebook_Studio_Final.patch`;
   the result is SHA-256 `7220600B…`, blob `84342be6…`, 256,613 bytes — byte-for-byte identical to
   the frozen final. The guard `tests/phase6-final-package.spec.js` re-runs this proof.
+- `.gitattributes` pins the audited line endings and treats the raw patch as binary
+  (`-text -whitespace`), so the patch's faithful source whitespace is not a diff-hygiene error and
+  the app/docs/specs check out with the same bytes on other platforms.
 
 ## 8. Safe rollback (S7-07)
 

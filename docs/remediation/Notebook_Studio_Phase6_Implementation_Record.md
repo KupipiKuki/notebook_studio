@@ -73,6 +73,9 @@ CDN/environment-noise failure is counted as a pass.
 - `git diff -w --stat …` → **3,693 insertions, 531 deletions** (81 whitespace-only changes).
 - `git diff --check` → clean (the two documented prior-phase exceptions remain unchanged and are not
   introduced by Phase 6).
+- `.gitattributes` pins the audited line endings (app/plan/specs/docs CRLF, baseline fixture raw LF)
+  and marks the raw patch `-text -whitespace`, so the patch's byte-faithful source whitespace is not
+  reported as a repository whitespace error.
 - Feature inventory and intentional compatibility changes: report §4.
 
 ### 3.5 Dispositions

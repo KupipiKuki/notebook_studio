@@ -1,0 +1,10 @@
+# Preserve the audited bytes across platforms (core.autocrlf varies).
+# The shipped app is audited as CRLF; the baseline fixture is a raw LF byte copy.
+scripts/notebook-studio.html text eol=crlf
+notebook_studio_remediation_plan.md text eol=crlf
+tests/*.spec.js text eol=crlf
+docs/*.md text eol=crlf
+docs/**/*.md text eol=crlf
+# The raw unified patch must keep its exact bytes and faithful source whitespace.
+docs/remediation/Notebook_Studio_Final.patch -text -whitespace
+tests/fixtures/rollback-baseline.html -text
