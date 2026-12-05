@@ -313,3 +313,79 @@ Attestation:
 - No test was weakened, skipped, deleted or relaxed; the remediation adds assertions and only fixes token colour/name metadata.
 - Temporary mutations were made only in `%TEMP%` copies and removed; the repository app/tests/records/plan were not modified.
 - The only repository change from this re-review is this addendum to the QA report.
+
+---
+
+## Addendum (2026-12-05): auditor-remediation verification on `4b75eb6`
+
+Reviewed auditor-remediation HEAD **`4b75eb6be6e69da7aeb95f6b9df872e99e29f9fb`** ("P5-A auditor remediation: palette repeat-open, export-menu contract, record alignment"), parent `bed48e1` (independent Phase 5A auditor decision), on top of the prior QA closure `e5a5c2d`. Branch `wp/phase1`; origin `07630d4`; working tree clean at the start and after every run. The commit touches four files: `scripts/notebook-studio.html`, `tests/phase5-a-accessibility.spec.js`, the Phase 5 implementation record and the cycle log. No prior QA/audit report, plan, Phase 4 record/protocol, handoff or rollback fixture was modified. The only repository change from this re-review is this addendum.
+
+### B.1 New identity and record agreement
+
+| Item | Value |
+| --- | --- |
+| Remediation HEAD | `4b75eb6be6e69da7aeb95f6b9df872e99e29f9fb` |
+| App git blob | `5ad13720832330c68b487f99c0192e77b4364bdf` |
+| App SHA-256 (CRLF working tree) | `AE964E5CDA5C521FBE9FEC687B5E9AB17BCC9E51482676F8A289BDAB1109B246` |
+| App bytes / CRLF / lines | **254,087 / 6,304 / 6,305** |
+| Record §1.4 / §1.9 match | Yes - blob, SHA-256, bytes, CRLF and lines match the P5-A auditor-remediation row |
+| Plan git blob | `9941b6ba12fc6423a3ec81a530c97ac72ac964fc` (unchanged) |
+
+The app diff is limited to the repeated-open guard in `openCommandPalette()`; the test diff adds S6-01b and the repeated-open assertions. No storage/schema/Bus/output-persistence/dependency change was introduced.
+
+### B.2 Independent command results
+
+| Command | Result |
+| --- | --- |
+| `node tests/check-inline-syntax.mjs` | **OK (207,019 chars)** |
+| `npx playwright test tests/phase5-a-accessibility.spec.js --reporter=list` | **32/32 passed** (19.3 s): 8 tests x 2 origins x 2 browsers |
+| `npx playwright test tests/phase4-f-static-guards.spec.js --reporter=list` | **6/6 passed** (593 ms) |
+| G4 control via `NB_APP_PATH` at SHA-256 `7733AD4A...`, 241,891 bytes | **32/32 failed**, every test/browser/origin; no timeout accepted as a pass |
+| `npx playwright test --workers=3 --reporter=line` | **702/702 passed** (9.2 min), clean first pass, no CDN/CORS noise |
+| Stability `--repeat-each=5 --workers=4` | **160/160 passed** (1.4 min) |
+| `tests/phase1-rollback.spec.js` | **2/2 passed** (4.8 s) |
+| `npx playwright test --list` | **702 tests in 19 files** |
+| `node --check tests/phase5-a-accessibility.spec.js` | **OK** |
+| `git diff --check` | **clean** |
+
+The spec still contains no `.skip(`, `.only(`, `test.fixme`, `waitForTimeout(` or fixed sleep; the only timeout is the operational `test.setTimeout(120000)`. The remediation diff only adds or strengthens assertions; no prior assertion was removed or relaxed.
+
+### B.3 AUD-P5A-01 verification: repeated palette open
+
+The app now early-returns from `openCommandPalette()` when `#commandPaletteModal` already has `show`, focuses the input and leaves `paletteOpener` untouched. S6-03 opens with F1, presses F1 again while the dialog is visible, then Esc and asserts focus returns to `#btnCommandPalette`. The full 32-test matrix passes.
+
+A temporary app copy outside the repository removed only that early-return block. Running S6-03 through `NB_APP_PATH` produced **4/4 failures** at:
+
+```text
+Error: expect(locator).toBeFocused() failed
+Locator: locator('#btnCommandPalette')
+Expected: focused
+Received: inactive
+```
+
+This reproduces the old BODY-focus edge and confirms the new assertion is non-vacuous. The temp copy was removed.
+
+### B.4 AUD-P5A-02 verification: export-menu contract
+
+S6-01b passes on all four matrix legs. It verifies the menu opens with the first item focused, ArrowDown/ArrowUp and Home/End move focus, Esc closes and restores `#btnExportMenu` with `aria-expanded=false`, and Tab closes the menu and continues focus to `#btnRunAll`. The record §1.2 export-menu row now says: "Esc closes and returns focus to the trigger; Tab closes and lets focus continue to the next control (native menu order)." That matches the shipped behavior and the test; the prior "focus return to the trigger" claim for Tab is gone.
+
+### B.5 AUD-P5A-03 verification: record wording
+
+Record §1.2 now states dark `--accent`/gradient start `#5f62ec` and white text **4.73:1**, matching the shipped token (independently computed 4.725). It also states that icon-only controls are explicitly labelled and that the SVG glyph inside a labelled control is `aria-hidden` where purely decorative, while acknowledging that some toolbar inline icons are not individually marked but no control lacks a name. The 32-test P5-A run verifies the control names; no remaining overstatement was found in §1.2.
+
+### B.6 Finding status
+
+| Finding | Status | Verification |
+| --- | --- | --- |
+| AUD-P5A-01 (Low) | **CLOSED** | Early-return guard present; S6-03 repeated-open path passes; removing the guard makes S6-03 fail 4/4 at `#btnCommandPalette` focus. |
+| AUD-P5A-02 (Low) | **CLOSED** | Record corrected; S6-01b pins arrows/Home/End, Esc restore and Tab continuation to `#btnRunAll`; all 32 P5-A tests pass. |
+| AUD-P5A-03 (Informational) | **CLOSED** | §1.2 states `#5f62ec` with accurate contrast and icon-labelling wording; no overstatement found. |
+| AUD-P5A-04..07 (Informational) | **CLOSED as recorded** | The record §1.9 retains the P5-E live-identity obligation and the token-class/tab-scroll/AT/duplicate-name residuals; none is reopened as a P5-A blocker. P5-E must still implement S6-21/S6-22 and re-check AT/focus-outline scope before G5. |
+
+The prior finding statuses from A.5 and the original section 7 are retained; this addendum only records the auditor-remediation closure.
+
+### B.7 Final P5-A verdict
+
+**P5-A QA/QC verdict: PASS.** AUD-P5A-01 and AUD-P5A-02 are closed on `4b75eb6`; AUD-P5A-03 is closed as documentation; AUD-P5A-04..07 remain documented informational residuals with the live-identity guard explicitly assigned to P5-E. The P5-A matrix is **32/32**, the G4 control is **32/32 failed**, the full matrix is **702/702**, stability is **160/160**, rollback is **2/2**, `--list` is **702 tests in 19 files**, inline is **207,019 chars**, and the parse/diff checks are clean. No test was weakened, skipped, deleted or relaxed.
+
+**Gate G5 is NOT declared by this report.** P5-B..P5-E, the P5-E live-identity guard and the final G5 package remain outstanding; only the final independent audit may declare G5.
