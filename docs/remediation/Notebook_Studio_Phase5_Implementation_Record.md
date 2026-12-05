@@ -416,9 +416,10 @@ fence still rendering as code and no new console error.
 ### 4.3 Behavior notes
 
 - Every visible static control (toolbar, tabs, quick-add, installer, cell actions, export menu,
-  drawers, status, palette) has a non-empty accessible name, a role and a keyboard path; dynamic
-  controls are checked after the UI creates them (tab close buttons, export menu items, palette
-  options, error-row copy/dismiss).
+  drawers, status, palette) has a non-empty accessible name, a role and a non-negative tab index (a
+  real Tab stop, not merely a successful `focus()`); dynamic controls are checked after the UI
+  creates them (tab close buttons, export menu items, palette options, error-row copy/dismiss); the
+  source's static control ids are a subset of the documented inventory.
 - No new browser permission is requested. Storage, clipboard, open/save pickers and downloads keep
   their Phase 1/4 denial contracts; the S6-18 static guard rejects permission APIs the app does not
   use (notifications, geolocation, camera/mic, display capture, persistent storage, directory picker,
@@ -431,9 +432,9 @@ fence still rendering as code and no new console error.
 
 | Row | Assertion |
 | --- | --- |
-| S6-17 | On file:// and loopback HTTP in both browsers: every documented static control is present, visible, has a non-empty accessible name and a role, and can take focus; tabs/close, export menu items, palette combobox/options and error-row copy/dismiss are checked after creation; no positive `tabindex`; the trust-model inventory table contains every selector/id the scan covers. |
-| S6-18 | A denied `navigator.clipboard.writeText` reports `Copy failed: …` (or unavailable) without a page error and logs the failure; the source requests no new permission API (notifications/geolocation/camera/mic/display/persistent storage/directory picker/Permissions API) and the documented permission/denial inventory matches the Phase 1/4 evidence rows. |
-| S6-20 | A Markdown cell with a `mermaid` fence renders `<pre><code>graph TD; A-->B</code></pre>`, creates no `.mermaid`/MathJax DOM, produces no console/page error mentioning mermaid/MathJax, and the source loads no Mermaid/MathJax asset; the trust model documents “not implemented / separate approval”. |
+| S6-17 | On file:// and loopback HTTP in both browsers: every documented static control is present, visible, has a non-empty accessible name, a role and a non-negative tab index (a real Tab stop); run/lang controls, drawer regions, the palette overlay/inner dialog/listbox and the hidden file input have their exact role/label attributes; tabs/close, export menu items, palette combobox/options and error-row copy/dismiss are checked after creation; no positive `tabindex`; the trust-model inventory table contains every selector/id the scan covers, and every static source control id is in that documented set. |
+| S6-18 | A denied `navigator.clipboard.writeText` receives exactly the cell source, reports `Copy failed: …` (or unavailable) without a page error, logs the failure and shows it in the error-log row; the source requests no permission API outside the documented inventory (notifications/geolocation/media/display/share/USB/serial/Bluetooth/HID/wake lock/credentials/persistent storage/directory picker/Permissions API/clipboard read) and the only `navigator.*` surface is `clipboard`; the documented permission/denial inventory is present. |
+| S6-20 | A Markdown cell with a `mermaid` fence renders `<pre><code>graph TD; A-->B</code></pre>`, creates no `.mermaid`/`.katex`/`.mjx-container` DOM, defines no Mermaid/MathJax/Katex global, requests no Mermaid/MathJax/Katex asset, produces no console/page error mentioning them, and the source loads no such asset; the trust model documents “not implemented / separate approval”. |
 
 ### 4.5 Evidence
 
@@ -460,3 +461,27 @@ fence still rendering as code and no new console error.
   Phase 1/4), not real OS permission prompts; real network denial is outside the matrix.
 - The Mermaid decision is “not implemented”, not a rendering-parity claim; a future Mermaid/MathJax
   feature requires separate approval, a pinned dependency and its own threat analysis.
+
+### 4.7 P5-D QA remediation (QA-P5D-01…07)
+
+Independent QA report `docs/audit/Notebook_Studio_Phase5D_QAQC.md` (commit `4c90db7`) returned
+**PASS WITH FINDINGS**. All findings were addressed; the shipped app is unchanged.
+
+| Finding | Resolution |
+| --- | --- |
+| QA-P5D-01 (Medium): the §8.1 palette row attributed `aria-labelledby`/dialog to `#commandPaletteModal`, which is `role=presentation`; the dialog is the child `.cmd-palette`. | Trust model §8.1 now has separate overlay (`#commandPaletteModal`, presentation) and dialog (`.cmd-palette`, `role=dialog`, `aria-modal=true`, `aria-labelledby=cmdPaletteLabel`) rows, plus the labelled listbox; S6-17 asserts those exact attributes and the non-empty label. |
+| QA-P5D-02 (Low): the inventory was one-directional; an added undocumented control passed. | S6-17 now extracts every static `button/input/select/textarea` id from the pre-script markup and requires each to be in the documented id set, in addition to the existing doc-wide marker check. |
+| QA-P5D-03 (Low): run/lang names/roles and drawer/palette containers were not checked; `focus()` is not a Tab stop. | S6-17 asserts run/lang name/role and a non-negative tab index, inspector/error-log region roles and labels, palette overlay/dialog/list attributes, and the hidden file input's type/name; static controls require `tabIndex >= 0`. |
+| QA-P5D-04 (Low): §8.2 storage evidence cited the Studio Bus rows S5-17…S5-22. | §8.2 now cites only Phase 1 N1-10 (quota) and FAIL-9 (recovery-key write denied). |
+| QA-P5D-05 (Low): the permission guard was a short denylist. | S6-18 now rejects notifications, geolocation, media devices, capture, share, USB/serial/Bluetooth/HID/wake lock/credentials, persistent storage, directory picker, Permissions API and clipboard read, and adds a positive allowlist that the only `navigator.*` surface is `clipboard`. |
+| QA-P5D-06 (Informational): the clipboard payload and log-row text were not checked. | S6-18 records the denied `writeText` payload and requires it to equal the cell source; it opens the error log and requires a `Copy failed` row. |
+| QA-P5D-07 (Informational): only `.mermaid`/`.katex` were checked. | S6-20 also requires no `.mjx-container`, no `window.mermaid`/`window.MathJax`/`window.katex`, and no Mermaid/MathJax/Katex request URL. |
+
+Evidence on the unchanged app blob `84342be6cd84f3ad312ac747aeb2d1c70e76a33c` (SHA-256
+`7220600BFFAC3BECA24CBD15A2812CB11B9B54EE73475AF50923794D8369A21C`; 256,613 bytes / 6,373 CRLF /
+6,374 lines): P5-D matrix **12/12**; QA-survivor mutants each failed 4/4 (undocumented static control,
+`tabindex="-1"`, nameless run button, `new Notification`, added `.mjx-container`); stability **60/60**
+(49.2 s); full matrix **750/750** at `--workers=2` (14.1 min) — an earlier attempt was 748/750 from
+Firefox `fonts.gstatic.com` CORS console noise in Phase 5-A S6-07 and was not counted; rollback
+**2/2**; `--list` **750 tests in 22 files**; inline syntax **OK (208,160 chars)**; spec parse and
+scoped `git diff --check` clean.

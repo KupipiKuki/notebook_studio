@@ -57,7 +57,7 @@ const INVENTORY = [
   '[data-error-action]',
   '#saveStatusItem', '#statusErrorIndicator', '#statusPythonRuntime',
   '#pyodideBanner', '#toastMessage',
-  '#commandPaletteModal', '#cmdPaletteInput', '#cmdPaletteList',
+  '#commandPaletteModal', '.cmd-palette', '#cmdPaletteLabel', '#cmdPaletteInput', '#cmdPaletteList',
 ];
 
 // Two notebooks so the tab/close groups exist; the first cell throws so the
@@ -170,6 +170,9 @@ for (const origin of ORIGINS) {
         expect(row.name, row.sel).not.toBe('');
         expect(row.role, row.sel).not.toBe('');
         expect(row.focusable, row.sel).toBe(true);
+        // QA-P5D-03: focus() also succeeds on tabindex="-1"; a real Tab stop
+        // needs a non-negative programmatic tab index.
+        expect(row.tabIndex, row.sel).toBeGreaterThanOrEqual(0);
       }
 
       // Tabs: role=tab names, roving tabindex, real named close buttons.
@@ -197,7 +200,15 @@ for (const origin of ORIGINS) {
       await page.locator('#tabsList .tab-close').first().focus();
       await expect(page.locator('#tabsList .tab-close').first()).toBeFocused();
 
-      // Cell controls.
+      // Cell controls: name, role and Tab-stop, not merely focus().
+      for (const sel of ['.cell-run-btn', '.cell-lang-select']) {
+        const row = (await page.evaluate(READ_CONTROL, [sel]))[0];
+        expect(row.missing, sel).toBeUndefined();
+        expect(row.name, sel).not.toBe('');
+        expect(row.role, sel).not.toBe('');
+        expect(row.tabIndex, sel).toBeGreaterThanOrEqual(0);
+        expect(row.focusable, sel).toBe(true);
+      }
       await page.locator('.cell-run-btn').first().focus();
       await expect(page.locator('.cell-run-btn').first()).toBeFocused();
       await page.locator('.cell-lang-select').first().focus();
@@ -222,6 +233,9 @@ for (const origin of ORIGINS) {
       // Inspector controls after opening the drawer.
       await page.click('#btnToggleVarInspector');
       await expect(page.locator('#varInspectorDrawer')).toHaveClass(/open/);
+      // QA-P5D-03: drawer container semantics, not just its buttons.
+      await expect(page.locator('#varInspectorDrawer')).toHaveAttribute('role', 'region');
+      await expect(page.locator('#varInspectorDrawer')).toHaveAttribute('aria-label', 'Variable inspector');
       for (const sel of ['#btnRefreshVars', '#btnCloseVarInspector']) {
         const row = (await page.evaluate(READ_CONTROL, [sel]))[0];
         expect(row.name, sel).not.toBe('');
@@ -235,6 +249,8 @@ for (const origin of ORIGINS) {
       await expect(page.locator('.output-error')).toBeVisible({ timeout: 30000 });
       await page.click('#statusErrorIndicator');
       await expect(page.locator('#errorLogDrawer')).toBeVisible();
+      await expect(page.locator('#errorLogDrawer')).toHaveAttribute('role', 'region');
+      await expect(page.locator('#errorLogDrawer')).toHaveAttribute('aria-label', 'Error log');
       for (const sel of ['#btnClearErrorLog', '#btnCloseErrorLog']) {
         const row = (await page.evaluate(READ_CONTROL, [sel]))[0];
         expect(row.name, sel).not.toBe('');
@@ -254,8 +270,16 @@ for (const origin of ORIGINS) {
       }
       await page.click('#btnCloseErrorLog');
 
-      // Palette combobox/listbox names and keyboard target.
+      // Palette overlay/dialog/list semantics, combobox names and keyboard target.
       await page.click('#btnCommandPalette');
+      await expect(page.locator('#commandPaletteModal')).toHaveAttribute('role', 'presentation');
+      const paletteDialog = page.locator('.cmd-palette');
+      await expect(paletteDialog).toHaveAttribute('role', 'dialog');
+      await expect(paletteDialog).toHaveAttribute('aria-modal', 'true');
+      await expect(paletteDialog).toHaveAttribute('aria-labelledby', 'cmdPaletteLabel');
+      expect((await page.locator('#cmdPaletteLabel').textContent()).trim().length).toBeGreaterThan(0);
+      await expect(page.locator('#cmdPaletteList')).toHaveAttribute('role', 'listbox');
+      await expect(page.locator('#cmdPaletteList')).toHaveAttribute('aria-label', 'Commands');
       const input = page.locator('#cmdPaletteInput');
       await expect(input).toHaveAttribute('role', 'combobox');
       await expect(input).toBeFocused();
@@ -276,11 +300,27 @@ for (const origin of ORIGINS) {
         els.filter((el) => Number(el.getAttribute('tabindex')) > 0).length);
       expect(positive).toBe(0);
 
+      // QA-P5D-03: the hidden file input still carries an explicit name/type.
+      const fileInput = page.locator('#fileInput');
+      await expect(fileInput).toHaveAttribute('type', 'file');
+      expect(((await fileInput.getAttribute('aria-label')) || '').trim().length).toBeGreaterThan(0);
+
+      // QA-P5D-02: source controls are a subset of the documented inventory.
+      const appSource = fs.readFileSync(appPath, 'utf8');
+      const markup = appSource.slice(0, appSource.indexOf('<script>'));
+      const staticIds = Array.from(markup.matchAll(
+        /<(?:button|input|select|textarea)\b[^>]*\sid="([A-Za-z0-9_-]+)"/g
+      )).map((m) => m[1]);
+      expect(staticIds.length).toBeGreaterThan(10);
+      const documentedIds = new Set(INVENTORY
+        .filter((m) => m.startsWith('#') && m.indexOf(' ') === -1 && m.indexOf('[') === -1)
+        .map((m) => m.slice(1)));
+      for (const id of staticIds) expect(documentedIds.has(id), id).toBe(true);
+
       // The documented table names every inventoried selector/id.
       const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
       expect(trust).toContain('### 8.1 Control inventory');
       for (const marker of INVENTORY) expect(trust, marker).toContain(marker);
-      const appSource = fs.readFileSync(appPath, 'utf8');
       for (const marker of INVENTORY) {
         if (marker.startsWith('#') && marker.indexOf(' ') === -1 && marker.indexOf('[') === -1) {
           expect(appSource, marker).toContain(marker.slice(1));
@@ -300,9 +340,11 @@ for (const origin of ORIGINS) {
       await page.addInitScript(() => {
         // API-boundary double (clipboard denial) — labeled per Phase 5 rules.
         window.__clipboardCalls = 0;
+        window.__clipboardText = null;
         const denied = {
-          writeText: function() {
+          writeText: function(text) {
             window.__clipboardCalls++;
+            window.__clipboardText = String(text);
             return Promise.reject(new Error('clipboard denied by test'));
           },
         };
@@ -312,22 +354,35 @@ for (const origin of ORIGINS) {
           navigator.clipboard = denied;
         }
       });
-      await openWorkspace(page, appUrl, h.fixtureWorkspace());
+      const fixture = h.fixtureWorkspace();
+      await openWorkspace(page, appUrl, fixture);
       await page.locator('.cell-action-btn[data-action="copy"]').first().click();
       await expect(page.locator('#toastMessage')).toHaveText(/Copy failed/i, { timeout: 15000 });
       expect(await page.evaluate(() => window.__clipboardCalls)).toBe(1);
+      // QA-P5D-06: the denied write received exactly the cell source.
+      expect(await page.evaluate(() => window.__clipboardText)).toBe(fixture.notebooks[0].cells[0].content);
       expect(await h.errorCount(page)).toBeGreaterThan(0);
       expect(pageErrors).toEqual([]);
+      await page.click('#statusErrorIndicator');
+      await expect(page.locator('#errorLogList')).toContainText('Copy failed');
+      await page.click('#btnCloseErrorLog');
 
       // No permission API outside the documented inventory is used.
       const app = fs.readFileSync(appPath, 'utf8');
       for (const forbidden of [
-        /navigator\.permissions/i, /requestPermission\s*\(/i, /navigator\.geolocation/i,
-        /getUserMedia/i, /getDisplayMedia/i, /navigator\.storage\.persist/i,
-        /showDirectoryPicker/i,
+        /new\s+Notification\b/i, /Notification\.requestPermission/i, /navigator\.permissions/i,
+        /requestPermission\s*\(/i, /navigator\.geolocation/i, /navigator\.mediaDevices/i,
+        /getUserMedia/i, /getDisplayMedia/i, /navigator\.share\b/i, /navigator\.storage\.(persist|estimate)/i,
+        /navigator\.(usb|serial|bluetooth|hid|wakeLock|credentials)\b/i,
+        /showDirectoryPicker/i, /navigator\.clipboard\.read(Text)?\b/i,
       ]) {
         expect(app, String(forbidden)).not.toMatch(forbidden);
       }
+      // QA-P5D-05: positive allowlist — the only navigator surface is clipboard.
+      const navigatorProps = Array.from(new Set(
+        (app.match(/navigator\.[A-Za-z]+/g) || []).map((s) => s.slice('navigator.'.length))
+      )).sort();
+      expect(navigatorProps).toEqual(['clipboard']);
       const trust = read('docs/security/Notebook_Studio_Trust_Model.md');
       for (const marker of [
         '### 8.2 Permission and denial inventory',
@@ -349,6 +404,8 @@ for (const origin of ORIGINS) {
       page.on('console', (m) => {
         if (m.type() === 'error') consoleErrors.push(m.text());
       });
+      const requestUrls = [];
+      page.on('request', (r) => requestUrls.push(r.url()));
       const fence = String.fromCharCode(96).repeat(3);
       const source = [
         '# Mermaid decision',
@@ -365,6 +422,16 @@ for (const origin of ORIGINS) {
       await expect(rendered.locator('pre code')).toContainText('graph TD; A-->B');
       expect(await rendered.locator('.mermaid').count()).toBe(0);
       expect(await rendered.locator('.katex').count()).toBe(0);
+      // QA-P5D-07: MathJax's rendered node class and any Mermaid/MathJax global
+      // or asset request are also absent.
+      expect(await rendered.locator('.mjx-container').count()).toBe(0);
+      const globals = await page.evaluate(() => ({
+        mermaid: typeof window.mermaid,
+        mathjax: typeof window.MathJax,
+        katex: typeof window.katex,
+      }));
+      expect(globals).toEqual({ mermaid: 'undefined', mathjax: 'undefined', katex: 'undefined' });
+      expect(requestUrls.filter((url) => /mermaid|mathjax|katex/i.test(url))).toEqual([]);
       expect(consoleErrors.filter((text) => /mermaid|mathjax|katex/i.test(text))).toEqual([]);
       expect(await h.errorCount(page)).toBe(0);
 

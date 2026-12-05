@@ -374,9 +374,10 @@ control. Any SRI/CSP adoption is separate, separately tested work, not a blanket
 ### 8.1 Control inventory (S6-17)
 
 The S6-17 scan is DOM-based and runs on Chromium + Firefox on `file://` and loopback HTTP. Every
-visible static control below has a non-empty accessible name, a role (explicit or implicit) and is
-keyboard-focusable; dynamic groups are asserted after the UI creates them. Status/live elements are
-listed for completeness even though they are not focus targets.
+interactive control below has a non-empty accessible name, a role and a non-negative tab index (a real
+Tab stop); container, label and live rows are asserted for their role/label semantics. Dynamic groups
+are asserted after the UI creates them. Status/live elements are listed for completeness even though
+they are not focus targets.
 
 | Group | Selector / id | Accessible name source | Role | Keyboard path |
 | --- | --- | --- | --- | --- |
@@ -415,9 +416,11 @@ listed for completeness even though they are not focus targets.
 | Status | `#statusPythonRuntime` | visible text + live | status | announcement only |
 | Status | `#pyodideBanner` | visible text + live | status | announcement only |
 | Status | `#toastMessage` | visible text + live | status | announcement only |
-| Palette | `#commandPaletteModal` | `aria-labelledby` | dialog (`aria-modal`) | F1 / Ctrl+K / Ctrl+Shift+P |
+| Palette | `#commandPaletteModal` | none (overlay) | presentation | F1 / Ctrl+K / Ctrl+Shift+P |
+| Palette | `.cmd-palette` | `aria-labelledby="cmdPaletteLabel"` | dialog (`aria-modal="true"`) | focus lands in the combobox |
+| Palette | `#cmdPaletteLabel` | visible text (“Command palette”, visually hidden) | label | names the dialog |
 | Palette | `#cmdPaletteInput` | `aria-label` | combobox | type / Arrow / Enter / Esc |
-| Palette | `#cmdPaletteList` `[role="option"]` | visible text | listbox/option | `aria-activedescendant` from the input |
+| Palette | `#cmdPaletteList` | `aria-label` | listbox; options `[role="option"]` | `aria-activedescendant` from the input |
 
 ### 8.2 Permission and denial inventory (S6-18)
 
@@ -426,7 +429,7 @@ denial path is explicit (no false success), per the Phase 1 and Phase 4 contract
 
 | Surface | API / trigger | Denial/fallback behavior | Evidence |
 | --- | --- | --- | --- |
-| Browser storage | `localStorage` on every save | Quota/denial keeps the dirty state, reports failure honestly, keeps edits in memory and offers recovery; no false "saved". | Phase 1 N1-10, FAIL-9; Phase 4 S5-17…S5-22 |
+| Browser storage | `localStorage` on every save | Quota/denial keeps the dirty state, reports failure honestly, keeps edits in memory and offers recovery; no false “saved”. | Phase 1 N1-10 (quota) and FAIL-9 (recovery-key write denied) |
 | Clipboard | `navigator.clipboard.writeText` via per-cell/error Copy | Missing API reports unavailable; rejection reports `Copy failed: …`; success only after the promise resolves. | Phase 4 S5-24a/b/c |
 | Open file picker | `showOpenFilePicker` | Cancel is silent; a non-cancel error is logged and falls back to the hidden file input; no partial import. | Phase 4 S5-25/25b |
 | Save file picker | `showSaveFilePicker` | Cancel is silent; a non-cancel error falls back to a download; if that fails, `Save failed: …` and the unsaved flag stays set. | Phase 4 S5-26 |
