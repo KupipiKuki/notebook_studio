@@ -239,3 +239,50 @@ cross-origin delivery, or any behavior outside the documented boundary.
   nothing was pushed, merged, reset, cleaned, stashed or switched.
 
 **P4-F: APPROVE / PASS. The gate is declared.**
+
+---
+
+## Addendum (2026-12-04) — AUD-P4F-03 record-status alignment on `6d05847`
+
+**AUD-P4F-03: CLOSED. The declaration remains in force with the same scope.** AUD-P4F-01 and
+AUD-P4F-02 remain informational guard-depth notes. I reviewed commit
+`6d05847c1a3d195fc9cf62a3d5c05f248a14af48` ("Docs: Gate G4 declared by the independent auditor; align
+record and trust model") on top of `3527595` (this decision) and `cc563b5`. `git show --stat 6d05847`
+changes only the cycle log, implementation record and trust model; `git diff 3527595..HEAD -- scripts
+tests` is empty. The shipped app remains blob
+`f14f598afc68fb8b9085663f5de7979bb2c2b7bc`, SHA-256
+`7733AD4A5BDEE82A600A39A048D930766E5CE566528141BA59980CAFE88FE145`, 241,891 bytes / 6,047 CRLF /
+6,048 lines. The working tree was clean at the start and end.
+
+### A1. Documentation alignment
+
+- Record §6 header and §6.8 now record the auditor declaration and decision `3527595`; §6.8 carries
+  exactly one record status marker and states the same scope and carried limitations.
+- Trust-model §6.7 names the independent auditor, the decision file/commit `3527595`, the committed
+  Chromium + Firefox (`file://` + loopback HTTP) matrix, all rows S5-01..S5-30, the 670-test package
+  and controls, and the scope limits in the decision.
+- The plan is unchanged (blob `9941b6ba...` / LF SHA-256 `0ADF8954...` / 35,867 LF bytes). No
+  P4-A..P4-E auditor or QA report was modified; the only audit-tree change after `f9fec76` is the
+  expected P4-F QA report addendum and this decision amendment.
+
+### A2. Post-decision verification
+
+| Check | Result |
+| --- | --- |
+| Static guards (S5-28..30) | **6/6 passed** on the declared path |
+| Full matrix | **670/670** clean prior on the identical app blob; the post-decision attempt was **666/670** with only four Firefox 60 s CodeMirror boot timeouts (P4-B S5-09/S5-12, no assertion failures), not counted as passes |
+| Stability | **30/30** clean prior |
+| Rollback | **2/2** |
+| `--list` / inline / spec parse / diff check | **670 in 18 files** / **198,697 chars** / **OK** / **clean** |
+
+No application, test, tool, handoff, record, protocol, cycle-log, QA report or fixture was modified by
+this amendment; nothing was pushed, merged, reset, cleaned, stashed or switched.
+
+### A3. Amended decision
+
+**P4-F: APPROVE / PASS (amended; AUD-P4F-03 CLOSED; AUD-P4F-01/02 remain informational). The gate
+declaration remains in force with the scope and limitations stated in §5/§8.** P4-A..P4-F are complete;
+the remaining Phase 5/6 work is outside this declaration.
+
+**Commit:** `Audit (independent, amendment): Phase 4 G4 status alignment closed`. No push, merge, reset,
+clean, stash or switch.
