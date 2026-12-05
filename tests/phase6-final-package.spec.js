@@ -228,6 +228,8 @@ test.describe('phase6-final-package', () => {
       expect(decision).toMatch(/decision/i);
       if (affirmative) {
         expect(record).toContain('Gate G6 status: DECLARED');
+      } else {
+        expect(record).toContain('Gate G6 status: NOT DECLARED');
       }
     }
 

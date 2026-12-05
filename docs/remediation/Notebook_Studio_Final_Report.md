@@ -127,9 +127,10 @@ counted as passes.
 | N19 | P2 | One app-wide SQL DB with undocumented scope | Phase 3E: app-wide scope documented, 500-row cap, reset control, isolation tests | `phase3-e-runtime-limits` S4-26…S4-30 | fixed (documented) |
 | D001 | P1 | Native save resolved the target tab after `await` | Phase 1: capture notebook/id/name/snapshot before any `await`; silent `AbortError` | `phase1-persistence` N1-27…N1-29b | fixed |
 
-Disposition summary: **20 fixed, 0 disproved, 0 failed, 0 not run.** Two rows carry explicit
+Disposition summary: **20 fixed, 0 disproved, 0 failed, 0 not run.** Row-level counts: fixed 20,
+disproved 0, standalone deferred 0, failed 0, blocked 0, not run 0. Two rows carry explicit
 approved/documented deferrals within a fixed disposition: N13 (Mermaid/MathJax parity) and N15
-(SRI/CSP adoption). One fixed row carries a blocked external check: N16 (live GitHub Actions
+(SRI/CSP adoption). One fixed row carries a blocked external sub-check: N16 (live GitHub Actions
 execution; the workflow and equivalent local commands are verified). No blocked or not-run row is
 counted as a pass.
 
@@ -172,10 +173,12 @@ counted as a pass.
 
 The shipped app can be rolled back to the immutable baseline without touching user data.
 
-1. Replace only `scripts/notebook-studio.html` with the baseline bytes
-   (`git checkout 8321e8c -- scripts/notebook-studio.html`, or copy
-   `tests/fixtures/rollback-baseline.html` over it). The fixture is byte-identical to the baseline
-   blob `d0dddc01…` / SHA-256 `259C0A7E…`.
+1. Replace only `scripts/notebook-studio.html` with the baseline bytes. The **byte-exact route** is to
+   copy `tests/fixtures/rollback-baseline.html` over it: LF, 111,401 bytes, blob `d0dddc01…`,
+   SHA-256 `259C0A7E…`. `git checkout 8321e8c -- scripts/notebook-studio.html` also restores the
+   baseline content, but under `.gitattributes` it materializes CRLF (114,612 bytes, SHA-256
+   `7E50E310…`); the two are behaviorally equivalent, and the fixture copy is the audited
+   byte-exact baseline.
 2. **Do not clear `localStorage`.** The storage key and `np_notebook_state.schemaVersion` = 1 are
    unchanged across Phases 1–6, so the baseline app reads the same saved notebooks. Clearing storage
    is not a rollback step and would destroy user notebooks.

@@ -136,3 +136,21 @@ WCAG/AT); security verified for the tested matrix and synthetic fixtures only; n
 claim; real Pyodide/matplotlib/sql.js, OS pickers and CDN-denied operation represented by labelled
 doubles or fail-closed checks; live GitHub Actions environment-blocked; SRI/CSP not adopted;
 Mermaid/MathJax not implemented. WebKit is outside the matrix.
+
+## 9. QA remediation (QA-P6-01…05)
+
+Independent QA (`docs/audit/Notebook_Studio_Phase6_QAQC.md`, commit `4eff869`) returned **PASS WITH
+FINDINGS**; no blocker.
+
+- **QA-P6-01 (Low) closed:** report §8 now names the fixture copy as the byte-exact rollback route
+  (LF, 111,401 bytes, `259C0A7E…`); the `git checkout 8321e8c` alternative materializes CRLF
+  (114,612 bytes, `7E50E310…`) under `.gitattributes` and is described as behaviorally equivalent.
+- **QA-P6-02 (Informational) closed:** report §5 adds explicit row-level counts, including
+  `blocked 0`, alongside the N16 blocked sub-check.
+- **QA-P6-03/QA-P6-05 (Informational) accepted and recorded:** N13/N15 carry approved deferrals
+  inside a `fixed` row rather than a standalone token; S7-02/S7-03/S7-05 are static resolvability
+  guards and the behavioral gate evidence remains the full matrix.
+- **QA-P6-04 (Informational) closed:** S7-08 now requires the record to say `NOT DECLARED` when a
+  decision file exists but is non-affirmative.
+
+No test was weakened, skipped or relaxed; the shipped app is unchanged.
