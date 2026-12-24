@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+      with:
+        # S7-01 (tests/phase6-final-package.spec.js) runs `git diff 847d743..HEAD`
+        # to prove the app is frozen since the P5-close commit; the default
+        # shallow clone (fetch-depth: 1) lacks that revision and fails with
+        # "fatal: bad revision". Full history is required.
+        fetch-depth: 0
     - uses: actions/setup-node@v4
       with:
         node-version: lts/*
