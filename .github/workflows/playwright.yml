@@ -1,0 +1,40 @@
+name: Playwright Tests
+
+on:
+  push:
+    branches: [ wp/phase1 ]
+  pull_request:
+    branches: [ wp/phase1 ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-node@v4
+      with:
+        node-version: lts/*
+    - name: Install dependencies
+      run: npm ci
+    - name: Install Playwright Browsers (chromium + firefox only)
+      # The committed acceptance matrix is Chromium + Firefox on file:// and
+      # loopback HTTP. WebKit is supplementary and not part of CI.
+      run: npx playwright install --with-deps chromium firefox
+    - name: Inline syntax check
+      run: node tests/check-inline-syntax.mjs
+    - name: Run full browser suite (Chromium + Firefox; file:// + loopback HTTP)
+      # Phase 5 P5-C: the workflow runs the whole committed suite, not a spec
+      # subset. The shipped app remains one self-contained HTML file.
+      run: npx playwright test
+    - uses: actions/upload-artifact@v4
+      if: ${{ !cancelled() }}
+      with:
+        name: playwright-report
+        path: playwright-report/
+        retention-days: 30
